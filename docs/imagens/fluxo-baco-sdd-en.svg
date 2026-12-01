@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1210" viewBox="0 0 1000 1210" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <marker id="setaVolta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect width="1000" height="1210" fill="#ffffff"/>
+
+  <text x="40" y="52" font-size="28" font-weight="700" fill="#0f172a">BACO-SDD: from idea to verified delivery</text>
+  <text x="40" y="82" font-size="16" fill="#475569">You decide and approve. BACO writes, builds, tests, reviews and shows the proof.</text>
+
+  <g font-size="13" fill="#334155">
+    <rect x="40" y="102" width="14" height="14" rx="3" fill="#dc2626"/><text x="60" y="114">Mandatory gate (never off)</text>
+    <rect x="270" y="102" width="14" height="14" rx="3" fill="#2563eb"/><text x="290" y="114">You approve or decide</text>
+    <rect x="470" y="102" width="14" height="14" rx="3" fill="#16a34a"/><text x="490" y="114">BACO runs on its own</text>
+    <rect x="665" y="102" width="14" height="14" rx="3" fill="#94a3b8"/><text x="685" y="114">Optional</text>
+  </g>
+
+  <g font-size="12" font-weight="700" fill="#475569">
+    <rect x="44" y="140" width="6" height="285" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(32,282) rotate(-90)" text-anchor="middle">DEFINE WHAT</text>
+    <rect x="44" y="440" width="6" height="280" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(32,580) rotate(-90)" text-anchor="middle">DEFINE HOW</text>
+    <rect x="44" y="735" width="6" height="270" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(32,870) rotate(-90)" text-anchor="middle">BUILD AND PROVE</text>
+    <rect x="44" y="1025" width="6" height="80" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(32,1065) rotate(-90)" text-anchor="middle">CLOSE</text>
+  </g>
+
+  <g transform="translate(70,140)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#94a3b8"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">0</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Configure <tspan font-size="14" font-weight="400" fill="#64748b">/baco:configurar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Language, gates, test commands, permission rules. Without it, defaults apply.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#94a3b8"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Optional</text>
+  </g>
+  <g transform="translate(70,235)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">1</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Start <tspan font-size="14" font-weight="400" fill="#64748b">/baco:iniciar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Short interview, product vision, target browsers and known technical constraints.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You approve</text>
+  </g>
+  <g transform="translate(70,345)">
+    <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="40" cy="40" r="22" fill="#dc2626"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">2</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Spec <tspan font-size="14" font-weight="400" fill="#64748b">/baco:spec</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">The contract: business rules and acceptance criteria, checked by a cold reader.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#dc2626"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Mandatory</text>
+  </g>
+  <g transform="translate(70,440)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">3</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Architecture <tspan font-size="14" font-weight="400" fill="#64748b">/baco:arquitetura</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Stack with cost and risk, recorded ADRs, attacked by a devil's advocate first.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You approve</text>
+  </g>
+  <g transform="translate(70,535)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">4</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Plan <tspan font-size="14" font-weight="400" fill="#64748b">/baco:plano</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">One delivery (ENT-001, 002...): tasks, care level, stops, agents and models.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You approve</text>
+  </g>
+  <g transform="translate(70,640)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">5</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Publish <tspan font-size="14" font-weight="400" fill="#64748b">/baco:publicar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Writes the tasks to project files (and GitHub issues/board, if configured).</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You approve</text>
+  </g>
+  <g transform="translate(70,735)">
+    <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+    <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">6</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Implement <tspan font-size="14" font-weight="400" fill="#64748b">/baco:executar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Test first, each task reviewed by another agent. Resumes on its own from disk.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Autonomous</text>
+  </g>
+  <g transform="translate(70,830)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Review <tspan font-size="14" font-weight="400" fill="#64748b">/baco:revisar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Full battery and independent review. Then PR review by another AI or a waiver.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You choose</text>
+  </g>
+  <g transform="translate(70,925)">
+    <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="40" cy="40" r="22" fill="#dc2626"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">8</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Deliver <tspan font-size="14" font-weight="400" fill="#64748b">/baco:entregar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Acceptance report with proof for every criterion. Merge into the main branch.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#dc2626"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Mandatory</text>
+  </g>
+  <g transform="translate(70,1025)">
+    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">9</text>
+    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Reconcile <tspan font-size="14" font-weight="400" fill="#64748b">/baco:reconciliar</tspan></text>
+    <text x="80" y="58" font-size="14" fill="#334155">Delivered code checked against the full spec; catalog updated. You decide gaps.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You decide</text>
+  </g>
+
+  <g stroke="#64748b" stroke-width="2" marker-end="url(#seta)">
+    <line x1="110" y1="220" x2="110" y2="233"/>
+    <line x1="110" y1="315" x2="110" y2="343"/>
+    <line x1="110" y1="425" x2="110" y2="438"/>
+    <line x1="110" y1="520" x2="110" y2="533"/>
+    <line x1="110" y1="615" x2="110" y2="638"/>
+    <line x1="110" y1="720" x2="110" y2="733"/>
+    <line x1="110" y1="815" x2="110" y2="828"/>
+    <line x1="110" y1="910" x2="110" y2="923"/>
+    <line x1="110" y1="1005" x2="110" y2="1023"/>
+  </g>
+
+  <path d="M830,1065 C940,1065 940,385 833,385" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#setaVolta)"/>
+  <g fill="#6d28d9" text-anchor="middle">
+    <rect x="850" y="682" width="114" height="112" rx="10" fill="#ffffff"/>
+    <text x="907" y="702" font-size="13" font-weight="700">Rule changed?</text>
+    <text x="907" y="724" font-size="12">new spec</text>
+    <text x="907" y="740" font-size="12">version and new</text>
+    <text x="907" y="756" font-size="12">delivery with</text>
+    <text x="907" y="772" font-size="12">only the diff</text>
+  </g>
+
+  <g font-size="13" fill="#475569">
+    <text x="40" y="1145">Also mandatory in every delivery: tests tied to criteria, review by an agent that did not write the code,</text>
+    <text x="40" y="1164">and no irreversible action without your explicit ok.</text>
+    <text x="40" y="1190">Outside the flow: /baco:status shows where the project stands; /baco:roteiro-negocio builds a business test script.</text>
+  </g>
+</svg>

@@ -241,9 +241,15 @@ test('one command per phase plus status, each pointing to the core', () => {
 });
 
 test('README explains install, local test and every command', () => {
-  const md = read(join(REPO, 'README.md'));
-  for (const p of ['/plugin install baco --marketplace', '/plugin install baco@baco-sdd', 'claude --plugin-dir', '.baco/config.yaml']) assert.ok(md.includes(p), `README: "${p}" missing`);
-  for (const c of Object.keys(COMMANDS)) assert.ok(md.includes(`/baco:${c}`), `README: /baco:${c} missing`);
+  for (const file of ['README.md', 'README.pt-BR.md']) {
+    const md = read(join(REPO, file));
+    for (const p of ['/plugin install baco --marketplace', '/plugin install baco@baco-sdd', 'claude --plugin-dir', '.baco/config.yaml']) assert.ok(md.includes(p), `${file}: "${p}" missing`);
+    for (const c of Object.keys(COMMANDS)) assert.ok(md.includes(`/baco:${c}`), `${file}: /baco:${c} missing`);
+  }
+  assert.ok(read(join(REPO, 'README.md')).includes('README.pt-BR.md'), 'README.md links to pt-BR');
+  assert.ok(read(join(REPO, 'README.pt-BR.md')).includes('README.md'), 'README.pt-BR.md links to English');
+  assert.ok(existsSync(join(REPO, 'docs/imagens/fluxo-baco-sdd-en.png')), 'English flow image exists');
+  assert.ok(existsSync(join(REPO, 'docs/imagens/fluxo-baco-sdd.png')), 'pt-BR flow image exists');
 });
 
 test('status with no arguments reports, it does not ask', () => {
@@ -294,9 +300,13 @@ test('Plan 3 leftovers: effort passed per call, no-commit repo, symlink in .baco
   symlinkSync('../src/app.js', join(fresh, '.baco', 'link.js'));
   assert.ok(denied(runGuard(edit(fresh, '.baco/link.js'))), 'symlink out of .baco/ must not be exempt');
   const md = read(join(REPO, 'README.md'));
-  const first = md.slice(md.indexOf('Primeiro uso'));
-  assert.ok(first.includes('baco.mjs') && first.includes('node'), 'README: engine permission');
-  assert.match(first, /pede (uma vez )?permissão para rodar o motor|pergunta uma vez/, 'README: asked once');
+  const first = md.slice(md.indexOf('First use'));
+  assert.ok(first.includes('baco.mjs') && first.includes('node'), 'README.md: engine permission');
+  assert.match(first, /asks once/, 'README.md: asked once');
+  const mdPt = read(join(REPO, 'README.pt-BR.md'));
+  const firstPt = mdPt.slice(mdPt.indexOf('Primeiro uso'));
+  assert.ok(firstPt.includes('baco.mjs') && firstPt.includes('node'), 'README.pt-BR.md: engine permission');
+  assert.match(firstPt, /pede (uma vez )?permissão para rodar o motor|pergunta uma vez/, 'README.pt-BR.md: asked once');
   assert.match(read(join(SKILL_ROOT, 'references', 'roles', 'publisher.md')), /^- Tools: edit$/m);
 });
 
