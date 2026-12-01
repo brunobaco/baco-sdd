@@ -74,7 +74,7 @@ Once the plan is approved, `/baco:executar` runs without stopping until the deli
 1. builds and tests each task, with review by another agent, fixes only for findings that break what the task promises, and a review cap per task class (defaults 2, 3, and 4, adjustable per delivery plan);
 2. runs independent tasks in parallel;
 3. checks that the app starts the way a user runs it before merging any screen or server task;
-4. decides minor and reversible doubts by its recommendation and records them as "decidido pelo agente, conferir no fim" (agent-decided, check at the end);
+4. decides doubts by its recommendation without stopping mid-run and puts them in one list at the end ("decidido pelo agente, conferir no fim") for you to review before merging; only irreversible actions and merging to main stay out;
 5. records environment blocks as pending items and moves on with the rest;
 6. if a tool runs out of quota, hands the role to the reserve approved in the plan; without a reserve, saves its state and resumes from there when you say to continue;
 7. switches to a fresh conversation when context grows large, without losing state (see [Guards](#guards)), and warns when a newer BACO version was installed mid-run so you can start a new conversation;
@@ -98,6 +98,7 @@ The "Enforced by" column states where each guard comes from: **engine** (works i
 | Test layer check | When a scenario requires browser proof, a unit-only test does not prove the criterion: trace flags the mismatch. | engine |
 | Proof bound to code version | The acceptance report rejects test traces or review verdicts made on an older commit when code changed afterwards. Changes only inside delivery records do not count. | engine |
 | Stale plan check | If a spec gained a new version after planning, the engine flags it before implementation starts. | engine |
+| Approved plan cut portrait | `baco approve-plan` records the approved specs, criteria universe, criteria text hashes, and out-of-scope items in `aprovacao-plano.md`. Deleting or editing it directly is blocked, and acceptance and `merge-check` check git history so any unapproved scope or criterion change stops for a person. | engine (`approve-plan`) and plugin (edit block) |
 | Never reuse IDs | Spec validation checks for missing Given/When/Then, duplicate IDs, redefined retired IDs, stale next-free-numbers lines, and items written in formats the engine cannot parse. | engine |
 | Protected branches | No edits on `main` or `develop`: work happens on the delivery or task branch. | engine (`check-branch`) and plugin (automatic edit block) |
 | Guard against writes outside the project | Blocks a subagent trying to write outside the project folder via output redirection (`>`, `>>`, `tee`). Guards against mistakes, not a security boundary: known gaps are listed in the [engine contract](skills/baco-sdd/scripts/README.md). | plugin |

@@ -74,7 +74,7 @@ Depois do plano aprovado, o `/baco:executar` trabalha sem parar até a entrega f
 1. constrói e testa cada tarefa, com revisão por outro agente, correção só do que quebra o que a tarefa promete e um limite de revisões por tipo de tarefa (padrão 2, 3 e 4, ajustável no plano de cada entrega);
 2. roda tarefas independentes ao mesmo tempo;
 3. confere se o app sobe como o usuário faz antes de juntar cada tarefa de tela ou servidor;
-4. decide dúvidas pequenas e reversíveis pela recomendação dele e registra "decidido pelo agente, conferir no fim";
+4. decide dúvidas pela recomendação dele sem parar no meio e coloca tudo numa lista única no fim ("decidido pelo agente, conferir no fim") para você conferir antes da junção; só ações sem volta e a junção na principal ficam de fora;
 5. transforma bloqueio de ambiente em pendência registrada e segue com o resto;
 6. se a cota de uma ferramenta acabar, passa o papel para a reserva que o plano aprovou; sem reserva, registra onde parou e retoma dali quando você manda "continuar";
 7. troca de conversa quando ela fica grande, sem perder o fio (ver [Proteções](#proteções)), e avisa quando uma versão nova do BACO foi instalada no meio do trabalho, para você abrir uma conversa nova;
@@ -98,9 +98,11 @@ A coluna "Garantido por" diz de onde vem cada proteção: **motor** (vale em qua
 | Conferência de camada do teste | Quando o cenário diz que a prova tem que vir do navegador, um teste só da regra não prova o critério: o rastreio marca a diferença. | motor |
 | Prova presa à versão do código | O relatório de aceite recusa um rastreio de testes ou um veredito de revisão feitos sobre uma versão do código que mudou depois. Mudança só nos registros da entrega não conta. | motor |
 | Plano desatualizado | Se a spec ganhou versão nova depois do plano, o motor acusa antes de construir. | motor |
+| Retrato do recorte aprovado do plano | `baco approve-plan` grava em `aprovacao-plano.md` as specs aprovadas, o universo de critérios, o resumo de cada critério e o que ficou fora desta entrega. A edição direta é bloqueada e o aceite e o `merge-check` conferem o histórico git, travando para a pessoa se o arquivo for apagado ou se o recorte mudar sem nova aprovação. | motor (`approve-plan`) e plugin (bloqueio de edição) |
 | IDs nunca reaproveitados | Validação da spec: critério sem Dado, Quando e Então, ID duplicado, ID aposentado definido de novo, linha de próximos números livres desatualizada, item escrito num formato que o motor não lê. | motor |
 | Linhas principais protegidas | Nenhuma edição em `main` ou `develop`: o trabalho acontece na linha da entrega ou da tarefa. | motor (`check-branch`) e plugin (bloqueio automático da edição) |
 | Trava de gravação fora do projeto | Barra um subagente que tenta gravar fora da pasta do projeto por redirecionamento de saída (`>`, `>>`, `tee`). É uma trava contra engano, não uma fronteira de segurança: as lacunas conhecidas estão no [contrato do motor](skills/baco-sdd/scripts/README.md). | plugin |
+| Trava de execução autônoma (`autonomy-guard`) | Impede o condutor de uma entrega autônoma rodando de chamar a ferramenta de pergunta ou encerrar o turno no meio, até mudar a situação no `progresso.md` para uma parada legítima (com trava contra laço após 3 recusas sem novo commit ou 10 na mesma hora). | plugin |
 | Revisores que não editam | Os papéis de revisão só leem e gravam o próprio relatório. Antes e depois de cada revisão o condutor compara o estado dos arquivos, inclusive os ignorados pelo git; qualquer outra mudança é desfeita e vira achado contra a revisão. | plugin (ferramentas dos agentes) e método (conferência) |
 | Revisão independente e por outra ferramenta | Quem escreveu nunca revisa. O PR da entrega é revisado de preferência por outra ferramenta de IA (por exemplo o Codex ou o Antigravity, em modo só leitura), sem ver os registros da entrega. A resposta é importada direto do arquivo do revisor, sem passar pela mão do condutor, e é recusada se for antiga, de outra rodada ou não disser o que foi conferido. | motor (importação) e método (isolamento do revisor) |
 | Teste de cada ferramenta antes do plano | Uma ferramenta de IA só entra no plano depois de passar numa chamada curta nesta máquina, no modo e na caixa em que vai trabalhar, conferindo leitura, gravação, rede, porta e se as regras de comando do BACO foram carregadas. Se as regras não carregaram, ela não constrói. | método |
@@ -241,7 +243,7 @@ git clone https://github.com/brunobaco/baco-sdd
 node baco-sdd/tools/antigravity.mjs
 ```
 
-O plugin vai para `~/.gemini/config/plugins/baco` (ou para outra pasta, com `--dest <pasta>`), com os 18 papéis como subagentes `baco-<papel>`, os comandos como skills `baco-<nome>` e os ganchos de proteção. Para conferir: `antigravity plugin validate ~/.gemini/config/plugins/baco`. Para atualizar, `git pull` no repositório e o mesmo comando de novo; ele só apaga uma pasta que ele mesmo gerou. Abra uma conversa nova depois de gerar.
+O plugin vai para `~/.gemini/config/plugins/baco` (ou para outra pasta, com `--dest <pasta>`), com os 18 papéis como subagentes `baco-<papel>`, os comandos como skills `baco-<nome>` e os 6 ganchos de proteção. Para conferir: `antigravity plugin validate ~/.gemini/config/plugins/baco`. Para atualizar, `git pull` no repositório e o mesmo comando de novo; ele só apaga uma pasta que ele mesmo gerou. Abra uma conversa nova depois de gerar.
 
 No Antigravity, `/baco-executar` não funciona como comando: peça pelo nome, por exemplo "baco executar ENT-001". Os subagentes usam o modelo da conversa principal (o localizador, o mais leve), porque o Antigravity não aceita modelo nem esforço por subagente.
 
