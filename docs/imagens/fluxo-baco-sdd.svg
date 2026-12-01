@@ -56,7 +56,7 @@
     <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
     <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">3</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Arquitetura <tspan font-size="14" font-weight="400" fill="#64748b">/baco:arquitetura</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Tecnologia com custo e risco, decisões registradas, um crítico ataca antes.</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Stack com fronteiras, custo e risco, ADRs e auditoria de código; crítico ataca antes.</text>
     <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
   </g>
   <g transform="translate(70,535)">
@@ -70,22 +70,22 @@
     <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
     <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">5</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Publicar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:publicar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Grava as tarefas em arquivos do projeto (e no GitHub, se configurado).</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Grava as tarefas em arquivos do projeto (e issues/quadro do GitHub, se configurado).</text>
     <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
   </g>
   <g transform="translate(70,735)">
     <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
     <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">6</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Executar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:executar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Teste primeiro, cada tarefa revisada por outro agente. Retoma sozinho de onde parou.</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Teste primeiro, cada tarefa revisada por outro agente. Segue sozinho até testar.</text>
     <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Sozinho</text>
   </g>
   <g transform="translate(70,830)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
+    <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+    <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Revisar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:revisar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Bateria completa e revisão independente. Depois: revisão por outra IA ou dispensa.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você escolhe</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Revisão final, PR por outra IA (ou pessoa/dispensa) e bateria após aprovar.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Sozinho</text>
   </g>
   <g transform="translate(70,925)">
     <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
@@ -127,6 +127,6 @@
   <g font-size="13" fill="#475569">
     <text x="40" y="1145">Também obrigatório em toda entrega: testes ligados aos critérios, revisão por quem não escreveu o código</text>
     <text x="40" y="1164">e nenhuma ação sem volta sem o seu ok.</text>
-    <text x="40" y="1190">Fora do fluxo: /baco:status mostra onde o projeto está; /baco:roteiro-negocio prepara o teste para alguém de negócio.</text>
+    <text x="40" y="1190">Fora do fluxo: /baco:status mostra o estado; /baco:issue trata issues do GitHub; /baco:roteiro-negocio gera roteiro de teste.</text>
   </g>
 </svg>

@@ -56,7 +56,7 @@
     <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
     <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">3</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Architecture <tspan font-size="14" font-weight="400" fill="#64748b">/baco:arquitetura</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Stack with cost and risk, recorded ADRs, attacked by a devil's advocate first.</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Stack with boundaries, cost and risk, ADRs and code audit; devil's advocate attacks first.</text>
     <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You approve</text>
   </g>
   <g transform="translate(70,535)">
@@ -77,15 +77,15 @@
     <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
     <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">6</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Implement <tspan font-size="14" font-weight="400" fill="#64748b">/baco:executar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Test first, each task reviewed by another agent. Resumes on its own from disk.</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Test first, each task reviewed by another agent. Runs autonomously until ready to test.</text>
     <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Autonomous</text>
   </g>
   <g transform="translate(70,830)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
+    <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+    <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
     <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Review <tspan font-size="14" font-weight="400" fill="#64748b">/baco:revisar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Full battery and independent review. Then PR review by another AI or a waiver.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">You choose</text>
+    <text x="80" y="58" font-size="14" fill="#334155">Final review, PR by another AI (or human/waiver), full battery after approval.</text>
+    <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Autonomous</text>
   </g>
   <g transform="translate(70,925)">
     <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
@@ -127,6 +127,6 @@
   <g font-size="13" fill="#475569">
     <text x="40" y="1145">Also mandatory in every delivery: tests tied to criteria, review by an agent that did not write the code,</text>
     <text x="40" y="1164">and no irreversible action without your explicit ok.</text>
-    <text x="40" y="1190">Outside the flow: /baco:status shows where the project stands; /baco:roteiro-negocio builds a business test script.</text>
+    <text x="40" y="1190">Outside the flow: /baco:status shows status; /baco:issue handles GitHub issues; /baco:roteiro-negocio builds a test script.</text>
   </g>
 </svg>
