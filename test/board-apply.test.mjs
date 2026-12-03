@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
+import { applyBoardChanges } from '../skills/baco-sdd/scripts/commands/board.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { extractDeliveryFromPath, maybeSyncBoard, runBoardSyncWorker, LOCK_TTL_MS, ROUND_TIMEOUT_MS } from '../hooks/board-sync.mjs';
 
@@ -325,6 +326,206 @@ test('board --apply: a related issue that fails to move is a failure like any ot
   const h = capture();
   assert.equal(await main(['board', 'ENT-001', '--apply', '--cwd', repo], h.io), 1);
   assert.match(h.out.stdout, /T-001 \(#6\)/);
+});
+
+test('board --apply falls back to direct GraphQL issue lookup when item-list omits an edited card (totalCount == items.length)', async (t) => {
+  const repo = await makeRepo({
+    '.baco/config.yaml': CONFIG,
+    'docs/entregas/ENT-001-app/plano.md': '# Plano\n',
+    'docs/entregas/ENT-001-app/progresso.md': PROG(),
+    'docs/entregas/ENT-001-app/tarefas/T-001.md': TASK('T-001', issueUrl(2)),
+  });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+
+  const { bin } = makeFakeGh(t, `
+    const fs = require('fs');
+    const logFile = ${JSON.stringify(join(repo, '.baco/logs/fallback-calls.log'))};
+    fs.mkdirSync(${JSON.stringify(join(repo, '.baco/logs'))}, { recursive: true });
+    const args = process.argv.slice(2);
+    fs.appendFileSync(logFile, JSON.stringify(args) + '\\n');
+    if (args[0] === 'project' && args[1] === 'item-edit') process.exit(0);
+    if (args[0] === 'project' && args[1] === 'item-list') {
+      // Simulate GitHub dropping issue #2 from item-list while reporting totalCount equal to items.length.
+      process.stdout.write(JSON.stringify({
+        items: [{ content: { url: ${JSON.stringify(issueUrl(1))} }, status: 'In progress' }],
+        totalCount: 1,
+      }));
+      process.exit(0);
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      // Return multiple project items to verify filtering by both project.number and project.owner.
+      process.stdout.write(JSON.stringify({
+        data: {
+          repository: {
+            issue: {
+              projectItems: {
+                nodes: [
+                  { project: { number: 7, owner: { login: 'other-org' } }, fieldValueByName: { name: 'Backlog' } },
+                  { project: { number: 99, owner: { login: 'acme' } }, fieldValueByName: { name: 'Backlog' } },
+                  { project: { number: 7, owner: { login: 'acme' } }, fieldValueByName: { name: 'In progress' } },
+                ],
+              },
+            },
+          },
+        },
+      }));
+      process.exit(0);
+    }
+    process.exit(1);
+  `);
+
+  const prevGh = process.env.BACO_GH;
+  process.env.BACO_GH = bin;
+  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
+
+  const c = capture();
+  const code = await main(['board', 'ENT-001', '--apply', '--json', '--cwd', repo], c.io);
+  assert.equal(code, 0, c.out.stderr + c.out.stdout);
+  const d = JSON.parse(c.out.stdout);
+  assert.deepEqual(d.applyFailed, []);
+  assert.equal(d.applied.length, 2);
+  assert.deepEqual(d.applied.map((a) => [a.item, a.url, a.status, a.verifiedBy ?? 'board']), [
+    [null, issueUrl(1), 'In progress', 'board'],
+    ['T-001', issueUrl(2), 'In progress', 'issue'],
+  ]);
+  const rec = JSON.parse(readFileSync(join(repo, '.baco/logs/quadro-ENT-001.json'), 'utf8'));
+  assert.deepEqual(rec.applied, { [issueUrl(1)]: 'In progress', [issueUrl(2)]: 'In progress' });
+
+  const calls = readFileSync(join(repo, '.baco/logs/fallback-calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const gqlCalls = calls.filter((a) => a[0] === 'api' && a[1] === 'graphql');
+  assert.equal(gqlCalls.length, 1, 'direct GraphQL lookup runs only for the missing card');
+  assert.ok(gqlCalls[0].includes('owner=acme'));
+  assert.ok(gqlCalls[0].includes('repo=app'));
+  assert.ok(gqlCalls[0].includes('number=2'));
+  assert.ok(gqlCalls[0].includes('field=Status'));
+
+  // Re-run with --all in human output mode to check the distinct fallback message.
+  const h = capture();
+  assert.equal(await main(['board', 'ENT-001', '--all', '--apply', '--cwd', repo], h.io), 0);
+  assert.match(h.out.stdout, /T-001: não apareceu na listagem do quadro, conferido pela issue: ok/);
+});
+
+test('board --apply separates direct-lookup mismatch, missing-in-project, direct error and listing mismatch', async (t) => {
+  const repo = await makeRepo({
+    '.baco/config.yaml': CONFIG,
+    'docs/entregas/ENT-001-app/plano.md': '# Plano\n',
+    'docs/entregas/ENT-001-app/progresso.md': PROG(),
+    'docs/entregas/ENT-001-app/tarefas/T-001.md': TASK('T-001', issueUrl(2)),
+    'docs/entregas/ENT-001-app/tarefas/T-002.md': TASK('T-002', issueUrl(3)),
+    'docs/entregas/ENT-001-app/tarefas/T-003.md': TASK('T-003', issueUrl(4)),
+  });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+
+  const { bin } = makeFakeGh(t, `
+    const args = process.argv.slice(2);
+    if (args[0] === 'project' && args[1] === 'item-edit') process.exit(0);
+    if (args[0] === 'project' && args[1] === 'item-list') {
+      // Issue #1 is in the listing with the wrong value (listing mismatch); #2, #3 and #4 are absent.
+      process.stdout.write(JSON.stringify({
+        items: [{ content: { url: ${JSON.stringify(issueUrl(1))} }, status: 'Backlog' }],
+        totalCount: 1,
+      }));
+      process.exit(0);
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      const numArg = args.find((a) => a.startsWith('number=')) || '';
+      const num = Number(numArg.split('=')[1]);
+      if (num === 2) {
+        // Direct lookup finds the card, but with a different value.
+        process.stdout.write(JSON.stringify({
+          data: { repository: { issue: { projectItems: { nodes: [
+            { project: { number: 7, owner: { login: 'acme' } }, fieldValueByName: { name: 'Done' } },
+          ] } } } },
+        }));
+        process.exit(0);
+      }
+      if (num === 3) {
+        // Direct lookup finds no card in project #7 of acme.
+        process.stdout.write(JSON.stringify({
+          data: { repository: { issue: { projectItems: { nodes: [
+            { project: { number: 7, owner: { login: 'other-org' } }, fieldValueByName: { name: 'Backlog' } },
+          ] } } } },
+        }));
+        process.exit(0);
+      }
+      // Issue #4: GraphQL command fails.
+      process.stderr.write('HTTP 502 Bad Gateway\\n');
+      process.exit(1);
+    }
+    process.exit(1);
+  `);
+
+  const prevGh = process.env.BACO_GH;
+  process.env.BACO_GH = bin;
+  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
+
+  const c = capture();
+  const code = await main(['board', 'ENT-001', '--apply', '--json', '--cwd', repo], c.io);
+  assert.equal(code, 1);
+  const d = JSON.parse(c.out.stdout);
+  assert.deepEqual(d.applied, []);
+  assert.equal(d.applyFailed.length, 4);
+  const byUrl = Object.fromEntries(d.applyFailed.map((f) => [f.url, f]));
+  assert.equal(byUrl[issueUrl(1)].reason, 'mismatch');
+  assert.equal(byUrl[issueUrl(2)].reason, 'mismatch_direct');
+  assert.equal(byUrl[issueUrl(3)].reason, 'missing_direct');
+  assert.equal(byUrl[issueUrl(4)].reason, 'direct_error');
+
+  const h = capture();
+  assert.equal(await main(['board', 'ENT-001', '--apply', '--cwd', repo], h.io), 1);
+  assert.match(h.out.stdout, /ENT-001.*valor diferente do esperado.*esperado "In progress", veio "Backlog"/);
+  assert.match(h.out.stdout, /T-001.*não apareceu na listagem do quadro.*consulta direta \(issue\).*esperado "In progress", veio "Done"/);
+  assert.match(h.out.stdout, /T-002.*não apareceu na listagem do quadro nem no projeto #7/);
+  assert.match(h.out.stdout, /T-003.*não apareceu na listagem do quadro e a consulta direta \(issue\) falhou/);
+});
+
+test('applyBoardChanges direct fallback supports PR URLs, custom fields and @me owner', async (t) => {
+  const repo = await makeRepo({ '.baco/config.yaml': CONFIG });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const prUrl = 'https://github.com/acme/app/pull/42';
+
+  const { bin } = makeFakeGh(t, `
+    const args = process.argv.slice(2);
+    if (args[0] === 'project' && args[1] === 'item-edit') process.exit(0);
+    if (args[0] === 'project' && args[1] === 'item-list') {
+      process.stdout.write(JSON.stringify({ items: [], totalCount: 0 }));
+      process.exit(0);
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      const q = args.find((a) => a.startsWith('query=')) || '';
+      if (!q.includes('pullRequest(number:')) {
+        process.stderr.write('expected pullRequest query\\n');
+        process.exit(1);
+      }
+      process.stdout.write(JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              projectItems: {
+                nodes: [
+                  { project: { number: 7, owner: { login: 'someone' } }, fieldValueByName: { name: 'Feito' } },
+                ],
+              },
+            },
+          },
+        },
+      }));
+      process.exit(0);
+    }
+    process.exit(1);
+  `);
+
+  const prevGh = process.env.BACO_GH;
+  process.env.BACO_GH = bin;
+  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
+
+  const res = applyBoardChanges(
+    [{ kind: 'task', task: 'T-001', url: prUrl, status: 'Feito' }],
+    { owner: '@me', number: 7, field: 'Etapa' },
+    repo,
+  );
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(res.applied, [{ item: 'T-001', url: prUrl, status: 'Feito', verifiedBy: 'pullRequest' }]);
 });
 
 async function syncRepo(t) {
