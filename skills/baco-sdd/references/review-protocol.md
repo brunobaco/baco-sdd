@@ -2,6 +2,8 @@
 
 Load this reference to audit a spec, and during the review steps of creating or evolving one ([spec-model.md](spec-model.md), [spec-change.md](spec-change.md)). It is the working protocol of the role [spec-auditor](roles/spec-auditor.md) (judgment: gaps, contradictions, traceability). The role [cold-reader](roles/cold-reader.md) complements it: it reads only the spec, without conversation or other sources, and lists what it could not build or test from the text alone ([common-process.md](common-process.md), step 4). Without subagents, run either role inline in the session.
 
+Resume state of a spec audit (mode auditar): `.baco/logs/retomada/auditoria-spec-<nome>.md`, with the reports and the findings already weighed ([dispatch.md](dispatch.md), section 4). Past `context.handoff_at`, switch without asking (SKILL.md, "Conversation size").
+
 ## Cut and evidence
 
 Identify the source actually consulted (name/path, version/branch/commit when they exist), the audited scope, and the relations with vision, decisions, policies, adjacent specs and available QA. If access is missing, say so and weaken the conclusion accordingly. Never use the state of the code as a substitute for the contract. Run `baco validate-spec <spec>` as mechanical input (duplicate IDs, CAs without Dado/Quando/Então, missing acceptance section, version mismatch, dangling references); a clean run is not a semantic review.
@@ -104,8 +106,9 @@ Each finding gets exactly one of four outcomes, recorded with its reason:
 Rules:
 - A **comprehension gap is never contested.** If a reader could not understand the text, the text is what gets fixed, even if the intent was right.
 - **Severity only changes by contesting**, with evidence. Nobody lowers a finding quietly by rewording it.
-- **Alert when a fix undoes an earlier fix.** Before applying a fix, check the history of the document or the earlier findings; if the fix reverses what an earlier finding made you do, stop and put both findings in front of the human, instead of going back and forth.
+- **Alert when a fix undoes an earlier fix.** Before applying a fix, check the history of the document or the earlier findings; if the fix reverses what an earlier finding made you do, stop and put both findings in front of the human, instead of going back and forth (in the autonomous stretch of phase 2, as the next rules say).
 - Contested and escalated items never stop the other work in autonomous execution ([implementation.md](implementation.md)): they go on the end-of-run summary for the person.
+- In the autonomous stretch of phase 2 ([spec-model.md](spec-model.md), "Autonomous stretch"), you decide alone what is technical, wording, coverage or detail, recorded as "decidido pelo agente, conferir no fim"; escalate only a product matter, which goes into the single message at the gate, and a fix that would undo an earlier fix goes there too instead of stopping. Only a critical case holds its part early.
 
 ## Recording findings
 

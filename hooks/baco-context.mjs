@@ -23,7 +23,8 @@ const NOTE = 'This project is managed with BACO-SDD (.baco/config.yaml present).
 // After an automatic summary (SessionStart with source "compact"), what the summary may have lost is on disk.
 const AFTER_COMPACT = ' The conversation was just summarized automatically. Before the next step, re-read the '
   + '`baco-sdd` SKILL.md, the reference of the current phase and the `## Retomada` section of the current delivery\'s '
-  + '`progresso.md` (with its `Tarefas em andamento` table), and continue from them, not from the summary alone.';
+  + '`progresso.md` (with its `Tarefas em andamento` table) or, outside a delivery, the stage file in `.baco/logs/retomada/`, '
+  + 'and continue from them, not from the summary alone.';
 
 const harnessNote = (problems) => ' Harness files: '
   + problems.map((p) => `\`${p.file}\` (for ${p.harnesses.join(', ')}) is ${p.status === 'missing' ? 'missing' : 'different from the skill template'}, template ${p.template}`).join('; ')

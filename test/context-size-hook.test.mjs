@@ -75,6 +75,13 @@ test('above the default threshold (290000): warns once with the measured size, a
   assert.match(out.additionalContext, /baco-sdd/);
   assert.match(out.additionalContext, /Conversation size/);
   assert.match(out.additionalContext, /session sess-1/, 'names this conversation for the new one');
+  // The same message in every phase: never ask, save the state where the phase keeps it, switch,
+  // and never send a summary back.
+  assert.match(out.additionalContext, /in any phase/);
+  assert.match(out.additionalContext, /never ask whether to switch/);
+  assert.match(out.additionalContext, /\.baco\/logs\/retomada\//);
+  assert.match(out.additionalContext, /never send a summary/);
+  assert.doesNotMatch(out.additionalContext, /phases 6 to 8|auto_handoff/, 'no phase limit and no key any more');
   assert.equal(run(input(repo, t), state).stdout, '', 'same level: no second warning');
 });
 

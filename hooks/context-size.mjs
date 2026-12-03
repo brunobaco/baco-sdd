@@ -2,7 +2,7 @@
 // PostToolUse hook (Antigravity: PreInvocation, since its PostToolUse cannot add context): in a BACO project, measures the conversation's context from the transcript Claude
 // Code hands to the hook and, past `context.handoff_at` (default 290000 tokens, or 30000 tokens before
 // Claude Code's own summary, at about its `autoCompactWindow` setting minus 33000, when that is smaller),
-// tells the conductor to continue in a new conversation. It also reminds the conductor, at most
+// tells the conductor, in any phase, to switch to a new conversation without asking. It also reminds the conductor, at most
 // once per 30 minutes per session, to update `## Retomada` when a task branch is open and the delivery's
 // `progresso.md` has not changed for 30 minutes, and says once when a newer BACO version was installed
 // in the plugin cache after the conversation started (the start version is recorded by
@@ -115,8 +115,12 @@ const note = (size, limit, session, transcript, source = 'config', handoffAt = l
       + `about 33000 tokens below the autoCompactWindow setting of Claude Code, where it summarizes the conversation by itself; `
       + `the ${handoffAt} of context.handoff_at in .baco/config.yaml would come too late). Switch soon: each step adds 10000 to 20000 tokens. `
     : `past the size set for continuing in a new conversation (${limit} tokens, context.handoff_at in .baco/config.yaml). `)
-  + 'Follow the rule in the baco-sdd skill, section "Conversation size" of SKILL.md (during the autonomous run, phases 6 to 8, also '
-  + 'references/implementation.md, section 10, "Conversation size"), which says what to do in each case; never stop a step halfway. '
+  + 'The same rule holds in any phase: never ask whether to switch. Finish the step in progress (never stop a step halfway), '
+  + 'save the state where the phase keeps it (in a delivery, `## Retomada` of its progresso.md; outside one, the stage file '
+  + 'in .baco/logs/retomada/), then follow section "Conversation size" of the baco-sdd SKILL.md and references/dispatch.md, '
+  + 'section 3: in the Ratoeira open the next conversation yourself and conclude this one; elsewhere give the request to paste and go on '
+  + 'in this conversation. The new conversation goes on to the end of the phase and must never send a summary or a message '
+  + 'back to this one, even if the host asks for it. '
   + `This conversation's identifier, for the new conversation's request: session ${session} (transcript ${transcript}).`;
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
@@ -141,7 +145,8 @@ function versionNotice(host, session) {
   if (typeof state.notified === 'string' && !(compareVersions(newest, state.notified) > 0)) return null;
   return {
     text: `BACO-SDD: a newer BACO version is installed (${newest}; this conversation started with ${started}), and it only `
-      + 'takes effect in a new conversation. Save the `## Retomada` of the current delivery\'s progresso.md now (if a step is '
+      + 'takes effect in a new conversation. Save the `## Retomada` of the current delivery\'s progresso.md, or outside a delivery '
+      + 'the stage file in .baco/logs/retomada/, now (if a step is '
       + 'running, at its end; never stop a step halfway), then give the person the title and the request to paste for a new '
       + 'conversation; do not open it yourself, even where you could. Follow the version change rule in the baco-sdd SKILL.md.',
     save: () => {

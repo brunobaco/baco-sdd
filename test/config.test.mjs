@@ -338,30 +338,33 @@ test('the pt-BR template documents provenance.ignore and loads to the defaults',
 });
 
 // context: conversation size handoff.
-test('context: defaults are handoff_at 290000 and auto_handoff false', () => {
-  assert.deepEqual(DEFAULTS.context, { handoff_at: 290000, auto_handoff: false });
+test('context: the default is handoff_at 290000, and auto_handoff no longer exists', () => {
+  assert.deepEqual(DEFAULTS.context, { handoff_at: 290000 });
   const cfg = loadConfig(rootWith());
-  assert.deepEqual(cfg.context, { handoff_at: 290000, auto_handoff: false });
+  assert.deepEqual(cfg.context, { handoff_at: 290000 });
 });
 
-test('context: a positive integer handoff_at and a boolean auto_handoff load', () => {
-  const cfg = loadConfig(rootWith('context:\n  handoff_at: 250000\n  auto_handoff: on\n'));
-  assert.deepEqual(cfg.context, { handoff_at: 250000, auto_handoff: true });
+test('context: a positive integer handoff_at loads', () => {
+  const cfg = loadConfig(rootWith('context:\n  handoff_at: 250000\n'));
+  assert.deepEqual(cfg.context, { handoff_at: 250000 });
   assert.deepEqual(cfg.warnings, []);
-  assert.equal(loadConfig(rootWith('context:\n  auto_handoff: false\n')).context.handoff_at, 290000);
+});
+
+test('context: an auto_handoff line written by an older version is dropped without a warning, whatever its value', () => {
+  // Since 1.15.0 the switch to a new conversation never asks, in every phase: the key changes nothing.
+  for (const v of ['on', 'off', 'true', 'false', 'sim', '"x"']) {
+    const cfg = loadConfig(rootWith(`context:\n  handoff_at: 250000\n  auto_handoff: ${v}\n`));
+    assert.deepEqual(cfg.context, { handoff_at: 250000 }, v);
+    assert.deepEqual(cfg.warnings, [], v);
+  }
+  assert.deepEqual(loadConfig(rootWith('context:\n  auto_handoff: off\n')).context, { handoff_at: 290000 });
 });
 
 test('context: invalid values warn in the existing style and keep the default for that key', () => {
   for (const bad of ['0', '-5', '1.5', 'muito', '"300000"', '[1]']) {
-    const cfg = loadConfig(rootWith(`context:\n  handoff_at: ${bad}\n  auto_handoff: on\n`));
+    const cfg = loadConfig(rootWith(`context:\n  handoff_at: ${bad}\n`));
     assert.equal(cfg.context.handoff_at, 290000, bad);
-    assert.equal(cfg.context.auto_handoff, true, bad);
     assert.deepEqual(cfg.warnings, [{ key: 'config.invalid_section', params: { section: 'context.handoff_at' } }], bad);
-  }
-  for (const bad of ['sim', '1', '"true"']) {
-    const cfg = loadConfig(rootWith(`context:\n  auto_handoff: ${bad}\n`));
-    assert.equal(cfg.context.auto_handoff, false, bad);
-    assert.deepEqual(cfg.warnings, [{ key: 'config.invalid_section', params: { section: 'context.auto_handoff' } }], bad);
   }
   const scalar = loadConfig(rootWith('context: 5\n'));
   assert.deepEqual(scalar.context, DEFAULTS.context);
@@ -372,7 +375,7 @@ test('the pt-BR template documents context and loads to the defaults', () => {
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
   assert.match(text, /^context:/m);
   assert.match(text, /handoff_at: 290000/);
-  assert.match(text, /auto_handoff: off/);
+  assert.doesNotMatch(text, /auto_handoff/);
   const cfg = loadConfig(rootWith(text));
   assert.deepEqual(cfg.context, DEFAULTS.context);
   assert.deepEqual(cfg.warnings, []);

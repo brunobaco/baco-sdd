@@ -2,6 +2,8 @@
 
 Output: an audit of the delivered code against the planned spec version, the updated catalog, QA, ADRs, plan and roadmap, the lessons in `progresso.md`, and the documentary reconciliation done. Load this reference after the delivery merged ([delivery.md](delivery.md)). Also load [common-process.md](common-process.md): its step 5 (the two-way documentary reconciliation gate) applies here, and [spec-change.md](spec-change.md) for divergences.
 
+Resume state: `## Retomada` of the delivery's `progresso.md` ([dispatch.md](dispatch.md), section 4). Past `context.handoff_at`, switch without asking (SKILL.md, "Conversation size").
+
 Roles named below are subagents when the host has them; otherwise run the role inline in the session. Never ask a non-developer to run an engine command, and when an exit 1 or 2 is a guard doing its job, say so in plain words. Times written to records come from `date`. The catalog is the only record of what reality is, and this phase is the only one that moves `Implementação`, `Versão implementada`, `Validação` and `Versão validada`. Never move them on faith: only on evidence from this delivery.
 
 ## 1. Where the edits go

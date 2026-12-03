@@ -2,6 +2,8 @@
 
 Output: one record per task of the approved plan, in each adapter listed in `tracker` of `.baco/config.yaml`. Gate: `task_batch` (see [gates.md](gates.md)). Load this reference after the plan of a delivery is approved ([planning.md](planning.md)) and the user wants the work released. Also load [common-process.md](common-process.md) for the reconciliation gate (step 5).
 
+Resume state: `## Retomada` of the delivery's `progresso.md` ([dispatch.md](dispatch.md), section 4). Past `context.handoff_at`, switch without asking (SKILL.md, "Conversation size").
+
 Roles named below are subagents when the host has them; otherwise run the role inline in the session. Run the role [publisher](roles/publisher.md) for the preparation, the writing and the read-back; you present the batch and run the gate.
 
 Approving a spec, approving a plan or looking at existing issues is **not** approval to publish. A recommendation never counts as approval.
