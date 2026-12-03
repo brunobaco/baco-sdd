@@ -161,6 +161,66 @@ test('outside a BACO project, or with garbage input, the hook allows and exits 0
   }
 });
 
+// A stage outside a delivery (phase 2, for example) keeps its resume state in
+// .baco/logs/retomada/<etapa>.md, with the same `## Retomada` fields. While its autonomous stretch
+// runs (after discovery, up to the approval gate), the same guard applies.
+const STAGE = '.baco/logs/retomada/spec-pedidos.md';
+const stage = (status, { autonomous = 'sim', conductor = `/portal/?chat=claude%3A${CONDUCTOR}&de=pessoa%40example.com` } = {}) => [
+  '# Etapa | spec-pedidos', '', '## Retomada', '',
+  '- **Atualizado em:** 2026-12-03 10:00',
+  '- **Etapa:** fase 2 (Especificação), evoluir',
+  `- **Situação:** ${status}`,
+  `- **Execução autônoma:** ${autonomous}`,
+  `- **Conversa condutora:** ${conductor}`,
+  '- **Próximo passo:** rodar o leitor frio', '',
+].join('\n');
+const stageRepo = async (status, opts) => track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n', [STAGE]: stage(status, opts) }));
+
+test('stage outside a delivery, running its autonomous stretch: the conductor may not ask nor end, and is told the stage rules', async () => {
+  const repo = await stageRepo('rodando');
+  const denied = json(run(ask(repo), tmp())).hookSpecificOutput;
+  assert.equal(denied.permissionDecision, 'deny');
+  assert.match(denied.permissionDecisionReason, /spec-pedidos/);
+  assert.match(denied.permissionDecisionReason, /decidido pelo agente, conferir no fim/);
+  assert.match(denied.permissionDecisionReason, /\.baco\/logs\/retomada\/spec-pedidos\.md/);
+  const blocked = json(run(stop(repo), tmp()));
+  assert.equal(blocked.decision, 'block');
+  assert.match(blocked.reason, /spec-pedidos/);
+  assert.match(blocked.reason, /segundo plano/, 'a role running in the background is waited for in the foreground');
+  for (const s of ['parado para conversa nova', 'parado na aprovação', 'parado por pergunta', 'parado a pedido']) assert.match(blocked.reason, new RegExp(`"${s}"`));
+});
+
+test('stage: another conversation, a stage not running, a stage in discovery (not autonomous) and a subagent are left alone', async () => {
+  const repo = await stageRepo('rodando');
+  assert.equal(run(ask(repo, OTHER), tmp()).stdout, '');
+  assert.equal(run(stop(repo, OTHER), tmp()).stdout, '');
+  assert.equal(run(ask(repo, CONDUCTOR, { agent_id: 'a1' }), tmp()).stdout, '');
+  for (const [status, autonomous] of [['parado na aprovação', 'sim'], ['parado para conversa nova', 'sim'], ['fim', 'sim'], ['rodando', 'não']]) {
+    writeFileSync(join(repo, STAGE), stage(status, { autonomous }));
+    assert.equal(run(ask(repo), tmp()).stdout, '', `${status} / ${autonomous}`);
+    assert.equal(run(stop(repo), tmp()).stdout, '', `${status} / ${autonomous}`);
+  }
+});
+
+test('stage: Stop gives up after three blocks without a new commit; a commit on a docs branch is progress', async () => {
+  const repo = await stageRepo('rodando');
+  execFileSync('git', ['branch', 'docs/spec-pedidos'], { cwd: repo });
+  const state = tmp();
+  for (let i = 0; i < 3; i++) assert.equal(json(run(stop(repo, CONDUCTOR, { stop_hook_active: i > 0 }), state)).decision, 'block');
+  assert.equal(run(stop(repo, CONDUCTOR, { stop_hook_active: true }), state).stdout, '', 'the fourth stop goes through');
+  commit(repo, { 'docs/specs/spec-pedidos.md': 'x\n' }, 'docs: spec de pedidos');
+  execFileSync('git', ['branch', '-f', 'docs/spec-pedidos'], { cwd: repo });
+  assert.equal(json(run(stop(repo, CONDUCTOR, { stop_hook_active: true }), state)).decision, 'block', 'a new commit on the docs branch: blocks again');
+});
+
+test('stage: from a task worktree the main checkout stage file decides', async () => {
+  const repo = await stageRepo('rodando');
+  const wt = join(repo, '.worktrees', 'copia');
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'docs/copia', wt], { cwd: repo });
+  rmSync(join(wt, STAGE), { force: true });
+  assert.equal(json(run(ask(wt), tmp())).hookSpecificOutput.permissionDecision, 'deny');
+});
+
 // Antigravity CLI (checked live on 1.5.15): PreToolUse on `ask_question` expects `decision: "deny"`
 // or `decision: "allow"` (never empty); Stop expects `decision: "continue"` with `reason`, or `{}`
 // to let the turn end, and sends `terminationReason`.
