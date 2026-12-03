@@ -1,5 +1,21 @@
 # Histórico de mudanças
 
+## 1.15.0 (2026-12-03)
+
+A especificação (fase 2) corre sozinha depois da conversa com a pessoa até a aprovação, e nenhuma fase pergunta mais se pode continuar numa conversa nova.
+
+- Trecho autônomo da fase 2 (`spec-model.md`, "Autonomous stretch"; `spec-change.md`, seção 1; `common-process.md`, passos 2 e 6; `review-protocol.md`, "Handling review findings"; `gates.md`; `SKILL.md`, "Core rules"): fechada a descoberta, o agente escreve ou evolui a spec, relê a spec inteira, atualiza QA, catálogo e histórico, roda o `validate-spec` até a saída 0, o leitor frio e o auditor quando cabe, trata os achados, roda o simplificador e só então para no `spec_approval`, com uma mensagem única: o que muda em cada spec, as decisões do agente para conferir e as dúvidas de produto que sobraram, cada uma com a recomendação. O que é técnico, de texto, de cobertura ou de detalhe ele decide e registra como "decidido pelo agente, conferir no fim". Só um caso crítico (achado bloqueante que depende de decisão de produto sem padrão razoável, ou mudança no que a pessoa já aprovou) segura a parte afetada, e o resto segue. Quem quiser ver passo a passo pede para aquela spec.
+- Troca de conversa sem perguntar em qualquer fase (`SKILL.md`, "Conversation size"; `dispatch.md`, seção 3; `implementation.md`, seção 10): passado o `context.handoff_at`, o agente termina o passo, salva o estado, e na Ratoeira abre a conversa seguinte e conclui a atual; fora dela deixa o pedido pronto para colar e segue. A conversa nova vai até o fim da fase. Uma conversa aberta por troca nunca manda resumo nem mensagem para trás, mesmo que a Ratoeira peça, e a conversa antiga acordada pelo retorno automático da Ratoeira não trabalha: diz numa linha onde o trabalho segue e se conclui de novo.
+- Retomada fora de uma entrega (`dispatch.md`, seção 4; modelo novo `templates/pt-BR/retomada-etapa.md`; uma linha no começo de `configure.md`, `project-bootstrap.md`, `architecture.md`, `planning.md`, `issue.md`, `review-protocol.md`, `task-publication.md` e `reconciliation.md`): cada fase tem o seu lugar de retomada. Fora de uma entrega, é o arquivo de etapa `.baco/logs/retomada/<etapa>.md` (ignorado pelo git), com passo atual, o que foi feito, os relatórios das revisões, o tratamento de cada achado, as decisões do agente, as perguntas para a pessoa, as instruções dela, o início da etapa e as trocas de conversa. A abertura da sessão oferece continuar uma etapa inacabada.
+- Gancho `autonomy-guard` (`hooks/autonomy-guard.mjs`): também protege a etapa fora de uma entrega enquanto o arquivo dela diz `Execução autônoma: sim` e `Situação: rodando`, recusando pergunta e fim de turno da conversa condutora; a etapa encerra em `parado na aprovação`, `parado para conversa nova`, `parado por pergunta` ou `parado a pedido`.
+- Ganchos de tamanho e de abertura (`hooks/context-size.mjs`, `hooks/baco-context.mjs`): o aviso de tamanho é o mesmo em qualquer fase (nunca perguntar, onde salvar o estado, nunca mandar resumo para trás); o aviso de versão nova e a releitura depois do resumo automático apontam também para o arquivo de etapa quando o trabalho está fora de uma entrega.
+- Motor e configuração (`scripts/lib/config.mjs`, `scripts/README.md`, `configure.md`, `configure-questions-tools.md` pergunta 8, modelo `config.yaml`): `context.auto_handoff` sai. A linha antiga é descartada sem aviso; a pergunta "Troca de conversa sem perguntar" vira uma frase que explica a troca; o resumo da configuração diz como a troca funciona.
+- READMEs: a linha da fase 2 e a da troca de conversa por tamanho.
+
+### Para projetos já configurados: o que revisar na 1.15.0
+
+Nenhuma chave nova. A linha `auto_handoff` do `.baco/config.yaml` não muda mais nada: pode ficar, e o agente a tira na próxima vez que mexer no arquivo. Se o `.gitignore` do projeto já ignora `.baco/logs/` (conferido na abertura da sessão), os arquivos de etapa ficam fora do git sem outra mudança. Quem usa o plugin do Antigravity roda `node tools/antigravity.mjs` de novo.
+
 ## 1.14.2 (2026-12-03)
 
 O `baco board --apply` deixa de acusar falha de conferência quando o GitHub omite um cartão editado da listagem do projeto.
