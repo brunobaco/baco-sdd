@@ -916,7 +916,13 @@ Object.assign(messages['pt-BR'], {
   'board.applied_unknown_issue': 'A issue {url} não é desta entrega (não está nos arquivos das tarefas nem na linha "Issue mãe"); nada foi registrado.',
   'board.applied_unknown_status': 'A coluna "{status}" não está na configuração do quadro ({columns}); nada foi registrado.',
   'board.applied_ok': '{n} card(s) atualizado(s) no quadro, conferido(s) e registrado(s) em {path}.',
+  'board.verified_by_issue': '{item}: não apareceu na listagem do quadro, conferido pela issue: ok ("{status}").',
+  'board.verified_by_pr': '{item}: não apareceu na listagem do quadro, conferido pelo PR: ok ("{status}").',
   'board.apply_failed': 'Falha ao atualizar {item} para "{status}" no quadro: {error}.',
+  'board.apply_failed_mismatch': 'Falha ao conferir {item} no quadro: valor diferente do esperado (esperado "{status}", veio "{actual}").',
+  'board.apply_failed_mismatch_direct': 'Falha ao conferir {item} no quadro: não apareceu na listagem do quadro e, pela consulta direta ({source}), veio valor diferente do esperado (esperado "{status}", veio "{actual}").',
+  'board.apply_failed_missing_direct': 'Falha ao conferir {item} no quadro: não apareceu na listagem do quadro nem no projeto #{number} pela consulta direta ({source}).',
+  'board.apply_failed_direct_error': 'Falha ao conferir {item} no quadro: não apareceu na listagem do quadro e a consulta direta ({source}) falhou ({error}).',
 });
 
 Object.assign(messages.en, {
@@ -930,7 +936,13 @@ Object.assign(messages.en, {
   'board.applied_unknown_issue': 'Issue {url} is not part of this delivery (not in the task files nor in the "Issue mãe" line); nothing was recorded.',
   'board.applied_unknown_status': 'Column "{status}" is not in the board configuration ({columns}); nothing was recorded.',
   'board.applied_ok': '{n} card(s) updated on the board, verified and recorded in {path}.',
+  'board.verified_by_issue': '{item}: absent from board listing, verified via issue: ok ("{status}").',
+  'board.verified_by_pr': '{item}: absent from board listing, verified via PR: ok ("{status}").',
   'board.apply_failed': 'Failed to update {item} to "{status}" on the board: {error}.',
+  'board.apply_failed_mismatch': 'Failed to verify {item} on the board: value differs from expected (expected "{status}", got "{actual}").',
+  'board.apply_failed_mismatch_direct': 'Failed to verify {item} on the board: absent from board listing and direct lookup ({source}) returned a different value (expected "{status}", got "{actual}").',
+  'board.apply_failed_missing_direct': 'Failed to verify {item} on the board: absent from board listing and not found in project #{number} via direct lookup ({source}).',
+  'board.apply_failed_direct_error': 'Failed to verify {item} on the board: absent from board listing and direct lookup ({source}) failed ({error}).',
 });
 
 // 1.7.0: answers of AI tools run in non-interactive JSON mode (Antigravity CLI).

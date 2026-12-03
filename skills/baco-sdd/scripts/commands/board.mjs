@@ -204,6 +204,92 @@ function fieldValueOf(item, fieldName) {
 
 const BOARD_LIST_INITIAL_LIMIT = 100;
 const BOARD_LIST_MAX_LIMIT = 10000;
+const ITEM_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/(issues|pull)\/(\d+)(?:[/?#].*)?$/;
+
+function parseItemUrl(url) {
+  const m = ITEM_URL.exec(String(url ?? '').trim());
+  if (!m) return null;
+  return {
+    owner: m[1],
+    repo: m[2],
+    kind: m[3] === 'pull' ? 'pullRequest' : 'issue',
+    number: Number(m[4]),
+  };
+}
+
+const directItemQuery = (kind) => `query($owner: String!, $repo: String!, $number: Int!, $field: String!) {
+  repository(owner: $owner, name: $repo) {
+    ${kind}(number: $number) {
+      projectItems(first: 50, includeArchived: true) {
+        nodes {
+          project {
+            number
+            owner {
+              ... on User { login }
+              ... on Organization { login }
+            }
+          }
+          fieldValueByName(name: $field) {
+            ... on ProjectV2ItemFieldSingleSelectValue { name }
+            ... on ProjectV2ItemFieldTextValue { text }
+            ... on ProjectV2ItemFieldIterationValue { title }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const DIRECT_ITEM_QUERIES = {
+  issue: directItemQuery('issue'),
+  pullRequest: directItemQuery('pullRequest'),
+};
+
+function extractGraphqlFieldValue(fv) {
+  if (!fv || typeof fv !== 'object') return null;
+  if (typeof fv.name === 'string') return fv.name;
+  if (typeof fv.text === 'string') return fv.text;
+  if (typeof fv.title === 'string') return fv.title;
+  return null;
+}
+
+function matchesProject(nodeProject, project) {
+  if (!nodeProject || Number(nodeProject.number) !== Number(project.number)) return false;
+  const wantOwner = typeof project.owner === 'string' ? project.owner.trim() : '';
+  const gotOwner = typeof nodeProject.owner?.login === 'string' ? nodeProject.owner.login.trim() : '';
+  if (!wantOwner || wantOwner === '@me' || !gotOwner) return true;
+  return fold(gotOwner) === fold(wantOwner);
+}
+
+// Fallback read-back for cards omitted by `gh project item-list`: queries the issue or PR directly
+// via GraphQL (`projectItems`), matching the configured project and field.
+function readBoardItemDirect(url, project, root) {
+  const ref = parseItemUrl(url);
+  if (!ref) return { ok: false, kind: 'issue', error: 'invalid GitHub issue/PR URL' };
+  const res = ghRun([
+    'api', 'graphql',
+    '-f', `query=${DIRECT_ITEM_QUERIES[ref.kind]}`,
+    '-f', `owner=${ref.owner}`,
+    '-f', `repo=${ref.repo}`,
+    '-F', `number=${ref.number}`,
+    '-f', `field=${project.field}`,
+  ], root);
+  if (!res.ok) return { ok: false, kind: ref.kind, error: res.error };
+  let parsed;
+  try { parsed = JSON.parse(res.stdout); } catch (e) { return { ok: false, kind: ref.kind, error: `JSON: ${e.message}` }; }
+  const gqlErr = Array.isArray(parsed?.errors) && parsed.errors.length
+    ? parsed.errors.map((e) => e?.message).filter(Boolean).join('; ')
+    : null;
+  const itemNode = parsed?.data?.repository?.[ref.kind];
+  if (!itemNode) return { ok: false, kind: ref.kind, error: gqlErr || 'item not found' };
+  const nodes = Array.isArray(itemNode?.projectItems?.nodes) ? itemNode.projectItems.nodes : [];
+  const match = nodes.find((n) => matchesProject(n?.project, project));
+  if (!match) {
+    if (gqlErr) return { ok: false, kind: ref.kind, error: gqlErr };
+    return { ok: true, kind: ref.kind, found: false, value: null };
+  }
+  return { ok: true, kind: ref.kind, found: true, value: extractGraphqlFieldValue(match.fieldValueByName) };
+}
 
 // Queries `gh project item-list` with expanding limits based on `totalCount` (or page fill when
 // `totalCount` is absent) so large boards (> 200 items) never drop edited cards from read-back.
@@ -233,8 +319,9 @@ function listBoardItems(project, root, wantedUrls) {
   return { items: lastItems };
 }
 
-// Applies the pending board moves via gh, reads the board back to verify each move, and returns
-// { applied: [{ item, url, status }], failed: [{ item, url, status, error }] }.
+// Applies the pending board moves via gh, reads the board back to verify each move (falling back to
+// a direct GraphQL lookup on the issue/PR when `item-list` omits an edited card), and returns
+// { applied: [{ item, url, status, verifiedBy? }], failed: [{ item, url, status, reason?, actual?, verifiedBy?, error }] }.
 export function applyBoardChanges(changes, project, root) {
   const edited = [];
   const failed = [];
@@ -265,9 +352,45 @@ export function applyBoardChanges(changes, project, root) {
   }
   const applied = [];
   for (const it of edited) {
-    const actual = byUrl.get(it.url);
-    if (actual === it.status) applied.push({ item: it.task ?? null, url: it.url, status: it.status });
-    else failed.push({ item: it.task ?? null, url: it.url, status: it.status, error: `read-back: expected "${it.status}", got "${actual ?? '-'}"` });
+    if (byUrl.has(it.url)) {
+      const actual = byUrl.get(it.url);
+      if (actual === it.status) applied.push({ item: it.task ?? null, url: it.url, status: it.status });
+      else failed.push({ item: it.task ?? null, url: it.url, status: it.status, reason: 'mismatch', actual: actual ?? null, error: `read-back: expected "${it.status}", got "${actual ?? '-'}"` });
+      continue;
+    }
+    const direct = readBoardItemDirect(it.url, project, root);
+    if (direct.ok && direct.found && direct.value === it.status) {
+      applied.push({ item: it.task ?? null, url: it.url, status: it.status, verifiedBy: direct.kind });
+    } else if (direct.ok && direct.found) {
+      failed.push({
+        item: it.task ?? null,
+        url: it.url,
+        status: it.status,
+        reason: 'mismatch_direct',
+        actual: direct.value ?? null,
+        verifiedBy: direct.kind,
+        error: `read-back (via ${direct.kind}): expected "${it.status}", got "${direct.value ?? '-'}"`,
+      });
+    } else if (direct.ok) {
+      failed.push({
+        item: it.task ?? null,
+        url: it.url,
+        status: it.status,
+        reason: 'missing_direct',
+        verifiedBy: direct.kind,
+        error: `read-back: absent from board listing and not found in project #${project.number} via ${direct.kind}`,
+      });
+    } else {
+      failed.push({
+        item: it.task ?? null,
+        url: it.url,
+        status: it.status,
+        reason: 'direct_error',
+        verifiedBy: direct.kind,
+        directError: direct.error,
+        error: `read-back: absent from board listing; ${direct.kind} lookup failed: ${direct.error}`,
+      });
+    }
   }
   return { applied, failed };
 }
@@ -353,7 +476,26 @@ export async function run(args, ctx) {
     if (!parentUrl) messages.push({ key: 'board.parent_missing' });
     if (missing.length) messages.push({ key: 'board.tasks_missing', params: { tasks: missing.join(', ') } });
     if (moved.length) messages.push({ key: 'board.applied_ok', params: { n: moved.length, path: recordRel } });
-    for (const f of failed) messages.push({ key: 'board.apply_failed', params: { item: label(f.item, f.url), status: f.status, error: f.error } });
+    for (const m of moved) {
+      if (!m.verifiedBy) continue;
+      const key = m.verifiedBy === 'pullRequest' ? 'board.verified_by_pr' : 'board.verified_by_issue';
+      messages.push({ key, params: { item: label(m.item, m.url), status: m.status } });
+    }
+    for (const f of failed) {
+      const item = label(f.item, f.url);
+      const source = f.verifiedBy === 'pullRequest' ? 'PR' : 'issue';
+      if (f.reason === 'mismatch') {
+        messages.push({ key: 'board.apply_failed_mismatch', params: { item, status: f.status, actual: f.actual ?? '-' } });
+      } else if (f.reason === 'mismatch_direct') {
+        messages.push({ key: 'board.apply_failed_mismatch_direct', params: { item, source, status: f.status, actual: f.actual ?? '-' } });
+      } else if (f.reason === 'missing_direct') {
+        messages.push({ key: 'board.apply_failed_missing_direct', params: { item, source, number: project.number } });
+      } else if (f.reason === 'direct_error') {
+        messages.push({ key: 'board.apply_failed_direct_error', params: { item, source, error: f.directError ?? f.error } });
+      } else {
+        messages.push({ key: 'board.apply_failed', params: { item, status: f.status, error: f.error } });
+      }
+    }
     return {
       code: failed.length ? 1 : 0,
       data: {

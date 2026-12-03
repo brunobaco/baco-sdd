@@ -1,5 +1,16 @@
 # Histórico de mudanças
 
+## 1.14.2 (2026-12-03)
+
+O `baco board --apply` deixa de acusar falha de conferência quando o GitHub omite um cartão editado da listagem do projeto.
+
+- Conferência direta pela issue ou PR quando o cartão não vem em `gh project item-list` (`scripts/commands/board.mjs`, `scripts/lib/messages.mjs`, `scripts/README.md`): na conferência de volta depois dos `gh project item-edit`, se uma URL editada não aparece na listagem do quadro mesmo com `totalCount` igual ao número de itens retornados, o motor consulta direto via GraphQL (`repository.issue(number).projectItems` ou `pullRequest(number).projectItems`, com `includeArchived: true`), filtra pelo número e pelo dono do projeto (quando não for `@me`) e lê `fieldValueByName(name: <campo>)`. Quando o valor bate, o cartão entra em `applied` (com `verifiedBy`), é gravado no registro do quadro e a saída é 0.
+- Mensagens separadas por causa (`scripts/lib/messages.mjs`): a saída distingue o cartão conferido pela consulta direta (`não apareceu na listagem do quadro, conferido pela issue: ok`), a divergência real de valor na listagem ou na consulta direta, a ausência do item no projeto pela consulta direta e o erro na consulta direta.
+
+### Para projetos já configurados: o que revisar na 1.14.2
+
+Nenhuma chave nova. Basta atualizar o plugin ou a skill; quem usa o plugin do Antigravity roda `node tools/antigravity.mjs` de novo.
+
 ## 1.14.1 (2026-12-03)
 
 A troca automática de conversa por tamanho deixa de parar a entrega na fase 8 (Entrega).
