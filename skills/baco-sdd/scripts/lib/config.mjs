@@ -69,9 +69,9 @@ export const DEFAULTS = {
   roles: {},
   // Paths (git pathspec globs) that, like <docs_root>/entregas/**, never make a recorded head stale (R26).
   provenance: { ignore: [] },
-  // Conversation size (input + cache tokens of the last answer) from which the conductor suggests,
-  // or with auto_handoff makes during construction, the switch to a new conversation.
-  context: { handoff_at: 290000, auto_handoff: false },
+  // Conversation size (input + cache tokens of the last answer) from which the conductor switches to
+  // a new conversation, in any phase, without asking. `auto_handoff` (up to 1.14) is dropped on load.
+  context: { handoff_at: 290000 },
   // github.project: the GitHub Project board that mirrors the delivery's tasks (owner, number,
   // field, status). Unset by default; used only with `github` in `tracker`. See githubProject().
   github: {},
@@ -725,7 +725,7 @@ export function resolveConfig(parsed) {
   }
   // Plain keys checked by type; a bad value is dropped (the default stays) with config.invalid_section.
   const SECTION_CHECKS = {
-    context: { handoff_at: positiveInt, auto_handoff: isBool },
+    context: { handoff_at: positiveInt },
     test_runs: { screen_task_full: isBool, ci_full: oneOf(['merge', 'manual']) },
     ci: { monthly_minutes: positiveInt },
     delivery: { target: oneOf(['integration', 'main']), integration_merge: oneOf(['ask', 'auto']) },
@@ -733,6 +733,12 @@ export function resolveConfig(parsed) {
   };
   for (const [section, checks] of Object.entries(SECTION_CHECKS)) {
     if (isPlainObject(user[section])) user = { ...user, [section]: checkKeys(section, user[section], checks, warnings) };
+  }
+  // context.auto_handoff (up to 1.14): retired, the switch never asks in any phase. An old line is
+  // dropped quietly, whatever its value; configure.md offers once to remove it from the file.
+  if (isPlainObject(user.context) && Object.hasOwn(user.context, 'auto_handoff')) {
+    const { auto_handoff: _retired, ...rest } = user.context;
+    user = { ...user, context: rest };
   }
   // qa.specialist: a list of non-empty texts (see textList).
   if (isPlainObject(user.qa) && user.qa.specialist !== undefined && user.qa.specialist !== null) {
