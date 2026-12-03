@@ -26,6 +26,7 @@ Roles named below are subagents when the host has them; otherwise run the role i
 - Recommend alternatives with grounds and consequences; a recommendation never counts as approval. Always offer the option to defer a decision and record its impact.
 - Short checkpoint after a coherent set of decisions or at signs of fatigue: confirmed, pending items that block behaviors, next path. The user may pause, end discovery, ask for a partial candidate or resume without answering everything.
 - Sufficiency: when scope and main outcomes are modelable, produce a candidate with identified gaps and delimited effects. Do not chase completeness of every possible question; never call an operation ready while its essential rule stays ambiguous.
+- End of the conversation. In phase 2, once discovery closes (the person answered what only they can answer, or said to go on), the phase runs on its own up to `spec_approval` ([spec-model.md](spec-model.md), "Autonomous stretch"): every presentation to the owner this file asks for in sections 2 to 5 (a pending item, a doubt, a source conflict, a review finding, an issue that could change the contract) goes into the single message at the gate, never into a question mid-way, except for a critical case, and even then only the affected part waits.
 
 Checkpoint message (use these words, fill the brackets):
 
@@ -71,7 +72,7 @@ Preserve authorization, integrity, consistency and atomicity, without imposing a
 - During discovery: keep incremental state with decisions, deltas and pending items; do not reprint the whole spec after each answer. Produce the complete document only when asked, at the end of a discovery milestone, or for explicit review. By default do not bump the version on each isolated answer.
 - Create: deliver the complete candidate when asked, even partial, with closed scope, constraints, criteria, pending items with consequence and a coherent verdict.
 - Audit: report prioritized findings with evidence and recommendation; never simulate applied fixes.
-- Evolve: deliver impact analysis first, then the editable delta; a consolidated version only when asked or needed for use. A partially superseded decision stays in force for the part that remains; the version row says which part changed.
+- Evolve: deliver impact analysis first (in discovery, with the person), then the editable delta at the gate, after the autonomous stretch; a consolidated version only when asked or needed for use. A partially superseded decision stays in force for the part that remains; the version row says which part changed.
 - Without write permission, create no branch, commit, PR or merge and change or delete no files. When allowed, validate affected references and QA, including an explicit conclusion of no impact when applicable. Run the step 5 gate before declaring the delivery complete.
 - Approval of a spec is a human act (see `gates.md`): after the cold reader and the gate, present the candidate and wait.
 

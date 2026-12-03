@@ -2,6 +2,8 @@
 
 Output: the smallest useful `docs/` set (vision, roadmap, governance, empty catalog, index). Gate: `project_start` (see [gates.md](gates.md)). Load this reference with [common-process.md](common-process.md) when the user starts a project, or brings an existing one whose documentation must be organized.
 
+Resume state: `.baco/logs/retomada/inicio-do-projeto.md` ([dispatch.md](dispatch.md), section 4). Past `context.handoff_at`, switch without asking (SKILL.md, "Conversation size").
+
 Goal: prepare a source of truth that people and agents can read, without creating a repository of empty documents and without depending on this skill being installed to understand approved contracts.
 
 `<docs>` below is `docs_root` from `.baco/config.yaml` (default `docs`).

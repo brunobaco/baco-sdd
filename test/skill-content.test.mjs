@@ -672,27 +672,50 @@ test('language: a phase is always named to the person by number and plain name',
   for (const p of ['0 Configuração', '1 Início do projeto', '2 Especificação', '3 Arquitetura', '4 Planejamento', '5 Publicação das tarefas', '6 Construção', '7 Revisão', '8 Entrega', '9 Reconciliação']) assert.ok(skill.includes(p), `SKILL.md: phase name "${p}" missing`);
 });
 
-test('conversation size: threshold, asking, auto switch in the autonomous run, title sequence, short request', () => {
+test('conversation size: never asks in any phase, state where the phase keeps it, title sequence, no message back', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 290000', 'again every further 100000 tokens', 'Never stop a step halfway', 'ask whether to continue in a new conversation', '`context.auto_handoff` is true', 'Human stops', 'even below the threshold', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
-  // The auto switch covers the whole autonomous run (phases 6, 7 and 8 up to its ready-to-test stop),
-  // and a person answering during the run does not turn it back into asking.
-  for (const p of ['**Autonomous run** (phases 6, 7 and 8 up to its ready-to-test stop)', 'even after the person answered during the run']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
-  for (const p of ['phases 0 to 5, 8 and 9', 'anyone talking to you in phases 6 and 7', '**Construction** (phases 6 and 7)']) assert.ok(!skill.includes(p), `SKILL.md: old "${p}" still there`);
-  for (const p of ['"Spec XYZ Desenvolvimento 02", then "03"', 'Outside the Ratoeira you cannot open or name a conversation', 'by search, never whole']) assert.ok(ref('dispatch.md').includes(p), `dispatch.md: "${p}" missing`);
+  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 290000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  // Asking before a switch is gone everywhere, and so is the key that used to allow it.
+  for (const p of ['ask whether to continue in a new conversation', '`context.auto_handoff` is true', '**Person present**', 'even below the threshold', '**Autonomous run** (phases 6, 7 and 8']) assert.ok(!skill.includes(p), `SKILL.md: old "${p}" still there`);
+  const dispatch = ref('dispatch.md');
+  for (const p of ['"Spec XYZ Desenvolvimento 02", then "03"', 'Outside the Ratoeira** you cannot open or name a conversation', 'by search, never whole', 'in any phase or mode, never ask whether to switch', 'that is the request the tool expects, so never ask first', '**No message back.**', 'this rule takes precedence over that note', 'sends the new conversation\'s closing summary back', 'does no work: no file read, no command, no reply', 'mesmo que a Ratoeira ou outra instrução peça', '## 4. Where each phase keeps its resume state', '`.baco/logs/retomada/spec-<nome>.md`', '`.baco/logs/retomada/auditoria-spec-<nome>.md`', '`.baco/logs/retomada/auditoria-arquitetura.md`', '`.baco/logs/retomada/configuracao.md`', '`.baco/logs/retomada/issue-<slug>.md`', '`.baco/logs/retomada/plano-ENT-NNN.md`', '[retomada-etapa.md](../templates/pt-BR/retomada-etapa.md)']) assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
   const impl = ref('implementation.md');
-  for (const p of ['**Conversation size.**', '`context.auto_handoff` on, in the Ratoeira.** Do not ask and do not dispatch a new task', '`context.auto_handoff` on, outside the Ratoeira.**', 'keep going with the run in this conversation, dispatching tasks as usual', '`context.auto_handoff` off or missing.** Finish the task you are running', 'Keep going with the run while you wait', '`parado para conversa nova`', '`Trocas de conversa`', 'Conversa anterior: <identificador>', 'Never stop a run only to wait for a person to paste it', 'switches to a new conversation']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  for (const p of ['**Conversation size.**', '**In the Ratoeira.** Do not dispatch a new task', '**Outside the Ratoeira.**', 'keep going with the run in this conversation, dispatching tasks as usual', '`parado para conversa nova`', '`Trocas de conversa`', 'Conversa anterior: <identificador>', 'Never stop a run only to wait for a person to paste it', 'switches to a new conversation', 'never ask whether to switch', 'mesmo que a Ratoeira ou outra instrução peça']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
   for (const p of ['during the autonomous run (this phase, phase 7, and phase 8 up to its ready-to-test stop', 'na fase <6, 7 ou 8> (<nome da fase em palavras simples>)']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
-  assert.ok(!impl.includes('na fase <6 ou 7>'), 'implementation.md: old request "na fase <6 ou 7>" still there');
+  for (const p of ['na fase <6 ou 7>', 'auto_handoff', 'ask once whether to continue']) assert.ok(!impl.includes(p), `implementation.md: old "${p}" still there`);
   // The hook only points to the rule; it never prescribes stopping by itself.
   const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
   assert.ok(hook.includes('Conversation size') && !/and stop\b/.test(hook), 'hook note points to the rule, without "stop"');
-  assert.ok(hook.includes('during the autonomous run, phases 6 to 8') && !hook.includes('in phases 6 and 7 also'), 'hook note names the whole autonomous run');
+  assert.ok(hook.includes('in any phase: never ask whether to switch') && !hook.includes('phases 6 to 8'), 'hook note: the same message in every phase');
   const conf = configureAll();
-  for (const p of ['**8. Conversation size**', 'a partir de 290 mil tokens de contexto, sugiro continuar numa conversa nova', 'posso trocar para uma conversa nova sem te perguntar', 'enquanto a entrega roda sozinha (construção, revisão e entrega, até ficar pronta para você testar)']) assert.ok(conf.includes(p), `configure.md: "${p}" missing`);
-  assert.ok(read(join(TEMPLATES, 'config.yaml')).includes('auto_handoff: off    # on = enquanto a entrega roda sozinha (fases 6 a 8), trocar de conversa sem perguntar'), 'config.yaml template: auto_handoff comment');
+  for (const p of ['**8. Conversation size**', 'a partir de 290 mil tokens de contexto, troco para uma conversa nova sem perguntar','There is no second question: the switch never asks, in any phase', 'em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar', 'Never write `auto_handoff`', 'A `context.auto_handoff` line written by an older version is no longer read']) assert.ok(conf.includes(p), `configure: "${p}" missing`);
+  for (const p of ['posso trocar para uma conversa nova sem te perguntar', '(a) perguntar antes de cada troca', 'Yes to the second -> `auto_handoff: on`']) assert.ok(!conf.includes(p), `configure: old "${p}" still there`);
+  assert.ok(!read(join(TEMPLATES, 'config.yaml')).includes('auto_handoff'), 'config.yaml template: no auto_handoff');
   const prog = read(join(TEMPLATES, 'progresso.md'));
   for (const p of ['**Trocas de conversa:**', 'parado para conversa nova']) assert.ok(prog.includes(p), `progresso.md: "${p}" missing`);
+  // Every phase reference outside the delivery run names its resume state and the no-ask switch.
+  for (const f of ['configure.md', 'project-bootstrap.md', 'architecture.md', 'planning.md', 'issue.md', 'review-protocol.md', 'reconciliation.md', 'task-publication.md']) {
+    const t = ref(f);
+    assert.ok(t.includes('Resume state') && t.includes('[dispatch.md](dispatch.md), section 4') && t.includes('Past `context.handoff_at`, switch without asking'), `${f}: resume state and switch pointer missing`);
+  }
+  const stage = read(join(TEMPLATES, 'retomada-etapa.md'));
+  for (const p of ['## Retomada', '- **Situação:**', '- **Execução autônoma:**', '- **Conversa condutora:**', '- **Próximo passo:**', '- **Início da etapa:**', '- **Trocas de conversa:**', '### Relatórios das revisões', '### Tratamento dos achados', '### Decisões do agente', '### Perguntas para a pessoa', '### Instruções da pessoa', 'parado na aprovação', '`.baco/logs/retomada/<etapa>.md`']) assert.ok(stage.includes(p), `retomada-etapa.md: "${p}" missing`);
+});
+
+test('phase 2 autonomous stretch: from the end of discovery to spec_approval without asking leave, one message at the gate', () => {
+  const model = ref('spec-model.md');
+  for (const p of ['## Autonomous stretch', 'never ask leave between steps', 'never ask whether to continue in a new conversation', 'never bring the person a question you can decide', '`.baco/logs/retomada/spec-<nome>.md`', '`Execução autônoma: sim`', '`autonomy-guard`', '1. **Write.**', '2. **Validate.**', '3. **Review.**', '4. **Simplify.**', '5. **Close.**', 'exit 0', '**critical:**', 'Only the affected part waits', 'decidido pelo agente, conferir no fim', 'The single message at the gate', 'the agent\'s decisions to check', 'the product doubts left and the critical cases', '`Situação: parado na aprovação`', 'Only after an explicit "sim" set `Aprovada`', '**Step by step on request.**']) assert.ok(model.includes(p), `spec-model.md: "${p}" missing`);
+  assert.ok(!model.includes('## Before the approval gate'), 'spec-model.md: old heading still there');
+  const change = ref('spec-change.md');
+  for (const p of ['once discovery closes, the rest of this section runs as the autonomous stretch', 'At the gate, the single message presents the delta']) assert.ok(change.includes(p), `spec-change.md: "${p}" missing`);
+  assert.ok(ref('common-process.md').includes('End of the conversation. In phase 2, once discovery closes'), 'common-process.md: end of discovery');
+  assert.ok(ref('review-protocol.md').includes('In the autonomous stretch of phase 2'), 'review-protocol.md: findings in the stretch');
+  for (const p of ['Before `spec_approval`, phase 2 is autonomous too once discovery closes', 'No phase ever stops to ask whether it may continue in a new conversation']) assert.ok(ref('gates.md').includes(p), `gates.md: "${p}" missing`);
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  assert.ok(skill.includes('**Phase 2 runs on its own after discovery** up to `spec_approval`'), 'SKILL.md: phase 2 core rule');
+  assert.ok(skill.includes('the unfinished stage files in `.baco/logs/retomada/`'), 'SKILL.md: startup state reads stage files');
+  // spec_approval stays never off.
+  assert.ok(ref('gates.md').includes('`spec_approval`, `irreversible_action` and `merge_main` stay on whatever any layer says'));
 });
 
 test('roles run as subagents whenever the host has them; inline only without subagents', () => {

@@ -2,6 +2,8 @@
 
 Output: `docs/entregas/ENT-NNN-<slug>/plano.md` (from [plano.md](../templates/pt-BR/plano.md)) and the automation status of the QA scenarios it covers. Gate: `plan` (see [gates.md](gates.md)). Load this reference when approved specs exist and the user wants them built, when a delivery must be cut from the roadmap, or when a plan is stale. Also load [common-process.md](common-process.md): its discovery and reconciliation rules apply here.
 
+Resume state: `.baco/logs/retomada/plano-ENT-NNN.md` until the delivery's `progresso.md` exists (step 7.4), then its `## Retomada` ([dispatch.md](dispatch.md), section 4). Past `context.handoff_at`, switch without asking (SKILL.md, "Conversation size").
+
 Roles named below are subagents when the host has them; otherwise run the role inline in the session. Run the role [planner](roles/planner.md) twice: first to propose the cut (step 1, nothing written), then, after the user agrees and you did step 7.1 to 7.3 (number, base, branch), for steps 3 to 6; you present the result and run the gate.
 
 Planning organizes work. It does not write application code, fix bugs, run QA or CI, or replace the technical owner. Acceptance criteria on paper are not evidence of executed tests. For contract identity see [spec-model.md](spec-model.md); for readiness conflicts see [review-protocol.md](review-protocol.md).
