@@ -665,7 +665,10 @@ test('review roles write only their own report and return verdict, counts and pa
 
 test('language: a phase is always named to the person by number and plain name', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  assert.ok(skill.includes('Never say a phase by number alone'), 'SKILL.md: phase name rule missing');
+  assert.ok(skill.includes('Never say a phase by number alone: give its name and what it does in a few plain words'), 'SKILL.md: phase name rule missing');
+  for (const p of ['8 Entrega', '(Entrega: bateria completa de testes, relatório de aceite, PR e junção)', '(o que o sistema deve fazer)', '(atualizar as specs com o entregue)']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  // The config keys list lives once, in configure.md; SKILL.md points to it.
+  assert.ok(skill.includes('"Existing config without the new keys": read only that section') && !skill.includes('`test_runs.screen_task_full`'), 'SKILL.md: config keys list pointed to, not copied');
   for (const p of ['0 Configuração', '1 Início do projeto', '2 Especificação', '3 Arquitetura', '4 Planejamento', '5 Publicação das tarefas', '6 Construção', '7 Revisão', '8 Entrega', '9 Reconciliação']) assert.ok(skill.includes(p), `SKILL.md: phase name "${p}" missing`);
 });
 
