@@ -216,5 +216,5 @@ provenance:
 context:
   handoff_at: 290000   # a partir de quantos tokens de contexto sugerir continuar numa conversa nova
                        # (feito para autoCompactWindow: 400000 nas configurações do seu Claude Code)
-  auto_handoff: off    # on = durante a construção, trocar de conversa sem perguntar
+  auto_handoff: off    # on = enquanto a entrega roda sozinha (fases 6 a 8), trocar de conversa sem perguntar
 

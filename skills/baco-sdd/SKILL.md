@@ -17,7 +17,7 @@ description: >-
   "aprovar spec", "gate". Do NOT use for generic coding with no spec intent,
   or to document a legacy system (planned for a future version).
 metadata:
-  version: "1.14.0"
+  version: "1.14.1"
 ---
 
 # BACO-SDD
@@ -40,7 +40,7 @@ Commands, flags, file formats and exit codes are in [scripts/README.md](scripts/
 
 ## Language
 
-Talk to the user in the project language (`language` in `.baco/config.yaml`, default pt-BR), in plain words for a non-developer. Explain any technical term the first time you use it. Skill files are in English; every message to the user is not.
+Talk to the user in the project language (`language` in `.baco/config.yaml`, default pt-BR), in plain words for a non-developer. Explain any technical term the first time you use it. Skill files are in English; your messages are not.
 
 ### Communication pattern
 
@@ -55,6 +55,7 @@ Answer lean and decision-oriented, in this order as the phase requires, with the
 - Record pending items with identification, reason, affected behavior, owner when known, and destination. Never create a second backlog.
 - Never use developer jargon (commit, branch, merge, diff, hash, JUnit) with the user without a plain-word explanation. Say "versão da spec", "pedido de junção (PR)", "teste automático".
 - Always say which of these a statement is: proposto, alterado or verificado.
+- Never say a phase by number alone ("fase 8 (Entrega)"): 0 Configuração, 1 Início do projeto, 2 Especificação, 3 Arquitetura, 4 Planejamento, 5 Publicação das tarefas, 6 Construção, 7 Revisão, 8 Entrega, 9 Reconciliação.
 - Never ask a non-developer to run a technical command: run it yourself, or explain what to click.
 - When an engine exit 1 or 2 is a guard doing its job (for example `check-branch` exit 1 on a protected branch), say so in plain words, so it does not read as a failure.
 - Times come from the clock (`date`), never estimated, in the person's time zone with its offset (`TZ=<zona> date -Iminutes`), even on a UTC server; convert a time read from a log or commit before showing it.
@@ -165,10 +166,10 @@ Token cost is the user's top risk.
 
 ## Conversation size
 
-Each step re-reads the whole conversation: its cost grows and details are recalled worse. The state lives on disk, so a new conversation costs little. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 290000 tokens of context, made for `autoCompactWindow: 400000`). Claude Code summarizes by itself at about `autoCompactWindow` minus 33000 tokens. In Claude Code with the `baco` plugin, a hook warns you when the conversation passes the threshold (or 30000 tokens before that summary, when it comes first) and again every further 100000 tokens; elsewhere, use the host's own size indicator when it has one. Never stop a step halfway.
+Each step re-reads the whole conversation: cost grows, recall worsens. State lives on disk, so a new conversation costs little. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 290000 tokens, made for `autoCompactWindow: 400000`). Claude Code summarizes by itself at about `autoCompactWindow` minus 33000 tokens. In Claude Code with the `baco` plugin, a hook warns you when the conversation passes the threshold (or 30000 tokens before that summary, when it comes first) and again every further 100000 tokens; elsewhere, use the host's own size indicator when it has one. Never stop a step halfway.
 
-1. **Person present** (phases 0 to 5, 8 and 9, or anyone talking to you in phases 6 and 7): finish the current step, then ask whether to continue in a new conversation. With a yes, make sure the state is saved (in a delivery, `## Retomada` of `progresso.md` with its `Tarefas em andamento` table; before one, the documents of the phase) and open the new conversation (below).
-2. **Construction** (phases 6 and 7): when `context.auto_handoff` is true, do not ask: [implementation.md](references/implementation.md), section 10, "Conversation size". When it is false or missing, ask, as in item 1.
+1. **Person present** (phases 0 to 5 and 9, and any stop waiting for the person): finish the current step, then ask whether to continue in a new conversation. With a yes, make sure the state is saved (in a delivery, `## Retomada` of `progresso.md`; before one, the phase's documents) and open the new conversation (below).
+2. **Autonomous run** (phases 6, 7 and 8 up to its ready-to-test stop): when `context.auto_handoff` is true, do not ask, even after the person answered during the run: [implementation.md](references/implementation.md), section 10, "Conversation size". When it is false or missing, ask, as in item 1.
 3. **Human stops** that already wait for the person (approving a spec, a plan or a task batch, testing the delivery): suggest continuing in a new conversation after the answer, even below the threshold.
 
 Opening it: in the Ratoeira you open it yourself; elsewhere you give the person the title and a short request to paste ([dispatch.md](references/dispatch.md), section 3).

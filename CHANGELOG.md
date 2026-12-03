@@ -1,5 +1,17 @@
 # Histórico de mudanças
 
+## 1.14.1 (2026-12-03)
+
+A troca automática de conversa por tamanho deixa de parar a entrega na fase 8 (Entrega).
+
+- Troca sem perguntar em toda a execução autônoma (`SKILL.md`, "Conversation size"; `implementation.md`, seção 10; `hooks/context-size.mjs`): com `context.auto_handoff` ligado, o condutor troca de conversa sozinho nas fases 6 (Construção), 7 (Revisão) e 8 (Entrega) até a parada "pronta para testar" (com `delivery.integration_merge: auto`, depois da junção na integração). Até aqui a fase 8 contava como "pessoa presente": o condutor chegava ao limite depois da bateria completa e do aceite, perguntava se podia abrir a conversa nova e parava, com o pedido de junção, o CI e a junção automática ainda por fazer. A pessoa responder uma pergunta no meio da execução também não transforma mais a troca em pergunta. Continuam perguntando as fases 0 a 5 e 9 e as paradas que esperam a pessoa. O pedido da conversa nova passa a dizer a fase com o nome (`na fase <6, 7 ou 8> (<nome da fase>)`).
+- Fase sempre com o nome (`SKILL.md`, "Communication pattern"): o agente nunca diz uma fase só pelo número; diz "fase 8 (Entrega)", pela lista 0 Configuração, 1 Início do projeto, 2 Especificação, 3 Arquitetura, 4 Planejamento, 5 Publicação das tarefas, 6 Construção, 7 Revisão, 8 Entrega, 9 Reconciliação.
+- Configuração (`configure-questions-tools.md`, pergunta 8; `configure.md`; modelo `config.yaml`): a pergunta "Troca de conversa sem perguntar" e o comentário de `auto_handoff` dizem que a troca vale enquanto a entrega roda sozinha (construção, revisão e entrega, até ficar pronta para testar).
+
+### Para projetos já configurados: o que revisar na 1.14.1
+
+Nenhuma chave nova. Com `auto_handoff: on`, a troca sem perguntar passa a valer também na fase 8 (Entrega). O comentário antigo do `auto_handoff` no `.baco/config.yaml` ("durante a construção") pode ficar; só a regra mudou. Quem usa o plugin do Antigravity roda `node tools/antigravity.mjs` de novo. Em qualquer caso, abrir uma conversa nova depois de atualizar.
+
 ## 1.14.0 (2026-11-28)
 
 O Antigravity passa a conduzir entregas autônomas (fases 6 a 8) com as mesmas travas de autonomia e medição real de custo que o Claude Code tem.

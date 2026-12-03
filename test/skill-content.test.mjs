@@ -663,17 +663,31 @@ test('review roles write only their own report and return verdict, counts and pa
   assert.ok(ref('review.md').includes('revisao/revisao-final-NN.md'), 'review.md: final review report path');
 });
 
-test('conversation size: threshold, asking, auto switch in construction, title sequence, short request', () => {
+test('language: a phase is always named to the person by number and plain name', () => {
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  assert.ok(skill.includes('Never say a phase by number alone'), 'SKILL.md: phase name rule missing');
+  for (const p of ['0 Configuração', '1 Início do projeto', '2 Especificação', '3 Arquitetura', '4 Planejamento', '5 Publicação das tarefas', '6 Construção', '7 Revisão', '8 Entrega', '9 Reconciliação']) assert.ok(skill.includes(p), `SKILL.md: phase name "${p}" missing`);
+});
+
+test('conversation size: threshold, asking, auto switch in the autonomous run, title sequence, short request', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
   for (const p of ['## Conversation size', '`context.handoff_at`', 'default 290000', 'again every further 100000 tokens', 'Never stop a step halfway', 'ask whether to continue in a new conversation', '`context.auto_handoff` is true', 'Human stops', 'even below the threshold', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  // The auto switch covers the whole autonomous run (phases 6, 7 and 8 up to its ready-to-test stop),
+  // and a person answering during the run does not turn it back into asking.
+  for (const p of ['**Autonomous run** (phases 6, 7 and 8 up to its ready-to-test stop)', 'even after the person answered during the run']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  for (const p of ['phases 0 to 5, 8 and 9', 'anyone talking to you in phases 6 and 7', '**Construction** (phases 6 and 7)']) assert.ok(!skill.includes(p), `SKILL.md: old "${p}" still there`);
   for (const p of ['"Spec XYZ Desenvolvimento 02", then "03"', 'Outside the Ratoeira you cannot open or name a conversation', 'by search, never whole']) assert.ok(ref('dispatch.md').includes(p), `dispatch.md: "${p}" missing`);
   const impl = ref('implementation.md');
   for (const p of ['**Conversation size.**', '`context.auto_handoff` on, in the Ratoeira.** Do not ask and do not dispatch a new task', '`context.auto_handoff` on, outside the Ratoeira.**', 'keep going with the run in this conversation, dispatching tasks as usual', '`context.auto_handoff` off or missing.** Finish the task you are running', 'Keep going with the run while you wait', '`parado para conversa nova`', '`Trocas de conversa`', 'Conversa anterior: <identificador>', 'Never stop a run only to wait for a person to paste it', 'switches to a new conversation']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  for (const p of ['during the autonomous run (this phase, phase 7, and phase 8 up to its ready-to-test stop', 'na fase <6, 7 ou 8> (<nome da fase em palavras simples>)']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  assert.ok(!impl.includes('na fase <6 ou 7>'), 'implementation.md: old request "na fase <6 ou 7>" still there');
   // The hook only points to the rule; it never prescribes stopping by itself.
   const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
   assert.ok(hook.includes('Conversation size') && !/and stop\b/.test(hook), 'hook note points to the rule, without "stop"');
+  assert.ok(hook.includes('during the autonomous run, phases 6 to 8') && !hook.includes('in phases 6 and 7 also'), 'hook note names the whole autonomous run');
   const conf = configureAll();
-  for (const p of ['**8. Conversation size**', 'a partir de 290 mil tokens de contexto, sugiro continuar numa conversa nova', 'posso trocar para uma conversa nova sem te perguntar']) assert.ok(conf.includes(p), `configure.md: "${p}" missing`);
+  for (const p of ['**8. Conversation size**', 'a partir de 290 mil tokens de contexto, sugiro continuar numa conversa nova', 'posso trocar para uma conversa nova sem te perguntar', 'enquanto a entrega roda sozinha (construção, revisão e entrega, até ficar pronta para você testar)']) assert.ok(conf.includes(p), `configure.md: "${p}" missing`);
+  assert.ok(read(join(TEMPLATES, 'config.yaml')).includes('auto_handoff: off    # on = enquanto a entrega roda sozinha (fases 6 a 8), trocar de conversa sem perguntar'), 'config.yaml template: auto_handoff comment');
   const prog = read(join(TEMPLATES, 'progresso.md'));
   for (const p of ['**Trocas de conversa:**', 'parado para conversa nova']) assert.ok(prog.includes(p), `progresso.md: "${p}" missing`);
 });

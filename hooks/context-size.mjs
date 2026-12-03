@@ -115,7 +115,7 @@ const note = (size, limit, session, transcript, source = 'config', handoffAt = l
       + `about 33000 tokens below the autoCompactWindow setting of Claude Code, where it summarizes the conversation by itself; `
       + `the ${handoffAt} of context.handoff_at in .baco/config.yaml would come too late). Switch soon: each step adds 10000 to 20000 tokens. `
     : `past the size set for continuing in a new conversation (${limit} tokens, context.handoff_at in .baco/config.yaml). `)
-  + 'Follow the rule in the baco-sdd skill, section "Conversation size" of SKILL.md (in phases 6 and 7 also '
+  + 'Follow the rule in the baco-sdd skill, section "Conversation size" of SKILL.md (during the autonomous run, phases 6 to 8, also '
   + 'references/implementation.md, section 10, "Conversation size"), which says what to do in each case; never stop a step halfway. '
   + `This conversation's identifier, for the new conversation's request: session ${session} (transcript ${transcript}).`;
 

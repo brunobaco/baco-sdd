@@ -48,7 +48,7 @@ Then the second question:
 
 > Pergunta [N] de [total] · Troca de conversa sem perguntar
 >
-> O que é: durante a construção, quando a conversa passar desse tamanho, você decide se posso trocar para uma conversa nova sem te perguntar. Nesse caso, eu termino a tarefa em andamento, salvo onde parei e continuo na conversa nova.
+> O que é: enquanto a entrega roda sozinha (construção, revisão e entrega, até ficar pronta para você testar), quando a conversa passar desse tamanho, você decide se posso trocar para uma conversa nova sem te perguntar. Nesse caso, eu termino a tarefa em andamento, salvo onde parei e continuo na conversa nova.
 >
 > Por que importa: trocando sem perguntar, a conversa nova começa sem depender de você estar olhando. Perguntando antes, você decide cada troca.
 >
@@ -56,7 +56,7 @@ Then the second question:
 > (a) perguntar antes de cada troca.
 > (b) trocar sem perguntar.
 >
-> Minha recomendação: [a opção e o motivo ligado a este projeto, por exemplo: (b), se você costuma deixar a construção rodando sozinha].
+> Minha recomendação: [a opção e o motivo ligado a este projeto, por exemplo: (b), se você costuma deixar a entrega rodando sozinha].
 >
 > Padrão: (a) perguntar antes.
 

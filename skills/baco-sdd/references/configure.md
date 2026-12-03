@@ -168,7 +168,7 @@ Then close with this summary, in everyday words, one short line per subject, say
 > Linhas de trabalho: a principal é [nome], onde só entra o que você aprovar; a de integração é [nome], onde as entregas se juntam primeiro.
 > Ritmo: até [número] tarefas ao mesmo tempo; eu paro para você aprovar em [paradas ligadas, em palavras simples].
 > Testes: [cada tipo de teste com o comando completo e o rápido, e se eu já conferi que rodam]; [o comando que liga o sistema é X / a fase de arquitetura vai criar o comando que liga o sistema].
-> Conversa: a partir de [número] mil tokens, eu [sugiro continuar numa conversa nova / troco sozinho para uma conversa nova durante a construção].
+> Conversa: a partir de [número] mil tokens, eu [sugiro continuar numa conversa nova / troco sozinho para uma conversa nova enquanto a entrega roda sozinha].
 > Entregas: no máximo [número] tarefas e [número] critérios; [as specs ficam congeladas depois do plano / as specs podem mudar no meio]; terminam na linha [integração / principal], [e eu pergunto antes de cada junção / e junto sozinho quando tudo estiver conferido, menos na principal].
 > Revisões: [o critério de risco e o que procuram, se você definiu]; revisão final em até [número] rodadas.
 > Testes: [a bateria completa roda no CI a cada junção / só quando você disparar]; [testes de tela nos outros navegadores em cada tarefa / só no fim]; [testes que ficam com um especialista, se houver].
