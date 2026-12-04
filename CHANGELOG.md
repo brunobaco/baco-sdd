@@ -1,5 +1,17 @@
 # Histórico de mudanças
 
+## 1.15.2 (2026-12-04)
+
+A troca de conversa por tamanho na Ratoeira solta o vínculo mãe-filha (`soltar`) logo após abrir a conversa seguinte, evita chamadas a `devolver`, fecha imediatamente sem acordar as conversas criadas por chamadas de terminal de outros harnesses e suporta renomeação opcional na Ratoeira.
+
+- Troca de conversa limpa na Ratoeira (`SKILL.md`, "Conversation size"; `references/dispatch.md`, seção 3; `references/implementation.md`, seção 10; `hooks/context-size.mjs`): logo após `conversa` (`acao: "abrir"`), o condutor chama `conversa` (`acao: "soltar"`) passando o link da conversa nova antes de concluir a atual. Isso zera o nível de profundidade (evitando o limite padrão de 3 níveis em entregas longas), impede que o retorno automático do fim de turno acorde a conversa antiga e evita parada em cascata. Os pedidos de troca também proíbem explicitamente chamar `devolver`.
+- Fechamento imediato de chamadas sem tela (`references/ambientes.md`, seção 5, "Ratoeira notes"): assim que uma chamada não interativa de outro harness (`antigravity -p`, `codex exec`, `claude -p`) termina e não vai ser retomada, o condutor conclui a conversa correspondente na hora sem acordá-la (`conversa`, `acao: "concluir"`, usando o `conversation` devolvido por `baco harness-answer` ou o link em `listar` `todas`), evitando poluição da lista de conversas sem gastar tokens nem remover as transcrições lidas por `baco cost measure`.
+- Renomeação opcional na Ratoeira (`references/dispatch.md`, seção 3): quando a conversa aberta pela pessoa entra numa entrega ou etapa com título genérico e existe padrão de título combinado ou pedido da pessoa, o agente confere o título atual em `listar` (`ativas`) para não sobrescrever títulos escolhidos pela pessoa nem continuações numeradas e renomeia com `conversa` (`acao: "renomear"`, sem `link`).
+
+### Para projetos já configurados: o que revisar na 1.15.2
+
+Nenhuma chave nova. Basta atualizar o plugin ou a skill; quem usa o plugin do Antigravity roda `node tools/antigravity.mjs` de novo e abre uma conversa nova.
+
 ## 1.15.1 (2026-12-04)
 
 O gancho de autonomia impede travamentos por chamadas encadeadas de outras ferramentas de IA, por casamento com `permissions.ask` e por edições em `.claude/`, e a referência de ambientes ganha a receita do Claude Code como harness secundário com `CLAUDE_CODE_ENTRYPOINT`.
