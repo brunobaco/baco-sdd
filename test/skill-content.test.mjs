@@ -1136,3 +1136,17 @@ test('1.13.0 lean implementation, structural simplifier and concrete-case review
   const av = read(join(SKILL_ROOT, 'references', 'roles', 'acceptance-validator.md'));
   assert.ok(av.includes("production code's own formula"), 'acceptance-validator.md: formula repetition check');
 });
+
+test('external harness calls run alone, never hit ask unattended, and Claude secondary calls set CLAUDE_CODE_ENTRYPOINT', () => {
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  assert.ok(skill.includes('External tool calls alone'), 'SKILL.md: Core rules single-command summary');
+  assert.ok(skill.includes('nothing matches `ask` during an autonomous run'), 'SKILL.md: no ask match in autonomous run');
+  const amb = ref('ambientes.md');
+  for (const p of ['Single command, never chained', 'check the full command text against the project\'s `ask` and `deny` rules', 'CLAUDE_CODE_ENTRYPOINT=baco-sdd', '--permission-mode dontAsk']) {
+    assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  }
+  const impl = ref('implementation.md');
+  for (const p of ['Every check call (read or write) is a harness call like any other', 'never run it without the person present', 'matching `permissions.ask` or touching `.claude/`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+});

@@ -31,6 +31,8 @@ Atualizado em 2026-12-03.
 
 ## Em andamento
 
+Branch `fix/autonomy-ask-guard` (saindo da `main`): gancho `autonomy-guard` ampliado para recusar em `PreToolUse` chamadas encadeadas de outras ferramentas de IA (`antigravity`/`agy`, `codex exec`, `opencode run`, `claude -p`) em qualquer projeto BACO e, durante execução autônoma no Claude Code, qualquer `Bash` ou edição que casaria com `permissions.ask` ou tocaria `.claude/` (condutor e subagentes), antes que o diálogo humano possa travar o trabalho; regras correspondentes em `SKILL.md`, `references/ambientes.md` e `references/implementation.md`, além da receita de `claude -p` como harness secundário com `CLAUDE_CODE_ENTRYPOINT=baco-sdd`. Aguardando conferência e junção na `main`.
+
 A 1.15.0 ainda não foi conferida numa evolução de spec real: a próxima serve de teste do trecho autônomo (não pede licença entre escrita, revisões e achados; para uma vez, no portão, com a mensagem única), do gancho na etapa e da troca de conversa no meio do tratamento dos achados, retomada pelo arquivo de etapa.
 
 A 1.13.1 ainda não foi conferida numa entrega real: a próxima entrega autônoma serve de teste do gancho (não pergunta, não encerra no meio, passa a entrega sem acordar a conversa anterior) e do quadro. Ficou de fora, de propósito: a tarefa que volta para correção aparece em Done até o primeiro commit da correção.
