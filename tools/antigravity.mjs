@@ -125,7 +125,7 @@ export function buildAntigravityPlugin({ root = ROOT, dest }) {
       SessionStart: [hookCommand('baco-context.mjs')],
       PreToolUse: [
         { matcher: FILE_TOOLS, hooks: [hookCommand('branch-guard.mjs')] },
-        { matcher: 'run_command', hooks: [hookCommand('write-guard.mjs')] },
+        { matcher: 'run_command', hooks: [hookCommand('write-guard.mjs'), hookCommand('autonomy-guard.mjs')] },
         { matcher: 'ask_question', hooks: [hookCommand('autonomy-guard.mjs')] },
       ],
       PostToolUse: [
