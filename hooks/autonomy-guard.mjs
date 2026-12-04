@@ -1,24 +1,22 @@
 #!/usr/bin/env node
-// PreToolUse (Claude Code: AskUserQuestion; Antigravity: ask_question) and Stop hook: keeps an
-// autonomous delivery from stopping in the middle. While a delivery's progresso.md says
-// `Execução autônoma: sim` and `Situação: rodando`, the conversation recorded in
-// `Conversa condutora` (the first session id written there) may not ask a blocking question, which
-// would hold the whole delivery until the person answers, nor end its turn: the rule in prose
-// (implementation.md, section 7) was not enough on its own. The same holds for a stage outside a
-// delivery during its autonomous stretch (phase 2 after discovery, up to the approval gate), whose
-// state is `.baco/logs/retomada/<etapa>.md` with the same fields; it ends at `parado na aprovação`.
-// Any other conversation, a subagent, and a delivery that is not running are left alone. In
-// Antigravity, a Stop whose `terminationReason` is not `NO_TOOL_CALL` (user cancel, error, limit)
-// is also left alone. The conductor ends legitimately by changing the situation to one of the
-// template's stops (`parado para conversa nova`, `fim`, `parado por pergunta`, `parado a pedido`;
-// for a stage also `parado na aprovação`). Against a loop, Stop goes through after three blocks with
-// no new commit on any branch of the delivery, or for a stage on any `docs/*` branch (touching the
-// state file is not progress), and after ten blocks in one hour whatever
-// happened. The project is found from the conversation's folder upward, also in a subfolder of a
-// larger repository, and progresso.md is read from the main checkout even from a task worktree.
+// PreToolUse (AskUserQuestion/ask_question, Bash/run_command, Edit|Write|NotebookEdit) and Stop
+// hook: keeps an autonomous delivery (or stage) from stopping in the middle on a question, a
+// premature turn end, a chained external AI tool call, a permissions.ask prompt, or a `.claude/`
+// edit. While a delivery's progresso.md (or `.baco/logs/retomada/<etapa>.md` for a stage) says
+// `Execução autônoma: sim` and `Situação: rodando`:
+// - the conductor may not ask a blocking question nor end its turn (in Antigravity, only on
+//   `NO_TOOL_CALL`; user cancel, error and limits are left alone);
+// - in Claude Code, neither the conductor nor its subagents may run a Bash/Edit/Write call that
+//   matches `permissions.ask` or edit `.claude/`, which would block unattended on a human prompt.
+// In any BACO project (even before `Situação: rodando`, e.g. phase 4 checks or phase 6 section 1A),
+// a Bash/run_command call to another AI tool (`antigravity`/`agy`, `codex exec`, `opencode run`,
+// `claude -p`) must run alone (at most `cd <dir> &&` before it), never chained with `;`, `&&` after
+// the call, `||`, `|`, newlines or shell loops, which break sandbox exceptions and falsely trigger
+// `permissions.ask` rules.
 // Fails open: any error allows and exits 0.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseRetomada } from '../skills/baco-sdd/scripts/commands/check-stalled.mjs';
 import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
@@ -31,6 +29,11 @@ const HOUR_MS = 60 * 60 * 1000;
 const ALLOW = null;
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const ASK_TOOL = { claude: 'AskUserQuestion', antigravity: 'ask_question' };
+const SHELL_TOOL = { claude: 'Bash', antigravity: 'run_command' };
+const CLAUDE_EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+const ANTIGRAVITY_INFO_ARGS = new Set(['--version', '-v', '--help', '-h', 'models', 'plugin', 'plugins', 'auth', 'login', 'logout', 'config']);
+const SHELL_PREFIX_WORDS = new Set(['do', 'then', 'else', 'elif', 'if', '!', '{', '(']);
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
@@ -38,7 +41,9 @@ const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', st
 // .baco/config.yaml from `cwd` up to the top of its git work tree, mapped from a worktree to the
 // same place in the main checkout (git's common dir is the main repo's .git).
 function projectRoot(cwd) {
-  const top = git(['rev-parse', '--show-toplevel'], cwd);
+  if (!cwd) return null;
+  let top;
+  try { top = git(['rev-parse', '--show-toplevel'], cwd); } catch { return null; }
   let dir = resolve(cwd);
   while (!existsSync(join(dir, '.baco', 'config.yaml'))) {
     if (dir === top || dirname(dir) === dir) return null;
@@ -66,6 +71,206 @@ function isConductor(field, session) {
 }
 
 const isRunning = (info) => info.autonomous && /^rodando(?:\b|$)/.test(info.status ?? '');
+
+// Splits a shell command into top-level segments and the operators between them, respecting single
+// quotes, double quotes, backslash escapes, comments and redirections (`>&`, `&>`, `>|`).
+export function splitShellSegments(command) {
+  const rawSegments = [];
+  const rawOps = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    const next = command[i + 1];
+    if (quote === "'") {
+      cur += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && next !== undefined) { cur += ch + next; i++; continue; }
+      cur += ch;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === '\\' && next !== undefined) { cur += ch + next; i++; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+    if (ch === '#' && (cur === '' || /\s$/.test(cur))) {
+      while (i < command.length && command[i] !== '\n') i++;
+      if (i < command.length && command[i] === '\n') { rawSegments.push(cur); rawOps.push('\n'); cur = ''; }
+      continue;
+    }
+    if (ch === '&' && next === '&') { rawSegments.push(cur); rawOps.push('&&'); cur = ''; i++; continue; }
+    if (ch === '|' && next === '|') { rawSegments.push(cur); rawOps.push('||'); cur = ''; i++; continue; }
+    if (ch === ';' || ch === '\n') { rawSegments.push(cur); rawOps.push(ch); cur = ''; continue; }
+    if (ch === '|') {
+      // `>|` is shell noclobber redirection, not a pipe.
+      if (cur.endsWith('>')) { cur += ch; continue; }
+      rawSegments.push(cur); rawOps.push('|'); cur = ''; continue;
+    }
+    if (ch === '&') {
+      // Redirections `>&`, `<&`, `&>` keep `&` inside the current segment.
+      if (cur.endsWith('>') || cur.endsWith('<') || next === '>') { cur += ch; continue; }
+      rawSegments.push(cur); rawOps.push('&'); cur = ''; continue;
+    }
+    cur += ch;
+  }
+  rawSegments.push(cur);
+  const segments = [];
+  const operators = [];
+  for (let i = 0; i < rawSegments.length; i++) {
+    const seg = rawSegments[i].trim();
+    if (!seg) continue;
+    if (segments.length > 0) operators.push(rawOps[i - 1] ?? ';');
+    segments.push(seg);
+  }
+  return { segments, operators };
+}
+
+function tokenizeSegment(segment) {
+  const tokens = [];
+  let cur = '';
+  let inToken = false;
+  let quote = null;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    const next = segment[i + 1];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && next !== undefined) { cur += next; i++; continue; }
+      if (ch === '"') quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '\\' && next !== undefined) { cur += next; inToken = true; i++; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; inToken = true; continue; }
+    if (/\s/.test(ch)) {
+      if (inToken) { tokens.push(cur); cur = ''; inToken = false; }
+      continue;
+    }
+    cur += ch;
+    inToken = true;
+  }
+  if (inToken) tokens.push(cur);
+  return tokens;
+}
+
+function externalHarnessOf(segment) {
+  const tokens = tokenizeSegment(segment);
+  let i = 0;
+  while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
+  if (i >= tokens.length) return null;
+  const prog = basename(tokens[i]);
+  const args = tokens.slice(i + 1);
+  if (prog === 'antigravity' || prog === 'agy') {
+    const first = args[0];
+    if (!first || ANTIGRAVITY_INFO_ARGS.has(first)) return null;
+    return prog;
+  }
+  if (prog === 'codex' && args[0] === 'exec') return 'codex exec';
+  if (prog === 'opencode' && args[0] === 'run') return 'opencode run';
+  if (prog === 'claude' && args.some((a) => a === '-p' || a === '--print')) return 'claude -p';
+  return null;
+}
+
+function isSimpleCd(segment) {
+  if (/[<>`$()]/.test(segment)) return false;
+  const tokens = tokenizeSegment(segment);
+  if (tokens[0] !== 'cd') return false;
+  return tokens.length === 2 || (tokens.length === 3 && tokens[1] === '--');
+}
+
+// Returns the harness name when a shell command invokes another AI tool together with other
+// commands, a pipe, a loop or `&&` after the call (only a standalone call, or `cd <dir> && <call>`,
+// is allowed); null otherwise.
+export function findChainedHarness(command) {
+  if (!command) return null;
+  const { segments, operators } = splitShellSegments(command);
+  const harnessIdx = [];
+  let harnessName = null;
+  for (let i = 0; i < segments.length; i++) {
+    const h = externalHarnessOf(segments[i]);
+    if (h) { harnessIdx.push(i); if (!harnessName) harnessName = h; }
+  }
+  if (harnessIdx.length === 0) return null;
+  if (harnessIdx.length === 1 && segments.length === 1) return null;
+  if (harnessIdx.length === 1 && harnessIdx[0] === 1 && segments.length === 2 && operators[0] === '&&' && isSimpleCd(segments[0])) {
+    return null;
+  }
+  return harnessName;
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchBashPattern(pattern, cmd) {
+  const trimmed = cmd.trim();
+  if (pattern.endsWith(':*')) {
+    const base = pattern.slice(0, -2);
+    return new RegExp(`^${escapeRegExp(base)}(?:\\s[\\s\\S]*)?$`).test(trimmed);
+  }
+  const re = new RegExp(`^${pattern.split('*').map(escapeRegExp).join('[\\s\\S]*')}$`);
+  return re.test(trimmed);
+}
+
+function matchFilePattern(pattern, candidates) {
+  const norm = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  const re = new RegExp(`^${norm.split('*').map(escapeRegExp).join('[\\s\\S]*')}$`);
+  return candidates.some((c) => re.test(c));
+}
+
+function readAskRules(root, home = homedir(), env = process.env) {
+  const userDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(home, '.claude');
+  const files = [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(userDir, 'settings.json')];
+  const rules = [];
+  for (const f of files) {
+    try {
+      const askList = JSON.parse(readFileSync(f, 'utf8'))?.permissions?.ask;
+      if (Array.isArray(askList)) {
+        for (const r of askList) if (typeof r === 'string' && r.trim() && !rules.includes(r.trim())) rules.push(r.trim());
+      }
+    } catch { /* fail open */ }
+  }
+  return rules;
+}
+
+export function findMatchingAskRule(root, cwd, tool, { command, filePath }, home = homedir(), env = process.env) {
+  const rules = readAskRules(root, home, env);
+  if (!rules.length) return null;
+  const segments = tool === 'Bash' && command ? [command.trim(), ...splitShellSegments(command).segments] : [];
+  const fileCandidates = [];
+  if (CLAUDE_EDIT_TOOLS.has(tool) && filePath) {
+    const abs = resolve(cwd || root, filePath).replace(/\\/g, '/');
+    const rel = relative(root, abs).replace(/\\/g, '/');
+    fileCandidates.push(abs, filePath.replace(/\\/g, '/'));
+    if (rel && !rel.startsWith('..')) fileCandidates.push(rel);
+  }
+  for (const rule of rules) {
+    if (rule === tool) return rule;
+    const m = /^([A-Za-z0-9_]+)\(([\s\S]+)\)$/.exec(rule);
+    if (!m || m[1] !== tool) continue;
+    if (tool === 'Bash' && segments.some((s) => matchBashPattern(m[2], s))) return rule;
+    if (CLAUDE_EDIT_TOOLS.has(tool) && fileCandidates.length && matchFilePattern(m[2], fileCandidates)) return rule;
+  }
+  return null;
+}
+
+function isClaudeConfigPath(filePath, cwd, root, home = homedir(), env = process.env) {
+  if (!filePath) return false;
+  const target = resolve(cwd || root, filePath).replace(/\\/g, '/');
+  if (/(?:^|\/)\.claude(?:\/|$)/.test(target)) return true;
+  if (env.CLAUDE_CONFIG_DIR) {
+    const cfg = resolve(env.CLAUDE_CONFIG_DIR).replace(/\\/g, '/').replace(/\/+$/, '');
+    if (target === cfg || target.startsWith(`${cfg}/`)) return true;
+  }
+  const userClaude = resolve(home, '.claude').replace(/\\/g, '/').replace(/\/+$/, '');
+  return target === userClaude || target.startsWith(`${userClaude}/`);
+}
 
 // The running autonomous delivery this session conducts, or null.
 export function conductedDelivery(cwd, session) {
@@ -127,6 +332,12 @@ const stageAskReason = (run) => `BACO, etapa autônoma: esta conversa conduz a e
 
 const stageStopReason = (run) => `BACO, etapa autônoma: a etapa ${run.id} está rodando (${run.file}, Situação: rodando) e esta conversa é a condutora. Não encerre a resposta: siga para o próximo passo da "## Retomada" desse arquivo. Se há chamada em segundo plano (revisor, auditor, outra ferramenta de IA), espere por ela aqui, em primeiro plano, em trechos de até 9 minutos. Dúvida não para a etapa: decida pela sua recomendação, registre como "decidido pelo agente, conferir no fim" e siga. Para encerrar de verdade, mude antes a Situação: "parado para conversa nova" na troca de conversa, "parado na aprovação" quando chegar à parada de aprovação com a mensagem única, "parado por pergunta" só quando nada mais da etapa pode andar sem a pessoa, ou "parado a pedido" quando a pessoa pediu para parar.`;
 
+const chainedHarnessReason = (harness) => `BACO: toda chamada de outra ferramenta de IA (${harness}) deve rodar sozinha no comando, no máximo com "cd <pasta> &&" antes. Encadear com ";", "&&" depois da chamada, "||", "|", quebra de linha ou laço ("for"/"while") quebra a caixa do Claude Code e pode disparar uma regra permissions.ask (como "antigravity *--agent*") que trava o trabalho esperando confirmação humana. Separe o ${harness} e os demais comandos (como "baco harness-answer" e "baco cost add") em chamadas separadas.`;
+
+const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): esta ação casa com a regra "${rule}" em permissions.ask e abriria um pedido de confirmação humana que travaria o trabalho sem ninguém olhando. Não mude a regra nem tente contornar. Se o casamento foi acidental (por exemplo comando encadeado ou flag extra), reescreva o comando para não casar com "${rule}". Se a ação realmente precisa da confirmação da pessoa, não a rode agora: registre em "## Esperando a pessoa" / "## Retomada" e siga com o que pode andar.`;
+
+const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}): editar arquivos em .claude/ sempre abre pedido de confirmação humana no Claude Code, mesmo no modo sem confirmações, o que travaria o trabalho sem ninguém olhando. Não edite .claude/ durante a execução autônoma: registre a permissão ou ajuste faltante em "## Pendências" e "## Retomada" e siga com o que pode andar.`;
+
 // Whether this Stop may still be blocked, counting blocks without progress and blocks in the last hour.
 function mayBlockStop(session, key, now = Date.now()) {
   const file = sessionStateFile(session, '-autonomy-stop');
@@ -144,7 +355,30 @@ function mayBlockStop(session, key, now = Date.now()) {
 
 // `hook` is the normalized input of host.mjs. Returns { pre } or { stop } for either host, or null.
 export function decide(hook) {
-  if (!(hook.host in ASK_TOOL) || hook.subagent()) return ALLOW;
+  if (!(hook.host in ASK_TOOL)) return ALLOW;
+  if (hook.event === 'PreToolUse' && hook.tool === SHELL_TOOL[hook.host] && hook.command) {
+    const root = projectRoot(hook.cwd);
+    if (!root) return ALLOW;
+    const chained = findChainedHarness(hook.command);
+    if (chained) return { pre: { deny: true, reason: chainedHarnessReason(chained) } };
+    if (hook.host === 'claude') {
+      const run = conductedRun(hook.cwd, hook.session);
+      if (run) {
+        const matched = findMatchingAskRule(run.root, hook.cwd, 'Bash', { command: hook.command });
+        if (matched) return { pre: { deny: true, reason: askRuleReason(run, matched) } };
+      }
+    }
+    return ALLOW;
+  }
+  if (hook.event === 'PreToolUse' && hook.host === 'claude' && CLAUDE_EDIT_TOOLS.has(hook.tool) && hook.filePath) {
+    const run = conductedRun(hook.cwd, hook.session);
+    if (!run) return ALLOW;
+    if (isClaudeConfigPath(hook.filePath, hook.cwd, run.root)) return { pre: { deny: true, reason: claudeConfigEditReason(run) } };
+    const matched = findMatchingAskRule(run.root, hook.cwd, hook.tool, { filePath: hook.filePath });
+    if (matched) return { pre: { deny: true, reason: askRuleReason(run, matched) } };
+    return ALLOW;
+  }
+  if (hook.subagent()) return ALLOW;
   const isAsk = hook.event === 'PreToolUse' && hook.tool === ASK_TOOL[hook.host];
   const isStop = hook.event === 'Stop';
   if (!isAsk && !isStop) return ALLOW;

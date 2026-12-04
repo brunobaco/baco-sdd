@@ -38,16 +38,19 @@ const run = (input, stateDir) => spawnSync(process.execPath, [HOOK], {
   env: { ...process.env, TMPDIR: stateDir, HOME: stateDir },
 });
 const ask = (cwd, session = CONDUCTOR, extra = {}) => ({ hook_event_name: 'PreToolUse', session_id: session, cwd, tool_name: 'AskUserQuestion', tool_input: { questions: [] }, ...extra });
+const bash = (cwd, command, session = CONDUCTOR, extra = {}) => ({ hook_event_name: 'PreToolUse', session_id: session, cwd, tool_name: 'Bash', tool_input: { command }, ...extra });
+const editFile = (cwd, filePath, session = CONDUCTOR, extra = {}) => ({ hook_event_name: 'PreToolUse', session_id: session, cwd, tool_name: 'Edit', tool_input: { file_path: filePath }, ...extra });
 const stop = (cwd, session = CONDUCTOR, extra = {}) => ({ hook_event_name: 'Stop', session_id: session, cwd, stop_hook_active: false, ...extra });
 const json = (r) => (r.stdout ? JSON.parse(r.stdout) : null);
 
-test('hooks.json registers autonomy-guard for AskUserQuestion and for Stop', () => {
+test('hooks.json registers autonomy-guard for AskUserQuestion, Bash, Edit|Write|NotebookEdit and Stop', () => {
   const hooks = JSON.parse(readFileSync(join(REPO, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const cmd = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-guard.mjs"';
-  const pre = hooks.PreToolUse.find((e) => e.matcher === 'AskUserQuestion');
-  assert.ok(pre, 'a PreToolUse entry for AskUserQuestion');
-  assert.equal(pre.hooks[0].command, cmd);
-  assert.ok(pre.hooks[0].timeout <= 10);
+  for (const matcher of ['AskUserQuestion', 'Bash', 'Edit|Write|NotebookEdit']) {
+    const pre = hooks.PreToolUse.find((e) => e.matcher === matcher);
+    assert.ok(pre, `a PreToolUse entry for ${matcher}`);
+    assert.ok(pre.hooks.some((h) => h.command === cmd && h.timeout <= 10), `autonomy-guard registered on ${matcher}`);
+  }
   assert.ok(Array.isArray(hooks.Stop) && hooks.Stop.some((e) => e.hooks.some((h) => h.command === cmd && h.timeout <= 10)));
 });
 
@@ -298,4 +301,134 @@ test('antigravity: outside a project or with garbage input, fails open in the An
     // `decision: "allow"` fails open for PreToolUse and also allows Stop (only "continue" blocks Stop).
     assert.deepEqual(json(r), { decision: 'allow' });
   }
+});
+
+// Chained external AI tool calls break sandbox exceptions and can falsely match permissions.ask rules
+// (such as `Bash(antigravity *--agent*)` matching a chained `baco harness-answer ... --agent ...`).
+test('chained external harness calls are denied in any BACO project (even before delivery status is rodando)', async () => {
+  const repo = await repoWith('fim');
+  const badCommands = [
+    'antigravity -p "teste" --settings .baco/antigravity/leitura.json --output-format json > a.json; node baco.mjs harness-answer a.json --agent verificacao',
+    'antigravity -p "teste" --settings .baco/antigravity/leitura.json && node baco.mjs harness-answer a.json',
+    'for i in 1 2; do antigravity -p "teste $i" --settings .baco/antigravity/leitura.json; done',
+    'agy -p "teste" --settings a.json\nnode baco.mjs harness-answer a.json',
+    'codex exec -m x -s read-only -C . -o out.md "prompt" && node baco.mjs cost add ENT-004',
+    'codex exec -m x -s read-only -C . -o out.md "prompt" | tail -n 20',
+    'opencode run -m x --dir . --agent plan "prompt" ; echo fim',
+    'CLAUDE_CODE_ENTRYPOINT=baco claude -p "prompt" --model haiku && echo ok',
+    'echo inicio && antigravity -p "teste" --settings .baco/antigravity/leitura.json',
+  ];
+  for (const cmd of badCommands) {
+    const r = run(bash(repo, cmd), tmp());
+    assert.equal(r.status, 0, cmd);
+    const out = json(r)?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', `expected deny for: ${cmd}`);
+    assert.match(out.permissionDecisionReason, /sozinha|separado/i, cmd);
+  }
+});
+
+test('standalone external harness calls, cd && call, quoted operators and non-execution info commands are allowed', async () => {
+  const repo = await repoWith('rodando');
+  const goodCommands = [
+    'antigravity -p "Confira o for; cheque a | b && c" --settings .baco/antigravity/leitura.json --model x --output-format json > .baco/logs/out.json',
+    'cd .worktrees/T-001 && antigravity -p "Implemente T-001" --settings .agents/baco-construcao.json --model x --mode accept-edits --print-timeout 0 --output-format json < /dev/null',
+    'cd .worktrees/T-001 && codex exec -m x -s read-only -C . -o out.md "prompt"',
+    'opencode run -m x --dir . --agent plan "prompt" > .baco/logs/out.md',
+    'CLAUDE_CODE_ENTRYPOINT=baco claude -p "Rode git rev-parse" --model haiku --effort low --permission-mode dontAsk --tools "Read,Glob,Grep,Bash" --allowedTools "Read,Bash(git rev-parse *)" < /dev/null > .baco/logs/out.md',
+    'antigravity models | grep gemini',
+    'antigravity --version | head -n 1',
+    'grep "antigravity" docs/specs/spec.md | head -n 5',
+    'git log --grep="codex exec" | head -n 5',
+  ];
+  for (const cmd of goodCommands) {
+    const r = run(bash(repo, cmd), tmp());
+    assert.equal(r.status, 0, cmd);
+    assert.equal(r.stdout, '', `expected allow for: ${cmd}`);
+  }
+});
+
+test('antigravity host: chained external harness call on run_command is denied; standalone and cd && are allowed', async () => {
+  const repo = await repoWith('rodando', { conductor: AGY_CONDUCTOR });
+  const runCmd = (command) => ({
+    hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, transcriptPath: AGY_MAIN(),
+    toolCall: { id: 'call-2', name: 'run_command', args: { CommandLine: command } },
+  });
+  const bad = json(runAgy(runCmd('codex exec -m x -s read-only -C . -o out.md "prompt" && echo done'), tmp()));
+  assert.equal(bad.decision, 'deny');
+  assert.match(bad.reason, /sozinha|separado/i);
+  const good = json(runAgy(runCmd('cd .worktrees/T-001 && codex exec -m x -s read-only -C . -o out.md "prompt"'), tmp()));
+  assert.deepEqual(good, { decision: 'allow' });
+});
+
+test('Claude Code autonomous run: Bash or Edit matching permissions.ask is denied before prompting the human', async () => {
+  const repo = await repoWith('rodando');
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({
+    permissions: {
+      ask: [
+        'Bash(antigravity *--agent*)',
+        'Bash(git switch main*)',
+        'Bash(gh pr merge*)',
+        'Bash(node *baco.mjs waive-review*)',
+        'Edit(secret.txt)',
+      ],
+    },
+  }));
+  const state = tmp();
+  // Matching Bash rules denied for conductor and subagent of the running session.
+  for (const cmd of [
+    'git switch main',
+    'cd sub && git switch main',
+    'gh pr merge 42',
+    'node skills/baco-sdd/scripts/baco.mjs waive-review ENT-004 --reason x',
+    'antigravity -p "x" --agent foo',
+  ]) {
+    const r = run(bash(repo, cmd), state);
+    const out = json(r)?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', `conductor must be denied on ask match: ${cmd}`);
+    assert.match(out.permissionDecisionReason, /permissions\.ask/, cmd);
+  }
+  const subDenied = json(run(bash(repo, 'git switch main', CONDUCTOR, { agent_id: 'sub-1' }), state))?.hookSpecificOutput;
+  assert.equal(subDenied?.permissionDecision, 'deny', 'subagent of running session also denied on ask match');
+  // Matching Edit rule denied.
+  const editDenied = json(run(editFile(repo, join(repo, 'secret.txt')), state))?.hookSpecificOutput;
+  assert.equal(editDenied?.permissionDecision, 'deny');
+  assert.match(editDenied.permissionDecisionReason, /Edit\(secret\.txt\)/);
+  // Non-matching commands stay allowed.
+  assert.equal(run(bash(repo, 'git switch baco/ENT-004'), state).stdout, '');
+  assert.equal(run(editFile(repo, join(repo, 'src/ok.js')), state).stdout, '');
+  // Another conversation, or when the delivery stops running, is NOT blocked by the ask guard.
+  assert.equal(run(bash(repo, 'git switch main', OTHER), state).stdout, '');
+  writeFileSync(join(repo, PROGRESS), progress('fim'));
+  assert.equal(run(bash(repo, 'git switch main'), state).stdout, '');
+});
+
+test('Claude Code autonomous run: editing .claude/ is denied before Claude Code prompts the human', async () => {
+  const repo = await repoWith('rodando');
+  const state = tmp();
+  const projEdit = json(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state))?.hookSpecificOutput;
+  assert.equal(projEdit?.permissionDecision, 'deny');
+  assert.match(projEdit.permissionDecisionReason, /\.claude\//);
+  const subEdit = json(run(editFile(repo, join(repo, '.claude', 'settings.json'), CONDUCTOR, { agent_id: 'sub-1' }), state))?.hookSpecificOutput;
+  assert.equal(subEdit?.permissionDecision, 'deny');
+  const userEdit = json(run(editFile(repo, join(state, '.claude', 'settings.json')), state))?.hookSpecificOutput;
+  assert.equal(userEdit?.permissionDecision, 'deny');
+  // Allowed when not running autonomously or in another conversation.
+  assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json'), OTHER), state).stdout, '');
+  writeFileSync(join(repo, PROGRESS), progress('parado por pergunta'));
+  assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
+});
+
+test('Claude Code autonomous stage: permissions.ask and .claude/ edits are also blocked while stage runs', async () => {
+  const repo = await stageRepo('rodando');
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({
+    permissions: { ask: ['Bash(git switch develop*)'] },
+  }));
+  const state = tmp();
+  const r = json(run(bash(repo, 'git switch develop'), state))?.hookSpecificOutput;
+  assert.equal(r?.permissionDecision, 'deny');
+  assert.match(r.permissionDecisionReason, /spec-pedidos/);
+  const e = json(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state))?.hookSpecificOutput;
+  assert.equal(e?.permissionDecision, 'deny');
 });

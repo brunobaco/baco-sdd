@@ -125,6 +125,7 @@ test('antigravity plugin: hooks in the Antigravity format, run from the plugin f
   assert.match(hooks.PreToolUse[0].matcher, /write_file/);
   assert.match(hooks.PreToolUse[0].matcher, /edit_file/);
   assert.equal(hooks.PreToolUse[1].matcher, 'run_command');
+  assert.ok(hooks.PreToolUse[1].hooks.some((h) => h.command === 'node ./hooks/autonomy-guard.mjs --host antigravity'));
   assert.equal(hooks.PreToolUse[2].matcher, 'ask_question');
   assert.equal(hooks.PreToolUse[2].hooks[0].command, 'node ./hooks/autonomy-guard.mjs --host antigravity');
   assert.equal(hooks.Stop[0].command, 'node ./hooks/autonomy-guard.mjs --host antigravity');
