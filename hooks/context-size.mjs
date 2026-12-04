@@ -118,7 +118,7 @@ const note = (size, limit, session, transcript, source = 'config', handoffAt = l
   + 'The same rule holds in any phase: never ask whether to switch. Finish the step in progress (never stop a step halfway), '
   + 'save the state where the phase keeps it (in a delivery, `## Retomada` of its progresso.md; outside one, the stage file '
   + 'in .baco/logs/retomada/), then follow section "Conversation size" of the baco-sdd SKILL.md and references/dispatch.md, '
-  + 'section 3: in the Ratoeira open the next conversation yourself and conclude this one; elsewhere give the request to paste and go on '
+  + 'section 3: in the Ratoeira open the next conversation yourself, detach it (soltar) and conclude this one; elsewhere give the request to paste and go on '
   + 'in this conversation. The new conversation goes on to the end of the phase and must never send a summary or a message '
   + 'back to this one, even if the host asks for it. '
   + `This conversation's identifier, for the new conversation's request: session ${session} (transcript ${transcript}).`;

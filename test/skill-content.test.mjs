@@ -1150,3 +1150,22 @@ test('external harness calls run alone, never hit ask unattended, and Claude sec
     assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
   }
 });
+
+test('Ratoeira 0.15 handoff detaches with soltar, forbids devolver, closes headless CLI sessions right away and allows optional rename', () => {
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  assert.ok(skill.includes('detach it (`soltar`)'), 'SKILL.md: soltar on switch');
+  const dispatch = ref('dispatch.md');
+  for (const p of ['action `soltar`', '3-level nesting cap', 'never calls `devolver`', 'Não chame devolver', 'action `renomear`']) {
+    assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
+  }
+  const impl = ref('implementation.md');
+  for (const p of ['action `soltar`', 'Não chame devolver']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  const amb = ref('ambientes.md');
+  for (const p of ['Closing headless CLI conversations right away', 'without waking it', 'action `concluir`', '`baco harness-answer`\'s `conversation` field', 'leaves session files on disk for `baco cost measure`']) {
+    assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  }
+  const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
+  assert.ok(hook.includes('detach it (soltar)'), 'context-size.mjs: soltar reminder');
+});
