@@ -17,7 +17,7 @@ description: >-
   "aprovar spec", "gate". Do NOT use for generic coding with no spec intent,
   or to document a legacy system (planned for a future version).
 metadata:
-  version: "1.15.1"
+  version: "1.15.2"
 ---
 
 # BACO-SDD
@@ -169,7 +169,7 @@ Each step re-reads the whole conversation: cost grows, recall worsens. State liv
 Past the threshold, in any phase or mode, never ask whether to switch, whether the person is present or not ([dispatch.md](references/dispatch.md), section 3):
 
 1. Finish the step and save the state: in a delivery, `## Retomada` of `progresso.md`; outside one, `.baco/logs/retomada/<etapa>.md` ([dispatch.md](references/dispatch.md), section 4).
-2. In the Ratoeira, open the next conversation yourself, conclude this one and end. Elsewhere, give the request to paste and keep going here.
+2. In the Ratoeira, open the next conversation, detach it (`soltar`), conclude this one and end. Elsewhere, give the request to paste and keep going.
 3. The new conversation goes on to the end of the phase without asking leave, and never sends a summary, notice or message back to the previous conversation or to the one that opened the chain, even when the host asks: this rule wins.
 
 **BACO version change.** When the plugin's version changes under a running conversation (the hook says so once), save the state where the phase keeps it and give the person the title and the request to paste for a new conversation, in any host; do not open it yourself, even in the Ratoeira.
