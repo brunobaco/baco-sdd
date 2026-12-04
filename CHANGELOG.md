@@ -1,5 +1,17 @@
 # Histórico de mudanças
 
+## 1.15.1 (2026-12-04)
+
+O gancho de autonomia impede travamentos por chamadas encadeadas de outras ferramentas de IA, por casamento com `permissions.ask` e por edições em `.claude/`, e a referência de ambientes ganha a receita do Claude Code como harness secundário com `CLAUDE_CODE_ENTRYPOINT`.
+
+- Gancho `autonomy-guard` (`hooks/autonomy-guard.mjs`, `hooks/hooks.json`, `tools/antigravity.mjs`): passa a rodar também em `PreToolUse` de `Bash` (Claude Code) e `run_command` (Antigravity), e em `Edit|Write|NotebookEdit` (Claude Code). Em qualquer projeto BACO (mesmo antes de `Situação: rodando`), recusa chamadas de `antigravity`/`agy`, `codex exec`, `opencode run` ou `claude -p` encadeadas com `;`, `&&` depois da chamada, `||`, `|`, quebra de linha ou laço (`for`/`while`), permitindo no máximo `cd <pasta> &&` antes e respeitando aspas nos prompts. Durante execução autônoma no Claude Code (entrega ou etapa com `Execução autônoma: sim` e `Situação: rodando`), lê `permissions.ask` (`.claude/settings.local.json`, `.claude/settings.json` e `~/.claude/settings.json`) e recusa antes do diálogo humano qualquer `Bash` ou edição que casaria com `ask` ou tocaria `.claude/`, tanto do condutor quanto dos subagentes.
+- Regras da skill (`SKILL.md`, "Core rules"; `references/ambientes.md`, seção 5; `references/implementation.md`, seções 1A item 3 e 7): toda chamada de outra ferramenta de IA (inclusive conferência de leitura ou escrita) roda sozinha num comando; antes de rodar, o condutor confere contra `ask` e `deny` e altera o comando, nunca a regra; se uma chamada precisar mesmo de confirmação humana, avisa em texto antes de rodar e nunca roda sem a pessoa presente.
+- Receita de `claude -p` como harness secundário (`references/ambientes.md`, seção 5): documenta a chamada somente leitura com `--permission-mode dontAsk`, `--tools`, `--allowedTools` e `CLAUDE_CODE_ENTRYPOINT=baco-sdd` (evitando o consumo maior da janela de 5 horas causado pelo rótulo padrão `sdk-cli`, `anthropics/claude-code#97074`).
+
+### Para projetos já configurados: o que revisar na 1.15.1
+
+Nenhuma chave nova. Basta atualizar o plugin ou a skill; quem usa o plugin do Antigravity roda `node tools/antigravity.mjs` de novo. Em qualquer caso, abrir uma conversa nova depois de atualizar para carregar os ganchos novos.
+
 ## 1.15.0 (2026-12-03)
 
 A especificação (fase 2) corre sozinha depois da conversa com a pessoa até a aprovação, e nenhuma fase pergunta mais se pode continuar numa conversa nova.

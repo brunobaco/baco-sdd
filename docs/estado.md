@@ -1,6 +1,6 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-03.
+Atualizado em 2026-12-04.
 
 ## Pronto
 
@@ -28,10 +28,9 @@ Atualizado em 2026-12-03.
 21. Versão 1.14.1: com `context.auto_handoff` ligado, a troca de conversa sem perguntar vale em toda a execução autônoma (fases 6, 7 e 8 até a parada para testar), e não só nas fases 6 e 7; resposta da pessoa no meio da execução não volta a exigir pergunta; o agente diz sempre o número e o nome da fase. Corpo do `SKILL.md` em 23.994 bytes.
 22. Versão 1.14.2: `baco board --apply` passa a conferir por consulta GraphQL direta na issue ou PR (`projectItems` com `includeArchived: true`) qualquer cartão editado que não apareça na listagem `gh project item-list`, separando nas mensagens a conferência direta bem-sucedida, a divergência de valor, a ausência no projeto e o erro de consulta. 899 testes passando.
 23. Versão 1.15.0: a fase 2 (Especificação) corre sozinha depois da descoberta até o `spec_approval`, com uma mensagem única no portão (o que muda, decisões do agente para conferir, dúvidas de produto com recomendação); só um caso crítico segura a parte afetada. Em qualquer fase, passado o `context.handoff_at`, a troca de conversa nunca pergunta, a conversa nova vai até o fim da fase e nunca manda resumo para trás (`context.auto_handoff` saiu). Retomada fora de uma entrega no arquivo de etapa `.baco/logs/retomada/<etapa>.md` (modelo `retomada-etapa.md`), lido também pelo gancho `autonomy-guard`. 905 testes passando; evals `ativacao`, `gate-obrigatorio` e `retomada` com nota 1,00.
+24. Versão 1.15.1: gancho `autonomy-guard` ampliado para recusar em `PreToolUse` chamadas encadeadas de outras ferramentas de IA (`antigravity`/`agy`, `codex exec`, `opencode run`, `claude -p`) em qualquer projeto BACO e, durante execução autônoma no Claude Code, qualquer `Bash` ou edição que casaria com `permissions.ask` ou tocaria `.claude/` (condutor e subagentes), antes do diálogo humano; regras correspondentes em `SKILL.md`, `references/ambientes.md` e `references/implementation.md`, além da receita de `claude -p` como harness secundário com `CLAUDE_CODE_ENTRYPOINT=baco-sdd`. 912 testes passando. Publicada (marca `v1.15.1` e release com o pacote da skill).
 
 ## Em andamento
-
-Branch `fix/autonomy-ask-guard` (saindo da `main`): gancho `autonomy-guard` ampliado para recusar em `PreToolUse` chamadas encadeadas de outras ferramentas de IA (`antigravity`/`agy`, `codex exec`, `opencode run`, `claude -p`) em qualquer projeto BACO e, durante execução autônoma no Claude Code, qualquer `Bash` ou edição que casaria com `permissions.ask` ou tocaria `.claude/` (condutor e subagentes), antes que o diálogo humano possa travar o trabalho; regras correspondentes em `SKILL.md`, `references/ambientes.md` e `references/implementation.md`, além da receita de `claude -p` como harness secundário com `CLAUDE_CODE_ENTRYPOINT=baco-sdd`. Aguardando conferência e junção na `main`.
 
 A 1.15.0 ainda não foi conferida numa evolução de spec real: a próxima serve de teste do trecho autônomo (não pede licença entre escrita, revisões e achados; para uma vez, no portão, com a mensagem única), do gancho na etapa e da troca de conversa no meio do tratamento dos achados, retomada pelo arquivo de etapa.
 
