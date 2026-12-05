@@ -1038,7 +1038,7 @@ test('1.11.0 rules: no .claude/ mid-delivery, merge-check --apply, board hook, w
     assert.ok(recon.includes(p), `reconciliation.md: "${p}" missing`);
   }
   const amb = ref('ambientes.md');
-  for (const p of ['Multiple accounts of the same tool', 'baco check-stalled --minutes 20', '@<alto|medio|baixo>']) {
+  for (const p of ['Multiple accounts of the same tool', 'baco check-stalled --cwd <project root>` (default 30 minutes)', '@<alto|medio|baixo>']) {
     assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   }
 });
@@ -1168,4 +1168,10 @@ test('Ratoeira 0.15 handoff detaches with soltar, forbids devolver, closes headl
   }
   const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
   assert.ok(hook.includes('detach it (soltar)'), 'context-size.mjs: soltar reminder');
+});
+
+test('handoff request prompts explicitly instruct the new conversation to set Situação to rodando', () => {
+  const phrase = 'Grave o link desta conversa em "Conversa condutora" e mude "Situação" para "rodando" antes do primeiro passo.';
+  assert.ok(ref('dispatch.md').includes(phrase), 'dispatch.md: handoff prompt must set Situação to rodando');
+  assert.ok(ref('implementation.md').includes(phrase), 'implementation.md: handoff prompt must set Situação to rodando');
 });

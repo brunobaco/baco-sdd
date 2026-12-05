@@ -432,3 +432,39 @@ test('Claude Code autonomous stage: permissions.ask and .claude/ edits are also 
   const e = json(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state))?.hookSpecificOutput;
   assert.equal(e?.permissionDecision, 'deny');
 });
+
+test('Claude Code handoff transition (parado para conversa nova): permissions.ask and .claude/ edits stay denied while Stop stays allowed', async () => {
+  const repo = await repoWith('parado para conversa nova (2026-12-05 03:56)');
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({
+    permissions: { ask: ['Bash(git push * develop*)', 'Bash(git switch main*)'] },
+  }));
+  const state = tmp();
+  const chainedPush = 'git push -q -u origin baco/ENT-004 2>&1 | tail -3; gh pr create --draft --base develop --head baco/ENT-004 --title "ENT-004"';
+  const r = run(bash(repo, chainedPush), state);
+  const out = json(r)?.hookSpecificOutput;
+  assert.equal(out?.permissionDecision, 'deny', 'chained git push + --base develop must be denied before human prompt even if Situação was left as parado para conversa nova');
+  assert.match(out.permissionDecisionReason, /permissions\.ask/);
+  assert.match(out.permissionDecisionReason, /git push \* develop\*/);
+  assert.match(out.permissionDecisionReason, /Situação.*rodando/i);
+
+  const e = json(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state))?.hookSpecificOutput;
+  assert.equal(e?.permissionDecision, 'deny');
+  assert.match(e.permissionDecisionReason, /Situação.*rodando/i);
+
+  // Editing progresso.md or running a non-ask command stays allowed so the new conductor can flip Situação to rodando.
+  assert.equal(run(editFile(repo, join(repo, PROGRESS)), state).stdout, '');
+  assert.equal(run(bash(repo, 'git push -q -u origin baco/ENT-004'), state).stdout, '');
+  // Stop stays allowed so the outgoing conversation can finish its handoff.
+  assert.equal(run(stop(repo), state).stdout, '');
+
+  // Same protection for a stage file left in parado para conversa nova.
+  const sRepo = await stageRepo('parado para conversa nova');
+  mkdirSync(join(sRepo, '.claude'), { recursive: true });
+  writeFileSync(join(sRepo, '.claude', 'settings.local.json'), JSON.stringify({
+    permissions: { ask: ['Bash(git push * main*)'] },
+  }));
+  const sr = json(run(bash(sRepo, 'git push origin docs/x; gh pr create --base main'), state))?.hookSpecificOutput;
+  assert.equal(sr?.permissionDecision, 'deny');
+  assert.match(sr.permissionDecisionReason, /spec-pedidos/);
+});

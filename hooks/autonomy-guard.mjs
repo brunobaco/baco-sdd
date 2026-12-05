@@ -71,6 +71,8 @@ function isConductor(field, session) {
 }
 
 const isRunning = (info) => info.autonomous && /^rodando(?:\b|$)/.test(info.status ?? '');
+const isHandoffPending = (info) => info.autonomous && /^parado para conversa nova(?:\b|$)/.test(info.status ?? '');
+const matchesStatus = (info, includeHandoff) => isRunning(info) || (includeHandoff && isHandoffPending(info));
 
 // Splits a shell command into top-level segments and the operators between them, respecting single
 // quotes, double quotes, backslash escapes, comments and redirections (`>&`, `&>`, `>|`).
@@ -272,8 +274,10 @@ function isClaudeConfigPath(filePath, cwd, root, home = homedir(), env = process
   return target === userClaude || target.startsWith(`${userClaude}/`);
 }
 
-// The running autonomous delivery this session conducts, or null.
-export function conductedDelivery(cwd, session) {
+// The running autonomous delivery this session conducts, or null. With `includeHandoff`, also
+// matches `Situação: parado para conversa nova` so a new conductor that recorded its link but
+// forgot to flip Situação to `rodando` stays protected from human permission prompts.
+export function conductedDelivery(cwd, session, { includeHandoff = false } = {}) {
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
@@ -285,8 +289,8 @@ export function conductedDelivery(cwd, session) {
     const file = join(base, d.name, 'progresso.md');
     if (!existsSync(file)) continue;
     const info = parseRetomada(readFileSync(file, 'utf8'));
-    if (!isRunning(info) || !isConductor(info.conductor, session)) continue;
-    return { kind: 'delivery', id: m[1], root };
+    if (!matchesStatus(info, includeHandoff) || !isConductor(info.conductor, session)) continue;
+    return { kind: 'delivery', id: m[1], root, handoffPending: !isRunning(info) };
   }
   return null;
 }
@@ -294,7 +298,7 @@ export function conductedDelivery(cwd, session) {
 // The stage outside a delivery (a spec, the architecture, ...) whose autonomous stretch this session
 // conducts, or null. Its state is `.baco/logs/retomada/<etapa>.md` in the main checkout, with the same
 // `## Retomada` fields as progresso.md (template retomada-etapa.md; dispatch.md, section 4).
-export function conductedStage(cwd, session) {
+export function conductedStage(cwd, session, { includeHandoff = false } = {}) {
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
@@ -303,13 +307,13 @@ export function conductedStage(cwd, session) {
   for (const d of readdirSync(base, { withFileTypes: true })) {
     if (!d.isFile() || !d.name.endsWith('.md')) continue;
     const info = parseRetomada(readFileSync(join(base, d.name), 'utf8'));
-    if (!isRunning(info) || !isConductor(info.conductor, session)) continue;
-    return { kind: 'stage', id: d.name.slice(0, -3), file: `.baco/logs/retomada/${d.name}`, root };
+    if (!matchesStatus(info, includeHandoff) || !isConductor(info.conductor, session)) continue;
+    return { kind: 'stage', id: d.name.slice(0, -3), file: `.baco/logs/retomada/${d.name}`, root, handoffPending: !isRunning(info) };
   }
   return null;
 }
 
-export const conductedRun = (cwd, session) => conductedDelivery(cwd, session) ?? conductedStage(cwd, session);
+export const conductedRun = (cwd, session, opts) => conductedDelivery(cwd, session, opts) ?? conductedStage(cwd, session, opts);
 
 // Progress of the run: the tips of the delivery branch and of its task branches; for a stage, the
 // tips of the document branches (`docs/*`) and the current commit.
@@ -334,9 +338,11 @@ const stageStopReason = (run) => `BACO, etapa autônoma: a etapa ${run.id} está
 
 const chainedHarnessReason = (harness) => `BACO: toda chamada de outra ferramenta de IA (${harness}) deve rodar sozinha no comando, no máximo com "cd <pasta> &&" antes. Encadear com ";", "&&" depois da chamada, "||", "|", quebra de linha ou laço ("for"/"while") quebra a caixa do Claude Code e pode disparar uma regra permissions.ask (como "antigravity *--agent*") que trava o trabalho esperando confirmação humana. Separe o ${harness} e os demais comandos (como "baco harness-answer" e "baco cost add") em chamadas separadas.`;
 
-const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): esta ação casa com a regra "${rule}" em permissions.ask e abriria um pedido de confirmação humana que travaria o trabalho sem ninguém olhando. Não mude a regra nem tente contornar. Se o casamento foi acidental (por exemplo comando encadeado ou flag extra), reescreva o comando para não casar com "${rule}". Se a ação realmente precisa da confirmação da pessoa, não a rode agora: registre em "## Esperando a pessoa" / "## Retomada" e siga com o que pode andar.`;
+const handoffStatusNote = (run) => (run.handoffPending ? ' Além disso, a Situação na "## Retomada" ainda está "parado para conversa nova": atualize antes para "rodando" para manter os ganchos e o vigia ativos.' : '');
 
-const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}): editar arquivos em .claude/ sempre abre pedido de confirmação humana no Claude Code, mesmo no modo sem confirmações, o que travaria o trabalho sem ninguém olhando. Não edite .claude/ durante a execução autônoma: registre a permissão ou ajuste faltante em "## Pendências" e "## Retomada" e siga com o que pode andar.`;
+const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): esta ação casa com a regra "${rule}" em permissions.ask e abriria um pedido de confirmação humana que travaria o trabalho sem ninguém olhando. Não mude a regra nem tente contornar. Se o casamento foi acidental (por exemplo comando encadeado ou flag extra), reescreva o comando para não casar com "${rule}". Se a ação realmente precisa da confirmação da pessoa, não a rode agora: registre em "## Esperando a pessoa" / "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
+
+const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}): editar arquivos em .claude/ sempre abre pedido de confirmação humana no Claude Code, mesmo no modo sem confirmações, o que travaria o trabalho sem ninguém olhando. Não edite .claude/ durante a execução autônoma: registre a permissão ou ajuste faltante em "## Pendências" e "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
 
 // Whether this Stop may still be blocked, counting blocks without progress and blocks in the last hour.
 function mayBlockStop(session, key, now = Date.now()) {
@@ -362,7 +368,7 @@ export function decide(hook) {
     const chained = findChainedHarness(hook.command);
     if (chained) return { pre: { deny: true, reason: chainedHarnessReason(chained) } };
     if (hook.host === 'claude') {
-      const run = conductedRun(hook.cwd, hook.session);
+      const run = conductedRun(hook.cwd, hook.session, { includeHandoff: true });
       if (run) {
         const matched = findMatchingAskRule(run.root, hook.cwd, 'Bash', { command: hook.command });
         if (matched) return { pre: { deny: true, reason: askRuleReason(run, matched) } };
@@ -371,7 +377,7 @@ export function decide(hook) {
     return ALLOW;
   }
   if (hook.event === 'PreToolUse' && hook.host === 'claude' && CLAUDE_EDIT_TOOLS.has(hook.tool) && hook.filePath) {
-    const run = conductedRun(hook.cwd, hook.session);
+    const run = conductedRun(hook.cwd, hook.session, { includeHandoff: true });
     if (!run) return ALLOW;
     if (isClaudeConfigPath(hook.filePath, hook.cwd, run.root)) return { pre: { deny: true, reason: claudeConfigEditReason(run) } };
     const matched = findMatchingAskRule(run.root, hook.cwd, hook.tool, { filePath: hook.filePath });

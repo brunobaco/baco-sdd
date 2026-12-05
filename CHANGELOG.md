@@ -1,5 +1,17 @@
 # Histórico de mudanças
 
+## 1.15.4 (2026-12-05)
+
+A entrega autônoma continua protegida na passagem para a conversa nova, mesmo quando a condutora nova esquece de marcar `Situação: rodando`, e o vigia para de acusar entrega parada quando a condutora só está esperando testes ou outra ferramenta de IA.
+
+- Pedido de troca de conversa (`references/dispatch.md`, `references/implementation.md`): a conversa nova grava o link em `Conversa condutora` e muda `Situação` para `rodando` antes do primeiro passo.
+- Gancho `autonomy-guard` (`hooks/autonomy-guard.mjs`): a sessão que já está em `Conversa condutora` com `Execução autônoma: sim` continua protegida contra `permissions.ask` e edições em `.claude/` mesmo com `Situação: parado para conversa nova`, e a recusa lembra de mudar para `rodando`. `Stop` e `AskUserQuestion` seguem liberados nessa situação, para a conversa antiga encerrar na troca.
+- `baco check-stalled`: também acusa entrega parada em `parado para conversa nova` pelo tempo limite; conta como atividade, além do `progresso.md`, os arquivos de `.baco/logs/` e `.baco/junit/` (até 4 níveis); o limite padrão passa de 20 para 30 minutos.
+
+### Para projetos já configurados: o que revisar na 1.15.4
+
+Nenhuma chave nova. Quem roda o vigia com `--minutes 20` pode tirar a opção para usar o padrão de 30 minutos. Basta atualizar o plugin ou a skill e abrir uma conversa nova.
+
 ## 1.15.3 (2026-12-05)
 
 Na Ratoeira, as conversas criadas pelas chamadas de terminal do Antigravity passam a ser concluídas de fato. Na 1.15.2 a regra ficava só numa nota de `references/ambientes.md`, que o condutor não relia a cada chamada, e o modelo de link que ela dava (`chat=<agente>:<id>`) era recusado pela Ratoeira.
