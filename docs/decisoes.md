@@ -342,3 +342,11 @@ A Ratoeira 0.15.0 introduziu orquestração com limite padrão de profundidade 3
 3. **Renomeação opcional na Ratoeira.** `references/dispatch.md` documenta o uso opcional de `conversa` (`acao: "renomear"`, sem `link`) quando a conversa aberta pela pessoa tem título genérico e existe padrão de título combinado, sempre conferindo antes em `listar` (`ativas`) para nunca sobrescrever título já escolhido pela pessoa ou uma continuação numerada.
 
 Todas as três regras ficam restritas ao ramo opcional da Ratoeira, mantendo a portabilidade do BACO-SDD fora dela. Descartados: aumentar o teto de profundidade no servidor da Ratoeira como solução principal (não eliminaria o retorno automático nem o limite de 10 níveis) e concluir conversas sem tela apenas no fim da entrega (acumularia ruído durante horas de execução).
+
+## 2026-12-05 | Fechamento das conversas do Antigravity pelo `harness-answer`
+
+Numa entrega real já na 1.15.2, o condutor chamou o Antigravity dezenas de vezes e não concluiu nenhuma das conversas que cada chamada cria na Ratoeira. A regra estava só nas notas da Ratoeira no fim da seção 5 de `references/ambientes.md`, longe da receita da chamada, e o condutor não relia esse trecho a cada chamada. O modelo de link da regra (`chat=<agente>:<id>`) também falhava: a Ratoeira só aceita o link com `%3A`.
+
+Decisão: o passo sai do motor. `baco harness-answer`, que o condutor roda depois de toda chamada do Antigravity, detecta a Ratoeira e imprime o pedido de `concluir` com o link pronto, menos quando o resultado é `denied` (a conversa é retomada). O dono (`de=`) fica com o condutor, que o tira do próprio link em `conversa` `listar`, porque o motor não tem como saber. Codex e Claude Code por terminal seguem só pela regra escrita, porque não passam pelo motor.
+
+Descartado: um gancho `PostToolUse` lembrando depois do `harness-answer` (a saída do próprio comando já chega ao condutor, sem depender do ambiente de ganchos) e o motor concluir a conversa sozinho (só o agente tem a ferramenta `conversa`).

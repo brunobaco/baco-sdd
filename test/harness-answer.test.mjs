@@ -222,3 +222,47 @@ test('harness-answer records nothing outside a repo, without usage, or when git 
   const { usage: _u, ...noUsage } = envelope();
   assert.equal((await run(ignored, noUsage)).data.recorded, false);
 });
+
+// In the Ratoeira every `antigravity -p` call shows up as a conversation in the person's list; the
+// engine tells the conductor, on every call, which one to conclude, so the rule does not depend on
+// the conductor remembering a note of ambientes.md. BACO_RATOEIRA forces the detection in tests.
+const withRatoeira = async (value, fn) => {
+  const before = process.env.BACO_RATOEIRA;
+  process.env.BACO_RATOEIRA = value;
+  try { return await fn(); } finally { if (before === undefined) delete process.env.BACO_RATOEIRA; else process.env.BACO_RATOEIRA = before; }
+};
+
+// Human output (the recipe in ambientes.md runs harness-answer without --json).
+const runText = async (dir, obj) => {
+  const json = join(dir, 'r.json');
+  writeFileSync(json, JSON.stringify(obj));
+  const c = capture();
+  await main(['harness-answer', json, '--out', join(dir, 'r.md'), '--cwd', dir], c.io);
+  return c.out.stdout + c.out.stderr;
+};
+
+test('harness-answer in the Ratoeira names the conversation to conclude, except when it must be resumed', async () => {
+  const id = 'c0e2f011-df7a-400f-aca8-bc9b084b3bcc';
+  const chat = `antigravity%3A${id}`;
+  await withRatoeira('1', async () => {
+    const written = await run(tmp(), envelope());
+    assert.deepEqual(written.data.ratoeira, { conclude: true, chat, link: `/portal/?chat=${chat}&de=` });
+    const text = await runText(tmp(), envelope());
+    assert.match(text, /concluir/);
+    assert.ok(text.includes(`/portal/?chat=${chat}&de=`));
+    const failed = await run(tmp(), envelope({ status: 'ERROR', response: '' }));
+    assert.equal(failed.data.ratoeira.conclude, true);
+    assert.match(await runText(tmp(), envelope({ status: 'ERROR', response: '' })), /concluir/);
+    assert.equal((await run(tmp(), envelope({ response: '' }))).data.ratoeira.conclude, true);
+    const deniedEnv = envelope({ response: '', denied_actions: [{ action: 'command' }] });
+    const denied = await run(tmp(), deniedEnv);
+    assert.equal(denied.data.ratoeira.conclude, false);
+    assert.doesNotMatch(await runText(tmp(), deniedEnv), /concluir/);
+    const noId = await run(tmp(), envelope({ conversation_id: undefined }));
+    assert.equal(noId.data.ratoeira, null);
+  });
+  await withRatoeira('0', async () => {
+    assert.equal((await run(tmp(), envelope())).data.ratoeira, null);
+    assert.doesNotMatch(await runText(tmp(), envelope()), /concluir/);
+  });
+});

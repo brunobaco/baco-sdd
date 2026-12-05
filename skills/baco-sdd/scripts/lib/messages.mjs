@@ -1151,3 +1151,11 @@ Object.assign(messages.en, {
   'stalled.item': '- {delivery}: idle for {idleMinutes} min · conversation: {conductor} · next step: {nextStep}',
   'battery.ci_timeout_near': 'Warning: the full battery took {seconds} s, more than 70% of the largest timeout-minutes of the CI workflows ({minutes} min). Recommend raising that timeout, splitting the full CI run into jobs, or switching test_runs.ci_full to manual.',
 });
+
+// 1.15.3: in the Ratoeira, the conversation of each headless Antigravity call is concluded at once.
+Object.assign(messages['pt-BR'], {
+  'answer.ratoeira_conclude': 'Ratoeira: esta chamada virou uma conversa na lista da pessoa. Conclua agora, sem acordar: conversa, acao "concluir", link "/portal/?chat={chat}&de=<o mesmo de= do teu link na linha (esta) de conversa listar ativas>". Se falhar, siga sem parar.',
+});
+Object.assign(messages.en, {
+  'answer.ratoeira_conclude': 'Ratoeira: this call became a conversation in the person\'s list. Conclude it now, without waking it: conversa, action "concluir", link "/portal/?chat={chat}&de=<the same de= as your own link in the (esta) row of conversa listar ativas>". If it fails, go on.',
+});

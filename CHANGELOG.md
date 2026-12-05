@@ -1,5 +1,16 @@
 # Histórico de mudanças
 
+## 1.15.3 (2026-12-05)
+
+Na Ratoeira, as conversas criadas pelas chamadas de terminal do Antigravity passam a ser concluídas de fato. Na 1.15.2 a regra ficava só numa nota de `references/ambientes.md`, que o condutor não relia a cada chamada, e o modelo de link que ela dava (`chat=<agente>:<id>`) era recusado pela Ratoeira.
+
+- `baco harness-answer` detecta a Ratoeira e, em todo resultado menos `denied` (que se retoma), diz ao condutor para concluir a conversa da chamada, com o link pronto (`/portal/?chat=antigravity%3A<id>&de=`, faltando só o dono); no `--json`, o campo `ratoeira` (`conclude`, `chat`, `link`). `BACO_RATOEIRA=1` ou `0` força a detecção.
+- `references/ambientes.md`: as receitas do revisor e do construtor Antigravity apontam para esse passo, e o modelo de link usa `%3A` no lugar de `:`.
+
+### Para projetos já configurados: o que revisar na 1.15.3
+
+Nenhuma chave nova. Basta atualizar o plugin ou a skill e abrir uma conversa nova; as conversas do Antigravity que já ficaram abertas se concluem pela tela ou pedindo ao agente.
+
 ## 1.15.2 (2026-12-04)
 
 A troca de conversa por tamanho na Ratoeira solta o vínculo mãe-filha (`soltar`) logo após abrir a conversa seguinte, evita chamadas a `devolver`, fecha imediatamente sem acordar as conversas criadas por chamadas de terminal de outros harnesses e suporta renomeação opcional na Ratoeira.

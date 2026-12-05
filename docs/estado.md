@@ -1,6 +1,6 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-04.
+Atualizado em 2026-12-05.
 
 ## Pronto
 
@@ -30,6 +30,7 @@ Atualizado em 2026-12-04.
 23. Versão 1.15.0: a fase 2 (Especificação) corre sozinha depois da descoberta até o `spec_approval`, com uma mensagem única no portão (o que muda, decisões do agente para conferir, dúvidas de produto com recomendação); só um caso crítico segura a parte afetada. Em qualquer fase, passado o `context.handoff_at`, a troca de conversa nunca pergunta, a conversa nova vai até o fim da fase e nunca manda resumo para trás (`context.auto_handoff` saiu). Retomada fora de uma entrega no arquivo de etapa `.baco/logs/retomada/<etapa>.md` (modelo `retomada-etapa.md`), lido também pelo gancho `autonomy-guard`. 905 testes passando; evals `ativacao`, `gate-obrigatorio` e `retomada` com nota 1,00.
 24. Versão 1.15.1: gancho `autonomy-guard` ampliado para recusar em `PreToolUse` chamadas encadeadas de outras ferramentas de IA (`antigravity`/`agy`, `codex exec`, `opencode run`, `claude -p`) em qualquer projeto BACO e, durante execução autônoma no Claude Code, qualquer `Bash` ou edição que casaria com `permissions.ask` ou tocaria `.claude/` (condutor e subagentes), antes do diálogo humano; regras correspondentes em `SKILL.md`, `references/ambientes.md` e `references/implementation.md`, além da receita de `claude -p` como harness secundário com `CLAUDE_CODE_ENTRYPOINT=baco-sdd`. 912 testes passando. Publicada (marca `v1.15.1` e release com o pacote da skill).
 25. Versão 1.15.2: troca de conversa por tamanho na Ratoeira soltando a conversa nova logo após abrir (`soltar`, evitando o teto de profundidade 3 e eliminando o retorno automático que acordava a conversa anterior) e proibindo `devolver`; fechamento imediato sem acordar (`concluir`) das conversas criadas por chamadas de terminal de outros harnesses (`antigravity -p`, `codex exec`, `claude -p`) mantendo os arquivos de sessão para o `baco cost measure`; renomeação opcional na Ratoeira (`renomear`, conferindo antes em `listar` `ativas`). 913 testes passando. Publicada (marca `v1.15.2` e release com o pacote da skill).
+26. Versão 1.15.3: numa entrega real com a 1.15.2, nenhuma conversa do Antigravity foi concluída (a regra só estava numa nota de `references/ambientes.md`, e o link do modelo, com `:`, é recusado pela Ratoeira). Agora o `baco harness-answer` diz, em cada chamada na Ratoeira, para concluir a conversa, com o link pronto em `%3A`; as receitas do Antigravity apontam para esse passo. 914 testes passando. Publicada (marca `v1.15.3` e release com o pacote da skill).
 
 ## Em andamento
 

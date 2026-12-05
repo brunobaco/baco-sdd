@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
 import { TOOL_LEDGER } from '../lib/usage.mjs';
+import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 
 export const needsRepo = false;
 export const usage = 'baco harness-answer <resposta.json> --out <resposta.md> [--harness <h>] [--model <m>] [--agent <papel>] [--json] [--cwd <dir>]';
@@ -131,16 +132,23 @@ export async function run(args, ctx) {
   };
   const actions = denied.join(', ');
   const notes = call.warning ? [call.warning] : [];
+  // In the Ratoeira each headless call is a conversation in the person's list. Every outcome but
+  // `denied` (which is resumed with --conversation) ends that conversation: the conductor concludes
+  // it right away, without waking it, and the session files stay for `baco cost measure`.
+  const chat = conversation && inRatoeira() ? ratoeiraChat('antigravity', conversation) : null;
+  // `link` lacks only the owner: append the `de=` value of the conductor's own conversation link.
+  const ratoeira = (conclude) => (chat ? { ratoeira: { conclude, chat, link: `/portal/?chat=${chat}&de=` } } : { ratoeira: null });
+  const close = chat ? [{ key: 'answer.ratoeira_conclude', params: { chat } }] : [];
 
   if (env.status !== 'SUCCESS') {
     const error = typeof env.error === 'string' && env.error.trim() ? env.error.trim() : null;
-    return { code: 1, data: { outcome: 'failed', ...base, error }, messages: [{ key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes] };
+    return { code: 1, data: { outcome: 'failed', ...base, error, ...ratoeira(true) }, messages: [{ key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes, ...close] };
   }
   if (!response.trim()) {
     if (denied.length) {
-      return { code: 1, data: { outcome: 'denied', ...base }, messages: [{ key: 'answer.denied', params: { actions, conversation: base.conversation ?? '?' } }, ...notes] };
+      return { code: 1, data: { outcome: 'denied', ...base, ...ratoeira(false) }, messages: [{ key: 'answer.denied', params: { actions, conversation: base.conversation ?? '?' } }, ...notes] };
     }
-    return { code: 1, data: { outcome: 'empty', ...base }, messages: [{ key: 'answer.empty' }, ...notes] };
+    return { code: 1, data: { outcome: 'empty', ...base, ...ratoeira(true) }, messages: [{ key: 'answer.empty' }, ...notes, ...close] };
   }
 
   writeFileSync(out, response);
@@ -151,5 +159,6 @@ export async function run(args, ctx) {
     },
   }];
   if (denied.length) messages.push({ key: 'answer.denied_warning', params: { n: denied.length, actions } });
-  return { code: 0, data: { outcome: 'written', ...base, out, chars: response.length }, messages };
+  messages.push(...close);
+  return { code: 0, data: { outcome: 'written', ...base, out, chars: response.length, ...ratoeira(true) }, messages };
 }
