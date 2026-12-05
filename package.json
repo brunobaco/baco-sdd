@@ -5,7 +5,8 @@
   "type": "module",
   "description": "BACO-SDD verification engine: spec-driven development from idea to verified delivery.",
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "install-local": "node tools/install-local.mjs"
   },
   "engines": {
     "node": ">=22"
