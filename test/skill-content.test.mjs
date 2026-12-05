@@ -1169,3 +1169,9 @@ test('Ratoeira 0.15 handoff detaches with soltar, forbids devolver, closes headl
   const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
   assert.ok(hook.includes('detach it (soltar)'), 'context-size.mjs: soltar reminder');
 });
+
+test('handoff request prompts explicitly instruct the new conversation to set Situação to rodando', () => {
+  const phrase = 'Grave o link desta conversa em "Conversa condutora" e mude "Situação" para "rodando" antes do primeiro passo.';
+  assert.ok(ref('dispatch.md').includes(phrase), 'dispatch.md: handoff prompt must set Situação to rodando');
+  assert.ok(ref('implementation.md').includes(phrase), 'implementation.md: handoff prompt must set Situação to rodando');
+});

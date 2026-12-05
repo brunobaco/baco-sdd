@@ -350,3 +350,13 @@ Numa entrega real já na 1.15.2, o condutor chamou o Antigravity dezenas de veze
 Decisão: o passo sai do motor. `baco harness-answer`, que o condutor roda depois de toda chamada do Antigravity, detecta a Ratoeira e imprime o pedido de `concluir` com o link pronto, menos quando o resultado é `denied` (a conversa é retomada). O dono (`de=`) fica com o condutor, que o tira do próprio link em `conversa` `listar`, porque o motor não tem como saber. Codex e Claude Code por terminal seguem só pela regra escrita, porque não passam pelo motor.
 
 Descartado: um gancho `PostToolUse` lembrando depois do `harness-answer` (a saída do próprio comando já chega ao condutor, sem depender do ambiente de ganchos) e o motor concluir a conversa sozinho (só o agente tem a ferramenta `conversa`).
+
+## 2026-12-05 | Proteção contra `permissions.ask` e vigia durante a transição `parado para conversa nova`
+
+Numa entrega real, a conversa nova assumiu gravando o próprio link em `Conversa condutora`, mas deixou `Situação: parado para conversa nova` sem mudar para `rodando` (o texto do pedido de troca só mandava gravar `Conversa condutora`). Com isso, tanto o `autonomy-guard` quanto o `baco check-stalled` deixaram de reconhecer a entrega como ativa, e um comando composto (`git push ... baco/ENT-NNN; gh pr create --draft --base develop ...`) casou por acidente com `Bash(git push * develop*)` em `permissions.ask` e parou a entrega por horas sem aviso.
+
+1. **Pedido de troca exige `Situação: rodando` (`references/dispatch.md`, `references/implementation.md`).** O texto padrão enviado à conversa nova passa a dizer explicitamente: gravar o link em `Conversa condutora` e mudar `Situação` para `rodando` antes do primeiro passo.
+2. **Gancho `autonomy-guard` protege `permissions.ask` e `.claude/` também em `parado para conversa nova` (`hooks/autonomy-guard.mjs`).** Em `PreToolUse` de `Bash` e `Edit|Write|NotebookEdit`, a sessão que já está em `Conversa condutora` com `Execução autônoma: sim` continua protegida mesmo que `Situação` ainda esteja `parado para conversa nova`, e a recusa já lembra de mudar para `rodando`. `Stop` e `AskUserQuestion` continuam liberados em `parado para conversa nova` para não impedir o encerramento legítimo da conversa antiga na troca.
+3. **Vigia `baco check-stalled` também vigia `parado para conversa nova` (`scripts/commands/check-stalled.mjs`).** Uma troca de conversa normal dura segundos; ficar ocioso por 20 minutos ou mais em `parado para conversa nova` indica troca travada ou nova condutora que esqueceu de marcar `rodando`.
+
+Descartado: bloquear `Stop` em `parado para conversa nova` (impediria a conversa antiga de encerrar ao passar a entrega adiante).

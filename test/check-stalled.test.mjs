@@ -107,3 +107,26 @@ test('check-stalled recognizes "Situação: rodando (T-03)" variants as running'
   assert.equal(d.deliveries.length, 1);
   assert.equal(d.deliveries[0].delivery, 'ENT-004');
 });
+
+test('check-stalled also flags autonomous deliveries stuck in "parado para conversa nova" past threshold', async (t) => {
+  const dir = await makeRepo({
+    '.baco/config.yaml': 'language: pt-BR\n',
+    'docs/entregas/ENT-005-troca/plano.md': '# Plano\n',
+    'docs/entregas/ENT-005-troca/progresso.md': prog({ situacao: 'parado para conversa nova (2026-12-05 03:56)' }),
+    'docs/entregas/ENT-006-recente/plano.md': '# Plano\n',
+    'docs/entregas/ENT-006-recente/progresso.md': prog({ situacao: 'parado para conversa nova' }),
+    'docs/entregas/ENT-008-cota/plano.md': '# Plano\n',
+    'docs/entregas/ENT-008-cota/progresso.md': prog({ situacao: 'parado por cota' }),
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = new Date(Date.now() - 35 * 60 * 1000);
+  utimesSync(join(dir, 'docs/entregas/ENT-005-troca/progresso.md'), old, old);
+  utimesSync(join(dir, 'docs/entregas/ENT-008-cota/progresso.md'), old, old);
+
+  const c = capture();
+  const code = await main(['check-stalled', '--minutes', '20', '--json', '--cwd', dir], c.io);
+  assert.equal(code, 2, c.out.stderr);
+  const d = JSON.parse(c.out.stdout);
+  assert.equal(d.stalled, true);
+  assert.deepEqual(d.deliveries.map((x) => x.delivery), ['ENT-005']);
+});
