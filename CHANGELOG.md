@@ -1,5 +1,21 @@
 # Histórico de mudanças
 
+## 1.16.0 (2026-12-05)
+
+Antes de uma chamada de terminal a outra ferramenta de IA, o condutor escolhe a conta que ainda tem cota e põe o prefixo dela na frente da chamada. Quando uma conta esgota, ela é marcada e a próxima entra; a reserva do papel só assume quando todas as contas estão esgotadas.
+
+- `baco account` (`pick`, `spent`, `list`): `pick <entrada>` imprime o prefixo da conta escolhida (Antigravity: `HOME='<casa espelho>'`, uma casa temporária cujo `.gemini` aponta para a pasta de outra conta, porque o `antigravity -p` não tem opção de conta; Codex: `CODEX_HOME`; Claude Code: `CLAUDE_CONFIG_DIR`) e sai com 2 quando todas estão esgotadas; `pick --account <id>` prepara uma conta dada, para a verificação de leitura. As marcas ficam por entrada de `harnesses` em `.baco/logs/contas.json`, então `antigravity` (Gemini) e `antigravity-claude` são grupos de cota separados.
+- `baco harness-answer --account`: numa falha de cota marca a conta; numa falha de login marca por uma hora e põe a conta na lista do fim.
+- Descoberta das contas: `.baco/local.env` (`BACO_ACCOUNTS_ANTIGRAVITY`, `BACO_ACCOUNTS_CODEX`, `BACO_ACCOUNTS_CLAUDE_CODE`) ou, na Ratoeira, as pastas de conta dela, sem configurar nada.
+- Chave `harnesses.<nome>.accounts` (`auto` ou `off`; padrão `auto`).
+- Gancho `autonomy-guard` (`hooks/autonomy-guard.mjs`): as regras de `permissions.ask` passam a casar também depois de palavras `VAR=` no começo do comando.
+- `references/ambientes.md` e `references/configure.md`: receitas das chamadas com o prefixo, regras de liberação e exceções da caixa também na forma com prefixo, e a verificação de leitura com campo `prefixo: sim|não`.
+- OpenCode e outras ferramentas ficam sem rotação (não há jeito conferido de escolher a conta).
+
+### Para projetos já configurados: o que revisar na 1.16.0
+
+Com uma conta só, nada a fazer: o padrão é `auto` e a chamada sai sem prefixo, como antes. Para desligar numa ferramenta, `accounts: off` na entrada dela em `harnesses`. Fora da Ratoeira, liste as pastas das contas em `.baco/local.env`. No Claude Code, se as chamadas com prefixo pedirem confirmação, acrescente as regras com prefixo mostradas em `references/configure.md` e em `references/ambientes.md` (seção 2). Rode de novo a verificação de leitura para ela gravar o `prefixo`.
+
 ## 1.15.4 (2026-12-05)
 
 A entrega autônoma continua protegida na passagem para a conversa nova, mesmo quando a condutora nova esquece de marcar `Situação: rodando`, e o vigia para de acusar entrega parada quando a condutora só está esperando testes ou outra ferramenta de IA.

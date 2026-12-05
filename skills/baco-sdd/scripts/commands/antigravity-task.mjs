@@ -5,7 +5,7 @@ import { currentBranch, git, repoRoot } from '../lib/git.mjs';
 import { loadConfig, protectedBranches } from '../lib/config.mjs';
 
 export const needsRepo = false;
-export const usage = 'baco antigravity-task <pasta da tarefa> [--sandbox protegida|rede|livre] [--model <modelo>] [--clean] [--json] [--cwd <dir>]';
+export const usage = 'baco antigravity-task <pasta da tarefa> [--sandbox protegida|rede|livre] [--model <modelo>] [--harness <entrada>] [--clean] [--json] [--cwd <dir>]';
 
 export const SANDBOXES = ['protegida', 'rede', 'livre'];
 
@@ -95,6 +95,9 @@ export async function run(args, ctx) {
     return { code: 64, data: {}, messages: [{ key: 'agytask.bad_sandbox', params: { value: String(sandbox), usage } }] };
   }
   const model = typeof args.flags.model === 'string' && args.flags.model.trim() ? args.flags.model.trim() : '<model>';
+  // The harness entry whose account the call uses (`baco account pick <harness>` prints the prefix).
+  const harness = args.flags.harness === undefined ? 'antigravity' : args.flags.harness;
+  if (typeof harness !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(harness)) return usageError();
   const asked = resolve(ctx.cwd, folderArg);
   const top = existsSync(asked) ? repoRoot(asked) : null;
   if (!top || realpathSync(top) !== realpathSync(asked)) return refuse('agytask.not_task_folder', { folder: asked });
@@ -146,12 +149,16 @@ export async function run(args, ctx) {
   }
 
   const runTests = `node ${BACO} run-tests`;
+  const accountPick = `node ${BACO} account pick ${harness}`;
   return {
     code: 0,
     data: {
       folder, branch, sandbox, hooks: guarded ? hooksFile : null, settings: settingsFile, settingsArg: SETTINGS,
-      guard: guarded ? GUARD : null, runTests, callArgs: callArgs(model),
+      guard: guarded ? GUARD : null, runTests, callArgs: callArgs(model), accountPick,
     },
-    messages: [{ key: sandbox === 'protegida' ? 'agytask.ready' : `agytask.ready_${sandbox}`, params: { folder, settings: SETTINGS, runTests } }],
+    messages: [
+      { key: sandbox === 'protegida' ? 'agytask.ready' : `agytask.ready_${sandbox}`, params: { folder, settings: SETTINGS, runTests } },
+      { key: 'agytask.account', params: { pick: accountPick } },
+    ],
   };
 }

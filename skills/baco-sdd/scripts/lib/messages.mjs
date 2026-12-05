@@ -22,6 +22,7 @@ const summaries = {
   board: ['Diz em que coluna do quadro do GitHub Project cada issue da entrega deve estar', 'Say which GitHub Project board column each issue of the delivery belongs in'],
   'merge-check': ['Diz se a entrega pode entrar no ramo de destino sem a pessoa (bateria, veredito, cenários manuais, pendências, CI e política)', 'Say whether the delivery may join the target branch without the person (battery, verdict, manual scenarios, waiting items, CI and policy)'],
   'check-stalled': ['Diz, sem gastar IA, se alguma entrega em execução autônoma está parada há mais de N minutos', 'Report, without AI calls, whether any autonomous delivery has been idle for more than N minutes'],
+  account: ['Lista as contas da mesma ferramenta de IA, escolhe a próxima com cota para a chamada de terminal (prefixo) e marca a que ficou sem cota', 'List the accounts of the same AI tool, pick the next one with quota for a headless call (prefix) and mark the one out of quota'],
 };
 
 const messages = { 'pt-BR': {}, en: {} };
@@ -1158,4 +1159,52 @@ Object.assign(messages['pt-BR'], {
 });
 Object.assign(messages.en, {
   'answer.ratoeira_conclude': 'Ratoeira: this call became a conversation in the person\'s list. Conclude it now, without waking it: conversa, action "concluir", link "/portal/?chat={chat}&de=<the same de= as your own link in the (esta) row of conversa listar ativas>". If it fails, go on.',
+});
+
+// 1.16.0: rotation through the accounts of the same AI tool on headless calls (baco account).
+Object.assign(messages['pt-BR'], {
+  'account.list': 'Contas de {tool} para {harness} (origem: {source}): {n}.',
+  'account.item_free': '- {id}{mark}: livre',
+  'account.item_spent': '- {id}{mark}: sem cota até {until}',
+  'account.item_no_login': '- {id}{mark}: sem login',
+  'account.default_mark': ' (padrão, chamada sem prefixo)',
+  'account.excluded': '{n} conta(s) que a pessoa deixou fora da fila da Ratoeira ficaram de fora: {ids}.',
+  'account.unsupported': 'O BACO não troca contas do {tool} ({harness}): não há um jeito conferido de escolher a conta numa chamada de terminal dessa ferramenta. Fica só a conta padrão; sem cota, o trabalho vai para a próxima reserva do papel.',
+  'account.off': 'A troca de contas está desligada para {harness} (accounts: off): fica só a conta padrão.',
+  'account.picked': 'Conta {account} para {harness} ({remaining} outra(s) livre(s) depois dela). Ponha este prefixo antes da chamada, no mesmo comando (no máximo cd <pasta> && antes dele): {prefix}',
+  'account.picked_default': 'Conta {account} para {harness} ({remaining} outra(s) livre(s) depois dela): é a padrão, chame sem prefixo.',
+  'account.all_spent': 'Todas as contas de {harness} estão sem cota. O trabalho vai para a próxima reserva do papel (roles); sem reserva, espera e entra no resumo do fim.',
+  'account.all_spent_until': 'Todas as contas de {harness} estão sem cota; a primeira volta em {until}. O trabalho vai para a próxima reserva do papel (roles); sem reserva, espera e entra no resumo do fim.',
+  'account.marked': 'Conta {account} de {harness} marcada sem cota; o BACO tenta de novo daqui a 1 hora. Rode baco account pick {harness} para a próxima.',
+  'account.marked_until': 'Conta {account} de {harness} marcada sem cota até {until}. Rode baco account pick {harness} para a próxima.',
+  'account.unknown': 'A conta {account} não está na lista de {harness} ({ids}).',
+  'account.no_login': 'A conta {account} de {harness} está sem login: a pessoa precisa entrar nela de novo antes de usar.',
+  'account.mirror_failed': 'Não deu para preparar a pasta da conta de {harness}: {message}. Marque essa conta com baco account spent e escolha outra, ou siga com a próxima reserva.',
+  'account.ledger_not_ignored': '[baco] Aviso: {path} não está no .gitignore, então a conta sem cota não foi marcada; acrescente a linha "{path}" ao .gitignore.',
+  'answer.account_spent': 'A conta {account} de {harness} ficou sem cota e foi marcada. Rode baco account pick {harness} e repita a mesma chamada com o prefixo novo; se ele sair com 2 (todas sem cota), o trabalho vai para a próxima reserva do papel.',
+  'answer.account_login': 'A conta {account} de {harness} está sem login e foi marcada; ponha na lista do fim para a pessoa entrar de novo nela. Rode baco account pick {harness} e repita a mesma chamada com o prefixo novo; se ele sair com 2, o trabalho vai para a próxima reserva do papel.',
+  'agytask.account': 'Antes da chamada, rode {pick} e ponha o prefixo que ele imprimir logo antes de antigravity, no mesmo comando (cd <pasta> && <prefixo> antigravity -p ...); sem prefixo, chame como está.',
+});
+Object.assign(messages.en, {
+  'account.list': 'Accounts of {tool} for {harness} (source: {source}): {n}.',
+  'account.item_free': '- {id}{mark}: free',
+  'account.item_spent': '- {id}{mark}: out of quota until {until}',
+  'account.item_no_login': '- {id}{mark}: not logged in',
+  'account.default_mark': ' (default, call without prefix)',
+  'account.excluded': '{n} account(s) the person kept out of the Ratoeira queue were left out: {ids}.',
+  'account.unsupported': 'BACO does not switch accounts of {tool} ({harness}): there is no verified way to choose the account on a headless call of that tool. Only the default account is used; out of quota, the work goes to the role\'s next reserve.',
+  'account.off': 'Account rotation is off for {harness} (accounts: off): only the default account is used.',
+  'account.picked': 'Account {account} for {harness} ({remaining} other free one(s) after it). Put this prefix before the call, in the same command (at most cd <folder> && before it): {prefix}',
+  'account.picked_default': 'Account {account} for {harness} ({remaining} other free one(s) after it): it is the default, call without a prefix.',
+  'account.all_spent': 'Every account of {harness} is out of quota. The work goes to the role\'s next reserve (roles); with no reserve, it waits and goes into the end-of-run summary.',
+  'account.all_spent_until': 'Every account of {harness} is out of quota; the first one returns at {until}. The work goes to the role\'s next reserve (roles); with no reserve, it waits and goes into the end-of-run summary.',
+  'account.marked': 'Account {account} of {harness} marked out of quota; BACO tries it again in 1 hour. Run baco account pick {harness} for the next one.',
+  'account.marked_until': 'Account {account} of {harness} marked out of quota until {until}. Run baco account pick {harness} for the next one.',
+  'account.unknown': 'Account {account} is not in the list of {harness} ({ids}).',
+  'account.no_login': 'Account {account} of {harness} is not logged in: the person must sign in to it again before it is used.',
+  'account.mirror_failed': 'Could not prepare the account folder for {harness}: {message}. Mark that account with baco account spent and pick another, or go on with the next reserve.',
+  'account.ledger_not_ignored': '[baco] Warning: {path} is not in .gitignore, so the account out of quota was not marked; add the line "{path}" to .gitignore.',
+  'answer.account_spent': 'Account {account} of {harness} ran out of quota and was marked. Run baco account pick {harness} and repeat the same call with the new prefix; if it exits 2 (all out of quota), the work goes to the role\'s next reserve.',
+  'answer.account_login': 'Account {account} of {harness} is not logged in and was marked; put it in the end-of-run list so the person signs in to it again. Run baco account pick {harness} and repeat the same call with the new prefix; if it exits 2, the work goes to the role\'s next reserve.',
+  'agytask.account': 'Before the call, run {pick} and put the prefix it prints right before antigravity, in the same command (cd <folder> && <prefix> antigravity -p ...); with no prefix, call as is.',
 });

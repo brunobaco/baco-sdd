@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import {
   parseYamlSubset, loadConfig, manualPendingRule, DEFAULTS, MANDATORY_GATES, ConfigError,
-  testLayers, layerCommand, queuedLayers, smokeCommand,
+  testLayers, layerCommand, queuedLayers, smokeCommand, harnessAccounts,
 } from '../skills/baco-sdd/scripts/lib/config.mjs';
 import { t } from '../skills/baco-sdd/scripts/lib/messages.mjs';
 
@@ -425,6 +425,33 @@ test('harnesses: bad entries, levels and implementers flag warn and fall back', 
     'harnesses.codex', 'harnesses.opencode.models.forte', 'harnesses.opencode.models.turbo',
     'harnesses.opencode.implementers', 'harnesses.outro.models',
   ]);
+});
+
+// harnesses.<name>.accounts: whether BACO rotates the accounts of the same tool (auto) or not (off).
+test('harnesses: accounts loads auto and off, defaults to auto, and an invalid value falls back to off with a warning', () => {
+  const cfg = loadConfig(rootWith([
+    'harnesses:',
+    '  antigravity:',
+    '    accounts: auto',
+    '  codex:',
+    '    accounts: off',
+    '  claude-code:',
+    '    accounts: talvez',
+    '  opencode:',
+    '    implementers: off',
+    '',
+  ].join('\n')));
+  assert.equal(cfg.harnesses.antigravity.accounts, 'auto');
+  assert.equal(cfg.harnesses.codex.accounts, 'off');
+  assert.equal(cfg.harnesses['claude-code'].accounts, 'off');
+  assert.equal(Object.hasOwn(cfg.harnesses.opencode, 'accounts'), false);
+  assert.deepEqual(cfg.warnings, [{ key: 'config.invalid_section', params: { section: 'harnesses.claude-code.accounts' } }]);
+  assert.equal(harnessAccounts(cfg, 'antigravity'), 'auto');
+  assert.equal(harnessAccounts(cfg, 'codex'), 'off');
+  assert.equal(harnessAccounts(cfg, 'claude-code'), 'off');
+  assert.equal(harnessAccounts(cfg, 'opencode'), 'auto');
+  assert.equal(harnessAccounts(cfg, 'nao-configurado'), 'auto');
+  assert.equal(harnessAccounts(loadConfig(rootWith('harnesses:\n  codex:\n    accounts: on\n')), 'codex'), 'auto');
 });
 
 // harnesses.<name>.sandbox: how free the tool is when it implements (protegida, rede or livre).

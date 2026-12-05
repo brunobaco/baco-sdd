@@ -12,7 +12,7 @@ export const COMMANDS = [
   'validate-spec', 'spec-diff', 'catalog', 'trace', 'plan-freshness', 'approve-plan', 'check-branch',
   'guard-tests', 'cleanup-branches', 'build-handoff', 'import-verdict', 'import-pr-verdict',
   'acceptance-report', 'cost', 'qa-evidence', 'waive-review', 'run-tests', 'queue-status', 'board',
-  'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled',
+  'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled', 'account',
 ];
 
 // Commands that only a person may run; the execution rules ask before each one.

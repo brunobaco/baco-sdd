@@ -241,10 +241,16 @@ function readAskRules(root, home = homedir(), env = process.env) {
   return rules;
 }
 
+// Leading `VAR=value` assignments (quoted or bare) of one command, removed: Claude Code matches ask
+// and deny rules past any of them (an account prefix such as `HOME='...' antigravity ...`).
+const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]*)\s+)+/;
+const withoutAssignments = (s) => s.trim().replace(LEADING_ASSIGNMENTS, '');
+
 export function findMatchingAskRule(root, cwd, tool, { command, filePath }, home = homedir(), env = process.env) {
   const rules = readAskRules(root, home, env);
   if (!rules.length) return null;
-  const segments = tool === 'Bash' && command ? [command.trim(), ...splitShellSegments(command).segments] : [];
+  const raw = tool === 'Bash' && command ? [command.trim(), ...splitShellSegments(command).segments] : [];
+  const segments = [...new Set(raw.flatMap((s) => [s, withoutAssignments(s)]))];
   const fileCandidates = [];
   if (CLAUDE_EDIT_TOOLS.has(tool) && filePath) {
     const abs = resolve(cwd || root, filePath).replace(/\\/g, '/');

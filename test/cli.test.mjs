@@ -59,7 +59,8 @@ test('human-gated commands must come first, so the ask rules always match', asyn
 test('--help lists every command with its summary and exits 0', async () => {
   const { io, out } = capture();
   assert.equal(await main(['--help'], io), 0);
-  assert.equal(COMMANDS.length, 23);
+  assert.equal(COMMANDS.length, 24);
+  assert.ok(COMMANDS.includes('account'));
   assert.ok(COMMANDS.includes('approve-plan'));
   assert.ok(COMMANDS.includes('check-stalled'));
   assert.ok(COMMANDS.includes('merge-check'));

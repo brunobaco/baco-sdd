@@ -53,7 +53,10 @@ export const DEFAULTS = {
   // not the conductor's own tool (default false: only read-only roles run there); `sandbox` says how
   // free it is when it implements: protegida (writes only in the task folder, no network), rede (the
   // same folder limit, with network and local ports) or livre (no sandbox, only the command rules).
-  // Default rede.
+  // Default rede. `accounts`: auto (default) lets BACO rotate the accounts of the same tool before the
+  // role's reserve (`baco account`), off keeps only the tool's default account. The accounts
+  // themselves are machine-specific and never go here: the Ratoeira's account folders, or the lists
+  // in `.baco/local.env` (BACO_ACCOUNTS_ANTIGRAVITY, BACO_ACCOUNTS_CODEX, BACO_ACCOUNTS_CLAUDE_CODE).
   harnesses: {},
   // How the plan splits the tasks: funcionalidade (each task delivers a whole behavior, server and
   // screen together) or front-back (each behavior becomes a back-end task and a front-end task, with
@@ -293,7 +296,8 @@ export const ROLE_NAMES = ['implementer', 'backend', 'frontend', 'task_reviewer'
 // (boolean, default false) and `sandbox` (protegida, rede or livre, default rede). An entry that is
 // not a map, a level that is not forte/medio/leve, an empty model name or a bad `implementers` is
 // dropped with `config.invalid_section`; a bad `sandbox` falls back to protegida, the strictest,
-// with `config.sandbox_invalid`.
+// with `config.sandbox_invalid`; a bad `accounts` falls back to off, the safe one, with
+// `config.invalid_section`.
 function normalizeHarnesses(harnesses, warnings) {
   const warn = (section) => warnings.push({ key: 'config.invalid_section', params: { section: `harnesses.${section}` } });
   const out = {};
@@ -324,6 +328,12 @@ function normalizeHarnesses(harnesses, warnings) {
       }
     }
     const next = { ...entry, models, implementers, sandbox };
+    // `accounts`: auto (on) or off; kept only when written, read through harnessAccounts().
+    if (entry.accounts !== undefined && entry.accounts !== null) {
+      if (entry.accounts === 'auto' || entry.accounts === true) next.accounts = 'auto';
+      else if (entry.accounts === 'off' || entry.accounts === false) next.accounts = 'off';
+      else { next.accounts = 'off'; warn(`${name}.accounts`); }
+    } else delete next.accounts;
     if (entry.tool !== undefined && entry.tool !== null) {
       const tool = typeof entry.tool === 'string' ? entry.tool.trim() : '';
       if (tool) next.tool = tool;
@@ -339,6 +349,11 @@ function normalizeHarnesses(harnesses, warnings) {
 export function harnessTool(config, name) {
   const tool = config.harnesses?.[name]?.tool;
   return typeof tool === 'string' && tool ? tool : name;
+}
+
+// Whether BACO rotates the accounts of a harness entry's tool: `auto` unless the entry says `off`.
+export function harnessAccounts(config, name) {
+  return config.harnesses?.[name]?.accounts === 'off' ? 'off' : 'auto';
 }
 
 const invalidSection = (section) => ({ key: 'config.invalid_section', params: { section } });
