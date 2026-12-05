@@ -403,6 +403,43 @@ test('Claude Code autonomous run: Bash or Edit matching permissions.ask is denie
   assert.equal(run(bash(repo, 'git switch main'), state).stdout, '');
 });
 
+// Account rotation puts `HOME='...'`, `CODEX_HOME='...'` or `CLAUDE_CONFIG_DIR='...'` before the call.
+test('calls with an account prefix count as standalone calls for the three tools; chained ones are still denied', async () => {
+  const repo = await repoWith('rodando');
+  const good = [
+    "HOME='/x/baco-accounts-1000/antigravity-aaa/home' antigravity -p \"Confira\" --settings .baco/antigravity/leitura.json --model x --output-format json > .baco/logs/out.json",
+    "cd .worktrees/T-001 && HOME='/x/home' antigravity -p \"Implemente\" --settings .agents/baco-construcao.json --model x --mode accept-edits --print-timeout 0 --output-format json < /dev/null",
+    "CODEX_HOME='/x/codex-contas/x1' codex exec -m x -s read-only -C . -o out.md \"prompt\"",
+    "CLAUDE_CONFIG_DIR='/x/claude-contas/c1' CLAUDE_CODE_ENTRYPOINT=baco-sdd claude -p \"prompt\" --model haiku < /dev/null > .baco/logs/out.md",
+  ];
+  for (const cmd of good) {
+    const r = run(bash(repo, cmd), tmp());
+    assert.equal(r.stdout, '', `expected allow for: ${cmd}`);
+  }
+  const bad = [
+    "HOME='/x/home' antigravity -p \"x\" --settings .baco/antigravity/leitura.json; echo fim",
+    "CODEX_HOME='/x' codex exec -m x -s read-only -C . -o out.md \"prompt\" && echo ok",
+    "CLAUDE_CONFIG_DIR='/x' claude -p \"prompt\" | tail -n 3",
+  ];
+  for (const cmd of bad) {
+    const out = json(run(bash(repo, cmd), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', `expected deny for: ${cmd}`);
+  }
+});
+
+test('Claude Code autonomous run: an ask rule matches past a leading variable assignment, as Claude Code does', async () => {
+  const repo = await repoWith('rodando');
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { ask: ['Bash(antigravity *--agent*)', 'Bash(codex exec *workspace-write*)'] } }));
+  const state = tmp();
+  for (const cmd of ["HOME='/x/home' antigravity -p \"x\" --agent foo", "CODEX_HOME='/x' codex exec -s workspace-write -C . \"p\""]) {
+    const out = json(run(bash(repo, cmd), state))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /permissions\.ask/, cmd);
+  }
+  assert.equal(run(bash(repo, "HOME='/x/home' antigravity -p \"x\" --settings .baco/antigravity/leitura.json"), state).stdout, '');
+});
+
 test('Claude Code autonomous run: editing .claude/ is denied before Claude Code prompts the human', async () => {
   const repo = await repoWith('rodando');
   const state = tmp();
