@@ -35,7 +35,7 @@ O envio automático da Ratoeira fica desligado para este projeto. O envio ao Git
 - Testes do motor: `npm test` (Node 22 ou mais novo).
 - Evals: ver `evals/README.md`. No Linux, o executor exige `bubblewrap` e `socat` instalados.
 - Pacote da skill: `node tools/package.mjs`.
-- Depois de mudar o código do plugin: `claude plugin update baco@baco-sdd` e abrir conversa nova.
+- Atualizar as instalações desta máquina: `npm run install-local`. Atualiza o plugin de todas as ferramentas que têm o BACO instalado (hoje Claude Code e Antigravity), valida e confere a versão de cada uma; só conta como atualizado com a saída "Tudo em X.Y.Z". Roda depois de toda junção de versão nova na `main`, seja qual for a ferramenta de IA que fez a mudança, e sem esperar pedido. Ferramenta nova que passe a ter o BACO instalado entra no `tools/install-local.mjs`. Depois, conversa nova em cada ferramenta.
 
 ## Rodada de teste ponta a ponta
 
