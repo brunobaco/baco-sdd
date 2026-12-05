@@ -5,7 +5,35 @@ import { fold, headings, readText } from '../lib/markdown.mjs';
 
 export const usage = 'baco check-stalled [ENT-NNN] [--minutes <n>] [--json] [--cwd <dir>]';
 
-const DEFAULT_MINUTES = 20;
+const DEFAULT_MINUTES = 30;
+// Folders whose writes prove the conductor is still working even when progresso.md has not
+// changed: request/answer files and test output (.baco/logs) and JUnit reports (.baco/junit).
+const ACTIVITY_DIRS = ['.baco/logs', '.baco/junit'];
+const ACTIVITY_DEPTH = 4;
+
+// Newest mtime among files under dir, walking at most `depth` levels. Missing dir -> 0.
+function newestMtime(dir, depth) {
+  let newest = 0;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      if (depth > 1) newest = Math.max(newest, newestMtime(p, depth - 1));
+    } else if (e.isFile()) {
+      try {
+        newest = Math.max(newest, statSync(p).mtimeMs);
+      } catch {
+        // file removed while scanning
+      }
+    }
+  }
+  return newest;
+}
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const clean = (s) => String(s ?? '').replace(/`/g, '').trim();
 const isPlaceholder = (s) => !s || s.startsWith('<') || /^nao\s+informad[oa]$/i.test(fold(s));
@@ -69,13 +97,15 @@ export async function run(args, ctx) {
   const nowMs = Date.now();
   const dirs = listDeliveryDirs(ctx.root, ctx.config, entId);
   const stalled = [];
+  let projectActivity = null;
 
   for (const { id, dir } of dirs) {
     const progressPath = join(dir, 'progresso.md');
     if (!existsSync(progressPath)) continue;
     const info = parseRetomada(readText(progressPath));
     if (!info.autonomous || !/^(?:rodando|parado para conversa nova)(?:\b|$)/.test(info.status ?? '')) continue;
-    const mtimeMs = statSync(progressPath).mtimeMs;
+    projectActivity ??= Math.max(0, ...ACTIVITY_DIRS.map((d) => newestMtime(join(ctx.root, d), ACTIVITY_DEPTH)));
+    const mtimeMs = Math.max(statSync(progressPath).mtimeMs, projectActivity);
     const idleMinutes = Math.max(0, Math.floor((nowMs - mtimeMs) / 60000));
     if (idleMinutes >= minutes) {
       stalled.push({

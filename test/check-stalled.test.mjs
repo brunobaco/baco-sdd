@@ -108,6 +108,51 @@ test('check-stalled recognizes "Situação: rodando (T-03)" variants as running'
   assert.equal(d.deliveries[0].delivery, 'ENT-004');
 });
 
+test('check-stalled counts recent files under .baco/logs or .baco/junit as activity, and defaults to 30 minutes', async (t) => {
+  const dir = await makeRepo({
+    '.baco/config.yaml': 'language: pt-BR\n',
+    'docs/entregas/ENT-001-app/plano.md': '# Plano\n',
+    'docs/entregas/ENT-001-app/progresso.md': prog(),
+    '.baco/logs/revisao-pr/ENT-001-r01/resposta.json': '{}\n',
+    '.baco/junit/unit.xml': '<testsuites/>\n',
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const p = join(dir, 'docs/entregas/ENT-001-app/progresso.md');
+  const log = join(dir, '.baco/logs/revisao-pr/ENT-001-r01/resposta.json');
+  const junit = join(dir, '.baco/junit/unit.xml');
+  const old = new Date(Date.now() - 45 * 60 * 1000);
+  const recent = new Date(Date.now() - 5 * 60 * 1000);
+  utimesSync(p, old, old);
+  utimesSync(junit, old, old);
+
+  // A nested log written 5 min ago keeps the delivery alive
+  utimesSync(log, recent, recent);
+  const c1 = capture();
+  assert.equal(await main(['check-stalled', '--minutes', '20', '--json', '--cwd', dir], c1.io), 0, c1.out.stdout);
+
+  // A fresh JUnit file alone also keeps it alive
+  utimesSync(log, old, old);
+  utimesSync(junit, recent, recent);
+  const c2 = capture();
+  assert.equal(await main(['check-stalled', '--minutes', '20', '--json', '--cwd', dir], c2.io), 0, c2.out.stdout);
+
+  // Everything old: stalled, and the idle time counts from the newest activity
+  const older = new Date(Date.now() - 40 * 60 * 1000);
+  utimesSync(junit, older, older);
+  const c3 = capture();
+  assert.equal(await main(['check-stalled', '--minutes', '20', '--json', '--cwd', dir], c3.io), 2);
+  const d3 = JSON.parse(c3.out.stdout);
+  assert.ok(d3.deliveries[0].idleMinutes >= 39 && d3.deliveries[0].idleMinutes < 44, String(d3.deliveries[0].idleMinutes));
+
+  // Default threshold is 30 minutes: 25 min idle is not stalled
+  const quarter = new Date(Date.now() - 25 * 60 * 1000);
+  utimesSync(p, quarter, quarter);
+  utimesSync(junit, quarter, quarter);
+  const c4 = capture();
+  assert.equal(await main(['check-stalled', '--json', '--cwd', dir], c4.io), 0);
+  assert.equal(JSON.parse(c4.out.stdout).minutes, 30);
+});
+
 test('check-stalled also flags autonomous deliveries stuck in "parado para conversa nova" past threshold', async (t) => {
   const dir = await makeRepo({
     '.baco/config.yaml': 'language: pt-BR\n',

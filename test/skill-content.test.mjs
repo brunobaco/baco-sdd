@@ -1038,7 +1038,7 @@ test('1.11.0 rules: no .claude/ mid-delivery, merge-check --apply, board hook, w
     assert.ok(recon.includes(p), `reconciliation.md: "${p}" missing`);
   }
   const amb = ref('ambientes.md');
-  for (const p of ['Multiple accounts of the same tool', 'baco check-stalled --minutes 20', '@<alto|medio|baixo>']) {
+  for (const p of ['Multiple accounts of the same tool', 'baco check-stalled --cwd <project root>` (default 30 minutes)', '@<alto|medio|baixo>']) {
     assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   }
 });

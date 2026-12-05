@@ -360,3 +360,12 @@ Numa entrega real, a conversa nova assumiu gravando o próprio link em `Conversa
 3. **Vigia `baco check-stalled` também vigia `parado para conversa nova` (`scripts/commands/check-stalled.mjs`).** Uma troca de conversa normal dura segundos; ficar ocioso por 20 minutos ou mais em `parado para conversa nova` indica troca travada ou nova condutora que esqueceu de marcar `rodando`.
 
 Descartado: bloquear `Stop` em `parado para conversa nova` (impediria a conversa antiga de encerrar ao passar a entrega adiante).
+
+## 2026-12-05 | Vigia conta atividade em `.baco/logs` e `.baco/junit` e espera 30 minutos
+
+Numa entrega longa, o vigia mandou quatro avisos de entrega parada numa madrugada, e as quatro conversas condutoras estavam trabalhando: esperavam uma camada da suíte (8 a 12 minutos cada) ou a resposta de outra ferramenta de IA, sem mexer no `progresso.md` por mais de 20 minutos. O `progresso.md` sozinho não basta como sinal de vida.
+
+1. **Atividade é a modificação mais recente entre o `progresso.md` e os arquivos de `.baco/logs/` e `.baco/junit/` (até 4 níveis), em `scripts/commands/check-stalled.mjs`.** Pedidos, respostas e saídas de teste caem nessas pastas durante a espera. Como elas são do projeto, não da entrega, atividade numa entrega silencia outra entrega autônoma do mesmo projeto; aceito porque a regra é uma condutora por vez.
+2. **Limite padrão sobe de 20 para 30 minutos.**
+
+Descartado: ler a transcrição da conversa condutora no motor (depende da ferramenta e do ambiente; fica para o script de cada máquina) e varrer as pastas de tarefa em `.worktrees/` (caro, com `node_modules`).
