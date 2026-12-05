@@ -358,6 +358,11 @@ test('antigravity host: chained external harness call on run_command is denied; 
   assert.match(bad.reason, /sozinha|separado/i);
   const good = json(runAgy(runCmd('cd .worktrees/T-001 && codex exec -m x -s read-only -C . -o out.md "prompt"'), tmp()));
   assert.deepEqual(good, { decision: 'allow' });
+  // The account prefix of `baco account pick` keeps the call standalone (Antigravity conducting Codex or Claude Code).
+  for (const cmd of ["CODEX_HOME='/x/x1' codex exec -m x -s read-only -C . -o out.md \"prompt\"", "CLAUDE_CONFIG_DIR='/x/c1' CLAUDE_CODE_ENTRYPOINT=baco-sdd claude -p \"prompt\" --model haiku < /dev/null"]) {
+    assert.deepEqual(json(runAgy(runCmd(cmd), tmp())), { decision: 'allow' }, cmd);
+  }
+  assert.equal(json(runAgy(runCmd("CODEX_HOME='/x' codex exec -m x \"p\" && echo done"), tmp())).decision, 'deny');
 });
 
 test('Claude Code autonomous run: Bash or Edit matching permissions.ask is denied before prompting the human', async () => {
