@@ -270,17 +270,21 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
 
 // The first account of the harness entry that has a login and is not spent, with the environment
 // and the shell prefix of its call (empty for the default account). code 2 when none is left, with
-// the earliest time one comes back.
-export function pickAccount({ config, harness, root = null, env = process.env, now = new Date(), tmp = tmpdir() }) {
+// the earliest time one comes back. With `only`, that one account (spent or not; the harness check
+// uses it to prove a prefixed call): code 64 when it is not in the list, 1 when it has no login.
+export function pickAccount({ config, harness, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null }) {
   const found = discoverAccounts({ config, harness, root, env });
   const spent = readSpent(root, now)[harness] ?? {};
   const head = { harness, tool: found.tool, source: found.source, found };
   const usable = found.accounts.filter((a) => a.login && !Object.hasOwn(spent, a.id));
-  if (!usable.length) {
+  let chosen = usable[0];
+  if (only !== null) {
+    chosen = found.accounts.find((a) => a.id === only);
+    if (!chosen || !chosen.login) return { code: chosen ? 1 : 64, ...head, account: null, env: {}, prefix: '', remaining: usable.length, earliest: null };
+  } else if (!usable.length) {
     const ends = found.accounts.filter((a) => a.login && spent[a.id]).map((a) => spentEnds(spent[a.id])).sort((a, b) => a - b);
     return { code: 2, ...head, account: null, env: {}, prefix: '', remaining: 0, earliest: ends.length ? new Date(ends[0]).toISOString() : null };
   }
-  const chosen = usable[0];
   let callEnv = {};
   if (!chosen.default) {
     callEnv = found.accountTool === 'antigravity'
@@ -288,5 +292,6 @@ export function pickAccount({ config, harness, root = null, env = process.env, n
       : { [TOOLS[found.accountTool].variable]: chosen.folder };
   }
   const prefix = Object.entries(callEnv).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
-  return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining: usable.length - 1, earliest: null };
+  const remaining = usable.filter((a) => a.id !== chosen.id).length;
+  return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining, earliest: null };
 }

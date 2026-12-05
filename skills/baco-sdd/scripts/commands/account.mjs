@@ -2,7 +2,7 @@ import { t } from '../lib/messages.mjs';
 import { discoverAccounts, markSpent, pickAccount, readSpent, spentEnds } from '../lib/accounts.mjs';
 
 export const needsRepo = true;
-export const usage = 'baco account list <harness> | baco account pick <harness> | baco account spent <harness> <conta> [--until <data ISO>] [--json] [--cwd <dir>]';
+export const usage = 'baco account list <harness> | baco account pick <harness> [--account <conta>] | baco account spent <harness> <conta> [--until <data ISO>] [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -52,13 +52,19 @@ export async function run(args, ctx) {
 
   if (sub === 'pick') {
     if (account !== undefined) return usageError();
+    const only = args.flags.account;
+    if (only !== undefined && (typeof only !== 'string' || !only.trim())) return usageError();
     let r;
     try {
-      r = pickAccount({ config: ctx.config, harness, root: ctx.root, env, now });
+      r = pickAccount({ config: ctx.config, harness, root: ctx.root, env, now, only: only ?? null });
     } catch (e) {
       return { code: 65, data: { harness }, messages: [{ key: 'account.mirror_failed', params: { harness, message: e?.message ?? String(e) } }] };
     }
     const base = { harness, tool: r.tool, account: r.account, source: r.source, env: r.env, prefix: r.prefix, remaining: r.remaining };
+    if (r.code === 64) {
+      return { code: 64, data: base, messages: [{ key: 'account.unknown', params: { harness, account: only, ids: r.found.accounts.map((a) => a.id).join(', ') } }] };
+    }
+    if (r.code === 1) return { code: 1, data: base, messages: [{ key: 'account.no_login', params: { harness, account: only } }] };
     if (r.code === 2) {
       const message = r.earliest
         ? { key: 'account.all_spent_until', params: { harness, until: r.earliest } }

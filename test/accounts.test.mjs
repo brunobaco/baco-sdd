@@ -315,6 +315,15 @@ test('baco account list / pick / spent through the CLI', async (t) => {
     r = await cli(['account', 'pick', 'opencode', '--cwd', root]);
     assert.match(r.stdout, /opencode/);
 
+    // --account prepares one given account (the harness check proves a prefixed call), spent or not.
+    r = await cli(['account', 'pick', 'antigravity', '--account', 'aaa', '--json', '--cwd', root]);
+    assert.equal(r.code, 0);
+    data = JSON.parse(r.stdout);
+    assert.equal(data.account, 'aaa');
+    assert.match(data.prefix, /^HOME='.+'$/);
+    assert.equal((await cli(['account', 'pick', 'antigravity', '--account', 'ccc', '--cwd', root])).code, 1, 'no login');
+    assert.equal((await cli(['account', 'pick', 'antigravity', '--account', 'zzz', '--cwd', root])).code, 64);
+
     assert.equal((await cli(['account', 'trocar', 'antigravity', '--cwd', root])).code, 64);
     assert.equal((await cli(['account', 'pick', '--cwd', root])).code, 64);
     assert.equal((await cli(['account', 'spent', 'antigravity', 'aaa', '--until', 'amanhã', '--cwd', root])).code, 64);
