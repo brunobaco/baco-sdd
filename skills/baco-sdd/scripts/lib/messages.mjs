@@ -1182,6 +1182,7 @@ Object.assign(messages['pt-BR'], {
   'account.ledger_not_ignored': '[baco] Aviso: {path} não está no .gitignore, então a conta sem cota não foi marcada; acrescente a linha "{path}" ao .gitignore.',
   'answer.account_spent': 'A conta {account} de {harness} ficou sem cota e foi marcada. Rode baco account pick {harness} e repita a mesma chamada com o prefixo novo; se ele sair com 2 (todas sem cota), o trabalho vai para a próxima reserva do papel.',
   'answer.account_login': 'A conta {account} de {harness} está sem login e foi marcada; ponha na lista do fim para a pessoa entrar de novo nela. Rode baco account pick {harness} e repita a mesma chamada com o prefixo novo; se ele sair com 2, o trabalho vai para a próxima reserva do papel.',
+  'agytask.account': 'Antes da chamada, rode {pick} e ponha o prefixo que ele imprimir logo antes de antigravity, no mesmo comando (cd <pasta> && <prefixo> antigravity -p ...); sem prefixo, chame como está.',
 });
 Object.assign(messages.en, {
   'account.list': 'Accounts of {tool} for {harness} (source: {source}): {n}.',
@@ -1203,4 +1204,5 @@ Object.assign(messages.en, {
   'account.ledger_not_ignored': '[baco] Warning: {path} is not in .gitignore, so the account out of quota was not marked; add the line "{path}" to .gitignore.',
   'answer.account_spent': 'Account {account} of {harness} ran out of quota and was marked. Run baco account pick {harness} and repeat the same call with the new prefix; if it exits 2 (all out of quota), the work goes to the role\'s next reserve.',
   'answer.account_login': 'Account {account} of {harness} is not logged in and was marked; put it in the end-of-run list so the person signs in to it again. Run baco account pick {harness} and repeat the same call with the new prefix; if it exits 2, the work goes to the role\'s next reserve.',
+  'agytask.account': 'Before the call, run {pick} and put the prefix it prints right before antigravity, in the same command (cd <folder> && <prefix> antigravity -p ...); with no prefix, call as is.',
 });

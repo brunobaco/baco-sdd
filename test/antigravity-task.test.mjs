@@ -135,6 +135,16 @@ test('antigravity-task: default sandbox protegida, and the call arguments in dat
   assert.equal(explicit.data.sandbox, 'protegida');
 });
 
+// Account rotation: the recipe names the command whose prefix goes before `antigravity`.
+test('antigravity-task: data.accountPick names baco account pick for the harness entry (default antigravity)', async () => {
+  const { repo } = await project();
+  const { data } = await run(repo, '.worktrees/T-001');
+  assert.match(data.accountPick, /baco\.mjs account pick antigravity$/);
+  const claude = await run(repo, '.worktrees/T-001', '--harness', 'antigravity-claude');
+  assert.match(claude.data.accountPick, /account pick antigravity-claude$/);
+  assert.equal((await run(repo, '.worktrees/T-001', '--harness', 'a b')).code, 64);
+});
+
 test('antigravity-task --sandbox rede: the write hook stays, and npm, npx and node are allowed with plain arguments', async () => {
   const { repo, task } = await project();
   const { code, data } = await run(repo, '.worktrees/T-001', '--sandbox', 'rede');
