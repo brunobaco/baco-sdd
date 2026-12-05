@@ -1163,7 +1163,7 @@ test('Ratoeira 0.15 handoff detaches with soltar, forbids devolver, closes headl
     assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
   }
   const amb = ref('ambientes.md');
-  for (const p of ['Closing headless CLI conversations right away', 'without waking it', 'action `concluir`', '`baco harness-answer`\'s `conversation` field', 'leaves session files on disk for `baco cost measure`']) {
+  for (const p of ['Closing headless CLI conversations right away', 'without waking it', 'action `concluir`', '<agent>%3A<session-id>', 'prints this step with the link ready', 'conclude the call\'s conversation as it says', 'leaves session files on disk for `baco cost measure`']) {
     assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   }
   const hook = read(join(SKILL_ROOT, '..', '..', 'hooks', 'context-size.mjs'));
