@@ -266,3 +266,66 @@ test('harness-answer in the Ratoeira names the conversation to conclude, except 
     assert.doesNotMatch(await runText(tmp(), envelope()), /concluir/);
   });
 });
+
+// Account rotation: a quota failure of a call made with an account marks that account spent for that
+// harness entry, so `baco account pick` gives the next one.
+const ACCOUNTS = join('.baco', 'logs', 'contas.json');
+const quotaEnv = envelope({ status: 'ERROR', response: '', error: 'RESOURCE_EXHAUSTED: quota exceeded for model' });
+
+test('harness-answer: a quota failure with --account and --harness marks the account spent and points to the next one', async () => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n' });
+  const flags = ['--harness', 'antigravity-claude', '--model', 'claude-opus-5-5-high', '--agent', 'pr-reviewer', '--account', 'aaa'];
+  const r = await run(dir, quotaEnv, flags);
+  assert.equal(r.code, 1);
+  assert.equal(r.data.outcome, 'failed');
+  assert.equal(r.data.quota, true);
+  assert.deepEqual(r.data.accountSpent, { harness: 'antigravity-claude', account: 'aaa', recorded: true });
+  const spent = JSON.parse(readFileSync(join(dir, ACCOUNTS), 'utf8'));
+  assert.equal(spent['antigravity-claude'].aaa.until, null);
+  assert.equal(ledgerOf(dir)[0].account, 'aaa');
+  const json = join(dir, 'q.json');
+  writeFileSync(json, JSON.stringify(quotaEnv));
+  const c = capture();
+  assert.equal(await main(['harness-answer', json, '--out', join(dir, 'q.md'), '--cwd', dir, ...flags], c.io), 1);
+  assert.ok(c.out.stdout.includes('baco account pick antigravity-claude'), c.out.stdout);
+  assert.match(c.out.stdout, /reserva/);
+});
+
+test('harness-answer: a failure that is not about quota, or a quota failure without --account, marks nothing', async () => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n' });
+  const other = await run(dir, envelope({ status: 'ERROR', response: '', error: 'syntax error in prompt' }), ['--harness', 'antigravity', '--account', 'aaa']);
+  assert.equal(other.data.quota, false);
+  assert.equal(other.data.accountSpent, null);
+  const noAccount = await run(dir, quotaEnv, ['--harness', 'antigravity']);
+  assert.equal(noAccount.data.quota, true);
+  assert.equal(noAccount.data.accountSpent, null);
+  const noHarness = await run(dir, quotaEnv, ['--account', 'aaa']);
+  assert.equal(noHarness.data.accountSpent, null);
+  assert.equal(existsSync(join(dir, ACCOUNTS)), false);
+  const ok = await run(dir, envelope(), ['--harness', 'antigravity', '--account', 'aaa']);
+  assert.equal(ok.code, 0);
+  assert.equal(ok.data.quota, false);
+  assert.equal(ok.data.accountSpent, null);
+  assert.equal(ledgerOf(dir).at(-1).account, 'aaa');
+  assert.equal(ledgerOf(dir)[1].account, undefined, 'without --account the row has no account');
+  // An empty --account is a usage error.
+  const c = capture();
+  writeFileSync(join(dir, 'a.json'), JSON.stringify(envelope()));
+  assert.equal(await main(['harness-answer', join(dir, 'a.json'), '--out', join(dir, 'a.md'), '--account', '', '--cwd', dir], c.io), 64);
+});
+
+test('harness-answer: a login failure with --account marks it too, so the next account takes over', async () => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n' });
+  const r = await run(dir, envelope({ status: 'ERROR', response: '', error: 'Unauthenticated: please log in' }), ['--harness', 'antigravity', '--account', 'ccc']);
+  assert.equal(r.data.quota, false);
+  assert.equal(r.data.login, true);
+  assert.deepEqual(r.data.accountSpent, { harness: 'antigravity', account: 'ccc', recorded: true });
+});
+
+test('harness-answer: when .baco/logs/ is not git-ignored the account is not marked, with a warning', async () => {
+  const dir = await makeRepo({});
+  const r = await run(dir, quotaEnv, ['--harness', 'antigravity', '--account', 'aaa']);
+  assert.equal(r.data.quota, true);
+  assert.deepEqual(r.data.accountSpent, { harness: 'antigravity', account: 'aaa', recorded: false });
+  assert.equal(existsSync(join(dir, ACCOUNTS)), false);
+});

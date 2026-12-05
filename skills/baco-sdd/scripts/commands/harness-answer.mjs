@@ -4,9 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
 import { TOOL_LEDGER } from '../lib/usage.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
+import { looksLikeLoginError, looksLikeQuota, markSpent } from '../lib/accounts.mjs';
 
 export const needsRepo = false;
-export const usage = 'baco harness-answer <resposta.json> --out <resposta.md> [--harness <h>] [--model <m>] [--agent <papel>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-answer <resposta.json> --out <resposta.md> [--harness <h>] [--model <m>] [--agent <papel>] [--account <conta>] [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
@@ -17,8 +18,9 @@ const FIELDS = ['input', 'output', 'thinking', 'cacheRead', 'total'];
 // the earlier calls' numbers plus its own). Each call is kept in the project's git-ignored ledger
 // with that running total; what this call added is the difference to the largest earlier total of
 // the same conversation. Only numbers, the harness entry, the model, the role and the tool's
-// conversation id are written: never the prompt or the answer.
-function record(ctx, { harness, model, agent, conversation, usage, turns }) {
+// conversation id (and the account id of `baco account pick`, when given) are written: never the
+// prompt or the answer.
+function record(ctx, { harness, model, agent, account, conversation, usage, turns }) {
   const out = { recorded: false, added: usage, turnsAdded: turns, resumed: false, ledger: null, warning: null };
   if (!ctx.root || !usage || !conversation) return out;
   const root = mainCheckout(ctx.root) ?? ctx.root;
@@ -50,7 +52,10 @@ function record(ctx, { harness, model, agent, conversation, usage, turns }) {
     return out;
   }
   mkdirSync(join(root, '.baco', 'logs'), { recursive: true });
-  const row = { at: (ctx.now ? ctx.now() : new Date()).toISOString(), harness, model, agent, conversation, ...usage, ...(turns === null ? {} : { turns }) };
+  const row = {
+    at: (ctx.now ? ctx.now() : new Date()).toISOString(), harness, model, agent, ...(account ? { account } : {}), conversation,
+    ...usage, ...(turns === null ? {} : { turns }),
+  };
   appendFileSync(file, `${JSON.stringify(row)}\n`);
   out.recorded = true;
   return out;
@@ -111,10 +116,11 @@ export async function run(args, ctx) {
     : [];
   const response = typeof env.response === 'string' ? env.response : '';
   const conversation = typeof env.conversation_id === 'string' ? env.conversation_id : null;
-  for (const k of ['harness', 'model', 'agent']) if (args.flags[k] !== undefined && !text(args.flags[k])) return usageError();
+  for (const k of ['harness', 'model', 'agent', 'account']) if (args.flags[k] !== undefined && !text(args.flags[k])) return usageError();
+  const account = text(args.flags.account);
   const call = record(ctx, {
     harness: text(args.flags.harness) ?? 'antigravity', model: text(args.flags.model) ?? 'desconhecido', agent: text(args.flags.agent),
-    conversation, usage, turns: num(env.num_turns),
+    account, conversation, usage, turns: num(env.num_turns),
   });
   const base = {
     status: env.status,
@@ -129,6 +135,9 @@ export async function run(args, ctx) {
     denied,
     recorded: call.recorded,
     ledger: call.ledger,
+    quota: false,
+    login: false,
+    accountSpent: null,
   };
   const actions = denied.join(', ');
   const notes = call.warning ? [call.warning] : [];
@@ -142,7 +151,24 @@ export async function run(args, ctx) {
 
   if (env.status !== 'SUCCESS') {
     const error = typeof env.error === 'string' && env.error.trim() ? env.error.trim() : null;
-    return { code: 1, data: { outcome: 'failed', ...base, error, ...ratoeira(true) }, messages: [{ key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes, ...close] };
+    // A quota (or login) failure of a call made with an account of `baco account pick` marks that
+    // account for this harness entry, so the next pick gives another one.
+    const said = `${env.status} ${error ?? ''}`;
+    base.quota = looksLikeQuota(said);
+    base.login = !base.quota && looksLikeLoginError(said);
+    const harness = text(args.flags.harness);
+    const switched = [];
+    if ((base.quota || base.login) && account && harness) {
+      const mark = markSpent(ctx.root, { harness, account, until: null, now: ctx.now ? ctx.now() : new Date() });
+      base.accountSpent = { harness, account, recorded: mark.recorded };
+      if (mark.warning) switched.push(mark.warning);
+      switched.push({ key: base.quota ? 'answer.account_spent' : 'answer.account_login', params: { harness, account } });
+    }
+    return {
+      code: 1,
+      data: { outcome: 'failed', ...base, error, ...ratoeira(true) },
+      messages: [{ key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes, ...switched, ...close],
+    };
   }
   if (!response.trim()) {
     if (denied.length) {
