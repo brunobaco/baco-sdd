@@ -338,6 +338,23 @@ test('account messages exist in pt-BR and en', () => {
   for (const k of Object.keys(messages.en).filter((x) => x.startsWith('account.'))) assert.ok(messages['pt-BR'][k], k);
 });
 
+test('the skill documents the rotation where the conductor reads it', () => {
+  const read = (rel) => readFileSync(new URL(`../skills/baco-sdd/${rel}`, import.meta.url), 'utf8');
+  const amb = read('references/ambientes.md');
+  for (const p of ['baco account pick <harness entry>', '`CODEX_HOME=\'<folder>\'`', '`CLAUDE_CONFIG_DIR=\'<folder>\'`', '`HOME=\'<mirror>\'`', '`BACO_ACCOUNTS_ANTIGRAVITY`',
+    '`harnesses.<name>.accounts`', '`baco account spent', '--account <id that baco account pick gave>', 'Not covered: OpenCode', 'exits 2', '`.baco/logs/contas.json`',
+    "`HOME='*/baco-accounts-*/home' antigravity -p *`", 'prefixo: sim|não','<prefix> antigravity -p']) {
+    assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  }
+  assert.doesNotMatch(amb, /does not switch accounts on terminal calls/);
+  assert.ok(read('references/implementation.md').includes('`baco account pick` exits 2'));
+  assert.ok(read('references/planning.md').includes('`baco account list <harness entry>`'));
+  assert.ok(read('references/configure.md').includes("`Bash(CODEX_HOME='*' codex exec * -s read-only *)`"));
+  assert.ok(read('references/configure-questions-tools.md').includes('`baco account list <entry>`'));
+  const readme = read('scripts/README.md');
+  for (const p of ['### account', '`--account <id>`', 'accountSpent', 'accountPick', '`.baco/logs/contas.json`']) assert.ok(readme.includes(p), `README: "${p}" missing`);
+});
+
 test('the new account files carry no machine paths', () => {
   for (const rel of ['../skills/baco-sdd/scripts/lib/accounts.mjs', '../skills/baco-sdd/scripts/commands/account.mjs']) {
     const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
