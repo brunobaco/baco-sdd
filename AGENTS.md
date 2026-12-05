@@ -30,6 +30,10 @@ O envio automático da Ratoeira fica desligado para este projeto. O envio ao Git
 - `evals/`: casos do `claude plugin eval` (testam o próprio BACO, não os projetos). `evals/e2e/`: roteiro e semente do teste ponta a ponta.
 - Estado do trabalho em `docs/estado.md`; decisões em `docs/decisoes.md`.
 
+## Toda mudança vale para Claude Code, Antigravity e Codex
+
+Toda mudança, no BACO ou no que o cerca (gancho, motor, regra, receita, script de apoio, automação, leitura de uso ou de transcrição, instalação), é feita e testada para as três ferramentas: Claude Code, Antigravity e Codex. Não existe entrega só para o Claude Code. Quando uma ferramenta guarda as coisas em outro lugar ou em outro formato, o agente procura onde ficam e trata cada caso. Se uma ferramenta não oferece o recurso, isso vai escrito na mudança, com o motivo e a alternativa, e vira pendência no `docs/estado.md`; nunca fica implícito. O teste cobre as três, e o relato à pessoa diz como cada uma foi conferida.
+
 ## Comandos
 
 - Testes do motor: `npm test` (Node 22 ou mais novo).
