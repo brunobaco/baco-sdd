@@ -34,12 +34,14 @@ const placeholderRow = (cells) => cells.filter((x) => x.trim()).every((x) => /^<
 
 // The `## Esperando a pessoa` section of progresso.md, read failing closed. { readable: false } when
 // the section has any content (HTML comments aside) that is not one table with a Situação column;
-// otherwise { readable: true, items }: the Item cell of every non-empty row whose Situação does not
-// start with "resolvido"/"resolvida" (emphasis or code around it and a note after it allowed), the
-// template's placeholder row left out. No section, an empty one or an empty table: no items.
+// otherwise { readable: true, items, blocking, endList }: the Item cell of every non-empty row whose
+// Situação does not start with "resolvido"/"resolvida" (emphasis or code around it and a note after
+// it allowed), the template's placeholder row left out, split by Tipo into the end-of-delivery list
+// ("... no fim") and the rest. No section, an empty one or an empty table: no items.
+const NO_ITEMS = Object.freeze({ readable: true, items: [], blocking: [], endList: [] });
 export function waitingState(md) {
   const s = sectionRange(md, 'esperando a pessoa');
-  if (!s) return { readable: true, items: [] };
+  if (!s) return NO_ITEMS;
   const lines = String(md).replace(/\r\n?/g, '\n').split('\n');
   const last = s.end === Infinity ? lines.length : s.end - 1; // 1-based line numbers inside the section
   const content = [];
@@ -52,7 +54,7 @@ export function waitingState(md) {
     if (open >= 0) { l = l.slice(0, open); inComment = true; }
     if (l.trim()) content.push(n);
   }
-  if (!content.length) return { readable: true, items: [] };
+  if (!content.length) return NO_ITEMS;
   const tb = tables(md).find((x) => x.line > s.start && x.line <= last);
   if (!tb) return { readable: false };
   const col = (name) => tb.headers.findIndex((h) => fold(h).trim() === name);
@@ -61,18 +63,30 @@ export function waitingState(md) {
   const span = new Set([tb.line, tb.line + 1, ...tb.rows.map((r) => r.line)]);
   if (content.some((n) => !span.has(n))) return { readable: false };
   const item = Math.max(col('item'), 0);
-  const items = tb.rows.map((r) => r.cells)
+  const type = col('tipo');
+  const open = tb.rows.map((r) => r.cells)
     .filter((cells) => cells.some((x) => x.trim()) && !placeholderRow(cells))
-    .filter((cells) => !/^resolvid[oa](?![a-z0-9])/.test(fold(cells[state] ?? '').replace(/^[\s`*_]+/, '')))
-    .map((cells) => (cells[item] ?? '').trim() || '-');
-  return { readable: true, items };
+    .filter((cells) => !/^resolvid[oa](?![a-z0-9])/.test(fold(cells[state] ?? '').replace(/^[\s`*_]+/, '')));
+  const name = (cells) => (cells[item] ?? '').trim() || '-';
+  // Tipo "conferência no fim", "decisão no fim", "conferir no fim": for the end-of-delivery list.
+  const endList = (cells) => type >= 0 && /\bno fim\b/.test(fold(cells[type] ?? ''));
+  return {
+    readable: true,
+    items: open.map(name),
+    blocking: open.filter((c) => !endList(c)).map(name),
+    endList: open.filter(endList).map(name),
+  };
 }
 
-function waitingCondition(progress) {
+// Items for the end-of-delivery list never hold the merge into the integration branch (the person
+// tests there); for any other target every open item counts.
+function waitingCondition(progress, { integration = false } = {}) {
   if (progress === null) return { reason: 'no_progress' };
   const w = waitingState(progress);
   if (!w.readable) return { reason: 'unreadable' };
-  return w.items.length ? { reason: 'open', params: { items: w.items.join(', ') } } : { ok: true, reason: 'ok' };
+  const holding = integration ? w.blocking : w.items;
+  if (holding.length) return { reason: 'open', params: { items: holding.join(', ') } };
+  return w.endList.length ? { ok: true, reason: 'end_list', params: { items: w.endList.join(', ') } } : { ok: true, reason: 'ok' };
 }
 
 // The person's choice to proceed at exit 3 for this verdict: a line of `## Decisões registradas` that
@@ -292,9 +306,9 @@ function markdownOnly(sha, root) {
 
 function ciCondition({ root, pr, tip, branch, target }) {
   if (pr === undefined) return { reason: 'no_pr' };
-  const view = gh(['pr', 'view', pr, '--json', 'headRefOid,statusCheckRollup,baseRefName,state'], root);
+  const view = gh(['pr', 'view', pr, '--json', 'headRefOid,statusCheckRollup,baseRefName,state,isDraft'], root);
   if (view.error) return { reason: 'gh_failed', params: { message: view.error } };
-  const { headRefOid, statusCheckRollup, baseRefName, state } = view.json ?? {};
+  const { headRefOid, statusCheckRollup, baseRefName, state, isDraft } = view.json ?? {};
   if (typeof headRefOid !== 'string' || !Array.isArray(statusCheckRollup) || typeof baseRefName !== 'string' || typeof state !== 'string') {
     return { reason: 'gh_failed', params: { message: 'headRefOid, statusCheckRollup, baseRefName, state' } };
   }
@@ -302,6 +316,9 @@ function ciCondition({ root, pr, tip, branch, target }) {
   if (baseRefName !== target) return { reason: 'wrong_base', params: { pr, base: baseRefName, target } };
   if (state !== 'OPEN') return { reason: 'not_open', params: { pr, state } };
   if (headRefOid !== tip) return { reason: 'head_mismatch', params: { pr, prHead: short(headRefOid), branch, tip: short(tip) } };
+  // A draft cannot be merged, and a CI that skips drafts never runs on it: marking it ready is the
+  // conductor's step, not a merge and not the person's decision.
+  if (isDraft === true) return { reason: 'draft', params: { pr } };
   const decide = (v, okResult) => {
     if (v.failed.length) return { reason: 'failed', params: { checks: v.failed.join(', ') } };
     if (v.running.length) return { reason: 'running', params: { checks: v.running.join(', ') } };
@@ -397,7 +414,9 @@ export async function run(args, ctx) {
     if (!(e instanceof ProvenanceIgnoreError)) throw e;
     return { code: 65, data: {}, messages: [{ key: 'acceptance.provenance_ignore_failed', params: { message: e.message } }] };
   }
-  results.waiting = waitingCondition(progress);
+  const branches = ctx.config.branches ?? {};
+  const toIntegration = !hasEmptyMain(ctx.config) && !isMainTarget(target, branches) && branches.integration !== branches.main && target === branches.integration;
+  results.waiting = waitingCondition(progress, { integration: toIntegration });
   results.ci = ciCondition({ root: ctx.root, pr, tip, branch, target });
   results.policy = policyCondition({ config: ctx.config, target });
 

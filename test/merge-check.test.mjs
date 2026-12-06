@@ -394,6 +394,27 @@ test('waiting: an open row of "Esperando a pessoa" is not ok; resolved rows are 
   assert.equal(r.cond('waiting').ok, true, r.cond('waiting').detail);
 });
 
+// A row whose Tipo says the item is for the end-of-delivery list ("conferência no fim", "decisão no
+// fim", "conferir no fim") is something the person checks after testing; it never holds the merge into
+// the integration branch, whose homologation is where the person tests. It still counts for main.
+test('waiting: an open row of type "no fim" does not hold the integration merge, is named, and still counts for main', async () => {
+  const rows = '| Regra da foto | conferência no fim | ver a regra | 2026-11-20 | esperando |\n| Cortes da tela | Decisão no fim | tirar ou manter | 2026-11-20 | aberta |\n';
+  const env = await setup({ progress: PROGRESS(rows) });
+  let r = await check(env);
+  assert.equal(r.cond('waiting').ok, true, r.cond('waiting').detail);
+  assert.equal(r.cond('waiting').reason, 'end_list');
+  assert.match(r.cond('waiting').detail, /Regra da foto, Cortes da tela/);
+  assert.match(r.cond('waiting').detail, /resumo do fim/);
+  r = await check(env, [], { target: 'main' });
+  assert.equal(r.cond('waiting').ok, false);
+  assert.equal(r.cond('waiting').reason, 'open');
+  commit(env.dir, { [`${ENT}/progresso.md`]: PROGRESS(`${rows}| Migração | decisão | apagar a coluna antiga | 2026-11-20 | esperando |\n`) }, 'docs: blocking row');
+  r = await check(env);
+  assert.equal(r.cond('waiting').ok, false);
+  assert.match(r.cond('waiting').detail, /Migração/);
+  assert.doesNotMatch(r.cond('waiting').detail, /Regra da foto/);
+});
+
 test('waiting: fails closed: no progresso.md, or a section that is not a readable table with Situação', async () => {
   const none = await setup({ progress: null });
   let r = await check(none);
@@ -477,7 +498,24 @@ test('ci: the PR must target the merge target and be open; base and state are re
   assert.equal((await check(env)).cond('ci').reason, 'gh_failed', 'a missing base is not trusted');
   env.pr(env.tip);
   assert.equal((await check(env)).cond('ci').ok, true);
-  assert.match(readFileSync(join(env.ghDir, 'calls.log'), 'utf8'), /pr view 7 --json headRefOid,statusCheckRollup,baseRefName,state/);
+  assert.match(readFileSync(join(env.ghDir, 'calls.log'), 'utf8'), /pr view 7 --json headRefOid,statusCheckRollup,baseRefName,state,isDraft/);
+});
+
+// A draft PR cannot be merged, and a CI that skips drafts never runs on it: marking it ready is the
+// conductor's step (it is not a merge), so the condition says so instead of reading as the person's.
+test('ci: a draft PR is not ok with reason draft, whatever its checks say, and the detail names gh pr ready', async () => {
+  const env = await setup();
+  for (const rollup of [[], [run('testes', 'COMPLETED', 'SKIPPED')], [run('testes')]]) {
+    env.pr(env.tip, rollup, { isDraft: true });
+    const r = await check(env);
+    assert.equal(r.cond('ci').ok, false);
+    assert.equal(r.cond('ci').reason, 'draft');
+    assert.match(r.cond('ci').detail, /rascunho/);
+    assert.match(r.cond('ci').detail, /gh pr ready 7/);
+    assert.match(r.cond('ci').detail, /não precisa da pessoa/);
+  }
+  env.pr(env.tip, [run('testes')], { isDraft: false });
+  assert.equal((await check(env)).cond('ci').ok, true);
 });
 
 test('ci: a tip with no checks is ok when every commit since the last green one touches only Markdown', async () => {
