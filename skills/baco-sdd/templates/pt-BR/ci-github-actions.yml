@@ -1,16 +1,40 @@
 # Rotina de testes automática no GitHub (copie para `.github/workflows/baco-testes.yml`).
-# Roda a cada envio de código (push) e a cada pedido de junção (pull request).
+# Roda no pedido de junção (pull request) fora do rascunho e nos envios às branches de integração e principal.
 # Os testes geram relatórios JUnit em `.baco/junit/`, que o BACO-SDD lê para provar os critérios de aceite.
 # Linhas marcadas com "ADAPTE" mudam conforme a tecnologia do projeto.
+#
+# Onde ela economiza minutos sem deixar código sem teste:
+# 1. PR em rascunho não roda. O BACO abre o PR da entrega em rascunho e o marca como pronto quando a
+#    entrega está pronta para juntar; envios durante a construção não gastam minutos.
+# 2. A lista `paths-ignore` só vale quando TODOS os arquivos mudados estão nela. No pedido de junção,
+#    o GitHub compara o PR inteiro com a branch de destino, não o último envio: num PR que mexe em
+#    código, um envio só de texto roda a rotina mesmo assim. Por isso o passo "Precisa testar?" confere
+#    o último envio: se ele só mudou texto (os padrões de SO_TEXTO) e o commit anterior do PR passou
+#    nesta rotina, os testes não rodam e a verificação fica verde em segundos.
+# 3. Com BATERIA_COMPLETA manual, a junção na integração roda a mesma bateria rápida do PR. Se o código
+#    juntado é exatamente o que passou no PR (a branch estava em dia com a integração), ela não roda de
+#    novo e o que vem depois (por exemplo a publicação na homologação) segue direto.
+# Em qualquer dúvida (commit desconhecido, consulta ao GitHub falhou, nenhuma execução verde), os testes rodam.
 
 name: Testes
 
 on:
   push:
-    paths-ignore: ['**.md']         # mudança só em documento não roda a rotina
+    branches: [develop, main]       # ADAPTE: branches.integration e branches.main; as outras rodam pelo PR
+    paths-ignore: ['**.md', 'docs/**', '.baco/**']    # ADAPTE junto com SO_TEXTO
   pull_request:
-    paths-ignore: ['**.md']
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['**.md', 'docs/**', '.baco/**']    # ADAPTE junto com SO_TEXTO
   workflow_dispatch:                # permite rodar à mão, pela aba Actions
+
+permissions:
+  contents: read
+  actions: read                     # o passo "Precisa testar?" consulta as execuções anteriores desta rotina
+
+# Um envio novo no mesmo PR cancela a execução anterior dele.
+concurrency:
+  group: testes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # ADAPTE (uma linha só): quando a bateria completa roda, como em `test_runs.ci_full` do config.yaml.
 #   merge  = completa na junção da branch de integração (padrão); no pull request roda só a rápida.
@@ -18,47 +42,107 @@ on:
 #            recomendado antes de promover para a principal.
 env:
   BATERIA_COMPLETA: merge           # ADAPTE: merge ou manual (o mesmo valor de test_runs.ci_full)
+  SO_TEXTO: '\.md$|^docs/|^\.baco/' # ADAPTE: os mesmos padrões de paths-ignore, como expressão regular
 
 jobs:
   testes:
+    # PR em rascunho não roda; o envio às branches e o disparo à mão rodam sempre.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - name: Baixar o código
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # o passo seguinte compara com commits anteriores
+
+      - name: Precisa testar?
+        id: mudou
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+          ACAO: ${{ github.event.action }}
+          ANTES: ${{ github.event.before }}
+          PONTA: ${{ github.event.pull_request.head.sha || github.sha }}
+          ROTINA: ${{ github.workflow_ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          testar=true
+          motivo="mudou código: os testes rodam"
+          caminho="${ROTINA#*/*/}"
+          caminho="${caminho%%@*}"
+          # Houve execução bem-sucedida desta rotina no commit $1, pelo evento $2?
+          verde() {
+            local n
+            n=$(gh api "repos/$REPO/actions/runs?head_sha=$1&status=success&event=$2&per_page=100" --jq "[.workflow_runs[] | select(.path == \"$caminho\")] | length" 2>/dev/null) || n=0
+            [ "${n:-0}" -gt 0 ] 2>/dev/null
+          }
+          # Todo arquivo mudado entre $1 e $2 bate com SO_TEXTO?
+          so_texto() {
+            local arquivos codigo
+            arquivos=$(git diff --name-only "$1" "$2") || return 1
+            [ -n "$arquivos" ] || return 1
+            codigo=$(grep -Ev "$SO_TEXTO" <<< "$arquivos" || true)
+            [ -z "$codigo" ]
+          }
+          if [ "$EVENTO" = pull_request ] && [ "$ACAO" = synchronize ] && [ -n "${ANTES:-}" ] \
+            && git cat-file -e "${ANTES}^{commit}" 2>/dev/null \
+            && so_texto "$ANTES" "$PONTA" && verde "$ANTES" pull_request; then
+            testar=false
+            motivo="só texto mudou desde ${ANTES:0:8}, que já passou: os testes não rodam"
+          elif [ "$EVENTO" = push ] && [ "$BATERIA_COMPLETA" = manual ] \
+            && git rev-parse -q --verify "HEAD^2" >/dev/null \
+            && git merge-base --is-ancestor "HEAD^1" "HEAD^2" \
+            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'HEAD^2^{tree}')" ] \
+            && verde "$(git rev-parse 'HEAD^2')" pull_request; then
+            testar=false
+            motivo="junção do código que já passou no pedido de junção: os testes não rodam de novo"
+          fi
+          echo "testar=$testar" >> "$GITHUB_OUTPUT"
+          echo "$motivo"
 
       - name: Preparar o Node
+        if: steps.mudou.outputs.testar == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24          # ADAPTE: versão do Node usada pelo projeto
           cache: npm                # ADAPTE: troque por pnpm ou yarn se for o caso
 
       - name: Instalar dependências
+        if: steps.mudou.outputs.testar == 'true'
         run: npm ci                 # ADAPTE: pnpm install --frozen-lockfile, yarn install --frozen-lockfile, etc.
 
       - name: Preparar a pasta dos relatórios
+        if: steps.mudou.outputs.testar == 'true'
         run: mkdir -p .baco/junit
 
       - name: Rodar testes unitários
+        if: steps.mudou.outputs.testar == 'true'
         run: npx vitest run --reporter=junit --outputFile=.baco/junit/unit.xml   # ADAPTE: o mesmo comando de tests.unit no config.yaml
 
       # ADAPTE: apague este passo se o projeto não tem testes de navegador.
-      - name: Rodar testes do site no navegador (rápida: só o Chromium)
+      - name: "Rodar testes do site no navegador (rápida: só o Chromium)"
         # Roda quando NÃO é a hora da bateria completa: pull request, ou junção na integração com `manual`.
-        if: github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/develop' && env.BATERIA_COMPLETA == 'merge')   # ADAPTE: `develop` é a branch de integração (branches.integration)
+        if: steps.mudou.outputs.testar == 'true' && github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/develop' && env.BATERIA_COMPLETA == 'merge')   # ADAPTE: `develop` é a branch de integração (branches.integration)
         run: |
           npx playwright install --with-deps chromium
           PLAYWRIGHT_JUNIT_OUTPUT_FILE=.baco/junit/e2e-web.xml npx playwright test --project=chromium --reporter=junit   # ADAPTE: o nome do projeto Chromium do Playwright
 
-      - name: Rodar testes do site no navegador (completa: todos os navegadores)
+      - name: "Rodar testes do site no navegador (completa: todos os navegadores)"
         # Roda na junção na integração com `merge`, e sempre que alguém disparar à mão.
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && env.BATERIA_COMPLETA == 'merge')   # ADAPTE: a mesma branch de integração
+        if: steps.mudou.outputs.testar == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && env.BATERIA_COMPLETA == 'merge'))   # ADAPTE: a mesma branch de integração
         run: |
           npx playwright install --with-deps
           PLAYWRIGHT_JUNIT_OUTPUT_FILE=.baco/junit/e2e-web.xml npx playwright test --reporter=junit
 
       - name: Guardar os relatórios
-        if: always()                # guarda os relatórios mesmo quando um teste falha
+        if: always() && steps.mudou.outputs.testar == 'true'   # guarda os relatórios mesmo quando um teste falha
         uses: actions/upload-artifact@v4
         with:
           name: junit
           path: .baco/junit
+
+  # ADAPTE: a publicação na homologação, quando houver, vem num job depois deste, com
+  # `needs: testes` e `if: github.event_name == 'push' && github.ref == 'refs/heads/develop'`.
+  # Como o job de testes termina verde também quando o passo "Precisa testar?" pula os testes,
+  # a publicação segue nos dois casos.

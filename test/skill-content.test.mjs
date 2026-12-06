@@ -1170,6 +1170,19 @@ test('Ratoeira 0.15 handoff detaches with soltar, forbids devolver, closes headl
   assert.ok(hook.includes('detach it (soltar)'), 'context-size.mjs: soltar reminder');
 });
 
+// A real delivery ran the PR's CI four times: a text-only commit after the green run (twice), a
+// re-run cancelled by another push, and the integration merge re-testing the same code. And the
+// automatic merge stopped for the person because the PR was a draft and the end-list rows blocked.
+test('delivery: one last push, ready marked apart, nothing pushed after the CI starts, failed job re-run alone', () => {
+  const delivery = ref('delivery.md');
+  for (const p of ['**Last push before the merge.**', 'Never push and mark ready in the same command', 'push nothing to the branch', 'gh run rerun <run-id> --failed', 'reason `draft`', 'Tipo ends in `no fim`', 'Precisa testar?']) {
+    assert.ok(delivery.includes(p), `delivery.md: "${p}" missing`);
+  }
+  assert.ok(ref('implementation.md').includes('Tipo `decisão no fim`'), 'implementation.md: hard-to-undo doubt as decisão no fim');
+  assert.ok(ref('ambientes.md').includes('never pipe it into `head`, `tail`, `grep` or `cut`'), 'ambientes.md: whole harness-answer output');
+  assert.ok(read(join(SKILL_ROOT, 'templates', 'pt-BR', 'progresso.md')).includes('`conferência no fim` ou `decisão no fim`'), 'progresso template: end-list Tipo');
+});
+
 test('handoff request prompts explicitly instruct the new conversation to set Situação to rodando', () => {
   const phrase = 'Grave o link desta conversa em "Conversa condutora" e mude "Situação" para "rodando" antes do primeiro passo.';
   assert.ok(ref('dispatch.md').includes(phrase), 'dispatch.md: handoff prompt must set Situação to rodando');
