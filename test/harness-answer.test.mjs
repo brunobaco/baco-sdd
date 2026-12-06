@@ -250,6 +250,9 @@ test('harness-answer in the Ratoeira names the conversation to conclude, except 
     const text = await runText(tmp(), envelope());
     assert.match(text, /concluir/);
     assert.ok(text.includes(`/portal/?chat=${chat}&de=`));
+    // First line: a conductor that reads only it (no guard on its host) still sees what to conclude.
+    assert.match(text.split('\n')[0], /concluir/);
+    assert.match((await runText(tmp(), envelope({ status: 'ERROR', response: '' }))).split('\n')[0], /concluir/);
     const failed = await run(tmp(), envelope({ status: 'ERROR', response: '' }));
     assert.equal(failed.data.ratoeira.conclude, true);
     assert.match(await runText(tmp(), envelope({ status: 'ERROR', response: '' })), /concluir/);

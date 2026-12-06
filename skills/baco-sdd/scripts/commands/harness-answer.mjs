@@ -147,6 +147,8 @@ export async function run(args, ctx) {
   const chat = conversation && inRatoeira() ? ratoeiraChat('antigravity', conversation) : null;
   // `link` lacks only the owner: append the `de=` value of the conductor's own conversation link.
   const ratoeira = (conclude) => (chat ? { ratoeira: { conclude, chat, link: `/portal/?chat=${chat}&de=` } } : { ratoeira: null });
+  // The conclude line goes first: a conductor that reads only the first line (a host without the
+  // guard that refuses a filtered harness-answer, such as Codex) still sees it.
   const close = chat ? [{ key: 'answer.ratoeira_conclude', params: { chat } }] : [];
 
   if (env.status !== 'SUCCESS') {
@@ -167,24 +169,23 @@ export async function run(args, ctx) {
     return {
       code: 1,
       data: { outcome: 'failed', ...base, error, ...ratoeira(true) },
-      messages: [{ key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes, ...switched, ...close],
+      messages: [...close, { key: 'answer.failed', params: { status: env.status, error: error ? `: ${error}` : '' } }, ...notes, ...switched],
     };
   }
   if (!response.trim()) {
     if (denied.length) {
       return { code: 1, data: { outcome: 'denied', ...base, ...ratoeira(false) }, messages: [{ key: 'answer.denied', params: { actions, conversation: base.conversation ?? '?' } }, ...notes] };
     }
-    return { code: 1, data: { outcome: 'empty', ...base, ...ratoeira(true) }, messages: [{ key: 'answer.empty' }, ...notes, ...close] };
+    return { code: 1, data: { outcome: 'empty', ...base, ...ratoeira(true) }, messages: [...close, { key: 'answer.empty' }, ...notes] };
   }
 
   writeFileSync(out, response);
-  const messages = [...notes, {
+  const messages = [...close, ...notes, {
     key: 'answer.written',
     params: {
       out, chars: response.length, tokens: base.tokens ?? '?', turns: base.turns ?? '?', seconds: base.seconds ?? '?',
     },
   }];
   if (denied.length) messages.push({ key: 'answer.denied_warning', params: { n: denied.length, actions } });
-  messages.push(...close);
   return { code: 0, data: { outcome: 'written', ...base, out, chars: response.length, ...ratoeira(true) }, messages };
 }
