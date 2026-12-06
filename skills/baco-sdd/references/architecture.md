@@ -185,7 +185,7 @@ Criteria for the choice (the planning phase, `planning.md`, applies them when it
 - It has acceptance criteria that can run as automated tests in each test tool chosen (web, and mobile when present).
 
 ENT-001 must also deliver, as part of its scope:
-- CI from [ci-github-actions.yml](../templates/pt-BR/ci-github-actions.yml), copied to `.github/workflows/baco-testes.yml`, adapting the lines marked `ADAPTE`, running the tests and uploading `.baco/junit/`.
+- CI from [ci-github-actions.yml](../templates/pt-BR/ci-github-actions.yml), copied to `.github/workflows/baco-testes.yml`, adapting the lines marked `ADAPTE`, running the tests and uploading `.baco/junit/`. Keep its step "Precisa testar?" and the draft rule: they skip the tests on a draft PR, on a text-only push after a green PR head and (with `test_runs.ci_full: manual`) on the merge of code the PR already passed; a homologation publish job goes after it with `needs: testes`.
 - Deploy to a non-production environment (homologação) running from the pipeline. A production deploy is an irreversible action and stops for the human.
 - Tests of every tool in the ADRs, running locally and in CI, with the criterion ID in each title (`[CA-…]`).
 - A clean install proven in a fresh copy by its skeleton task ([planning.md](planning.md), section 4), so a missing build tool or system library shows up in the first task.

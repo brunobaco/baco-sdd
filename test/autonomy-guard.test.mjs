@@ -510,3 +510,41 @@ test('Claude Code handoff transition (parado para conversa nova): permissions.as
   assert.equal(sr?.permissionDecision, 'deny');
   assert.match(sr.permissionDecisionReason, /spec-pedidos/);
 });
+
+// `baco harness-answer` tells the conductor what to do next in its own lines (the Ratoeira
+// conversation to conclude, the account to switch, the resume to run). A pipe into head, tail, grep
+// or cut, or a redirection of its output, hid the conclude line in a real delivery and left three
+// conversations open; the guard refuses those forms in any BACO project, for both hosts.
+test('harness-answer with its output filtered or redirected is denied; plain, with 2>&1 or with --json is allowed', async () => {
+  const repo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' }));
+  const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
+  const denied = [
+    `${B} harness-answer a.json --out a.md --harness antigravity 2>&1 | tail -1`,
+    `${B} harness-answer a.json --out a.md | head -1`,
+    `cd .worktrees/T-001 && $B harness-answer a.json --out a.md 2>&1 | grep -v x; git status --short`,
+    `baco harness-answer a.json --out a.md > .baco/logs/x.txt`,
+    `baco harness-answer a.json --out a.md >/dev/null 2>&1`,
+    `baco harness-answer a.json --out a.md &> log.txt`,
+  ];
+  for (const cmd of denied) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /harness-answer/);
+    assert.match(out.permissionDecisionReason, /sem filtro|inteira/);
+  }
+  const allowed = [
+    `${B} harness-answer a.json --out a.md --harness antigravity`,
+    `${B} harness-answer a.json --out a.md 2>&1`,
+    `cd .worktrees/T-001 && ${B} harness-answer a.json --out a.md --agent task-reviewer`,
+    `${B} harness-answer a.json --out a.md --json`,
+    `grep -c harness-answer .baco/logs/uso.txt | head -1`,
+    `cat references/ambientes.md | grep "harness-answer"`,
+  ];
+  for (const cmd of allowed) assert.equal(run(bash(repo, cmd, OTHER), tmp()).stdout, '', cmd);
+  const runCmd = (command) => ({
+    hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, transcriptPath: AGY_MAIN(),
+    toolCall: { id: 'call-3', name: 'run_command', args: { CommandLine: command } },
+  });
+  assert.equal(json(runAgy(runCmd(denied[0]), tmp())).decision, 'deny');
+  assert.deepEqual(json(runAgy(runCmd(allowed[0]), tmp())), { decision: 'allow' });
+});

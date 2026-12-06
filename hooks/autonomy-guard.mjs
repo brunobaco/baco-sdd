@@ -12,7 +12,9 @@
 // a Bash/run_command call to another AI tool (`antigravity`/`agy`, `codex exec`, `opencode run`,
 // `claude -p`) must run alone (at most `cd <dir> &&` before it), never chained with `;`, `&&` after
 // the call, `||`, `|`, newlines or shell loops, which break sandbox exceptions and falsely trigger
-// `permissions.ask` rules.
+// `permissions.ask` rules. Also in any BACO project, `baco harness-answer` must run with its output
+// whole (no pipe after it, no redirection of its stdout): its lines say what to do next, such as the
+// Ratoeira conversation to conclude.
 // Fails open: any error allows and exits 0.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -206,6 +208,43 @@ export function findChainedHarness(command) {
   return harnessName;
 }
 
+// True when a segment runs `baco harness-answer` (the engine called as `baco`, `node .../baco.mjs` or
+// through a variable such as `$B`): the word `harness-answer` right after the program word.
+function runsHarnessAnswer(segment) {
+  const tokens = tokenizeSegment(segment);
+  let i = 0;
+  while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
+  const prog = tokens[i] ?? '';
+  const next = prog === 'node' ? 2 : 1;
+  const engine = prog === 'node' ? /baco\.mjs$/.test(tokens[i + 1] ?? '') : (basename(prog) === 'baco' || basename(prog) === 'baco.mjs' || prog.startsWith('$'));
+  return engine && tokens[i + next] === 'harness-answer';
+}
+
+// Redirections that hide stdout: `>`, `>>`, `1>`, `&>`, `>|` (with or without the file glued on);
+// `2>&1`, `2>file` and input redirections leave stdout where it was.
+function hidesStdout(segment) {
+  const text = ` ${segment} `
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, ' ')
+    .replace(/\s2>&1(?=\s)/g, ' ')
+    .replace(/\s2>>?\s*\S+/g, ' ');
+  return /\s(?:1|&)?>/.test(text);
+}
+
+// True when `baco harness-answer` runs with its output piped into another command or its stdout
+// redirected away from the conductor.
+export function findFilteredHarnessAnswer(command) {
+  if (!command || !command.includes('harness-answer')) return false;
+  const { segments, operators } = splitShellSegments(command);
+  for (let i = 0; i < segments.length; i++) {
+    if (!runsHarnessAnswer(segments[i])) continue;
+    if (operators[i] === '|') return true;
+    if (hidesStdout(segments[i])) return true;
+  }
+  return false;
+}
+
+const filteredAnswerReason = 'BACO: rode o "baco harness-answer" sozinho e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas dele dizem o que fazer em seguida: na Ratoeira, qual conversa concluir com o link pronto; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
+
 function escapeRegExp(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -373,6 +412,7 @@ export function decide(hook) {
     if (!root) return ALLOW;
     const chained = findChainedHarness(hook.command);
     if (chained) return { pre: { deny: true, reason: chainedHarnessReason(chained) } };
+    if (findFilteredHarnessAnswer(hook.command)) return { pre: { deny: true, reason: filteredAnswerReason } };
     if (hook.host === 'claude') {
       const run = conductedRun(hook.cwd, hook.session, { includeHandoff: true });
       if (run) {
