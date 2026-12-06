@@ -1,5 +1,18 @@
 # Histórico de mudanças
 
+## 1.17.0 (2026-12-06)
+
+Numa entrega real, o CI do pedido de junção rodou quatro vezes para o mesmo código, a junção automática na integração parou para a pessoa sem motivo e três conversas do Antigravity ficaram abertas na Ratoeira. Esta versão corrige as três coisas no BACO, para qualquer projeto.
+
+- CI repetido. O filtro de arquivos do GitHub compara o PR inteiro com o destino, e não o último envio; num PR que mexe em código, um commit só de texto rodava a bateria inteira. O modelo `templates/pt-BR/ci-github-actions.yml` ganha o passo "Precisa testar?": pula os testes quando o envio só mudou texto e o commit anterior do PR passou e, com `test_runs.ci_full: manual`, quando a junção na integração leva exatamente o código que passou no PR (o job termina verde, e a publicação depois dele segue). O modelo também não roda em PR rascunho, roda o envio só nas branches de integração e principal, cancela a execução anterior do mesmo PR e passa a ser YAML válido (dois nomes de passo tinham dois-pontos sem aspas).
+- Ordem antes da junção (`references/delivery.md`, seção 5, "Last push before the merge"): todo registro que a junção pede (aceite, `progresso.md`, arquivo que a regra do projeto manda atualizar antes de juntar) vai num envio só; o PR sai do rascunho num comando separado, depois que o envio aparece no PR; do CI em diante nada sobe para o ramo até juntar (as notas vão com os documentos depois da junção); teste que falhou em código que já passou roda de novo sozinho (`gh run rerun --failed`), sem envio novo, que cancelaria a repetição.
+- `baco merge-check`: PR em rascunho é o motivo `draft` da condição `ci`, com a instrução de marcar como pronto, que é passo do condutor e não da pessoa; linhas de `## Esperando a pessoa` com Tipo terminado em `no fim` (`conferência no fim`, `decisão no fim`) não seguram a junção na integração e aparecem para o resumo do fim (na principal continuam contando). Dúvida de produto difícil de desfazer entra como `decisão no fim` (`references/implementation.md`); só ação sem volta segura a junção na integração.
+- Conversas abertas. O condutor rodou o `baco harness-answer` com `| head -1` ou `| tail -1` e cortou a linha que mandava concluir a conversa. O gancho `autonomy-guard` passa a recusar, em qualquer projeto BACO, no Claude Code e no Antigravity, `harness-answer` com a saída num `|` ou com a saída padrão redirecionada (`2>&1` pode), e o `harness-answer` põe a linha de concluir em primeiro lugar. No Codex, que não tem gancho, valem a regra escrita em `references/ambientes.md` e a primeira linha.
+
+### Para projetos já configurados: o que revisar na 1.17.0
+
+Nenhuma chave nova. Projeto com workflow copiado de versão anterior: atualizar o `.github/workflows/baco-testes.yml` a partir do modelo novo, mantendo o que o projeto adaptou (branches, comandos de teste, publicação); um job de publicação depois dos testes continua com `needs: testes`. Linhas antigas de `## Esperando a pessoa` que são conferência para o fim podem ganhar o Tipo `conferência no fim`. Depois, atualizar o plugin ou a skill e abrir uma conversa nova.
+
 ## 1.16.0 (2026-12-05)
 
 Antes de uma chamada de terminal a outra ferramenta de IA, o condutor escolhe a conta que ainda tem cota e põe o prefixo dela na frente da chamada. Quando uma conta esgota, ela é marcada e a próxima entra; a reserva do papel só assume quando todas as contas estão esgotadas.
