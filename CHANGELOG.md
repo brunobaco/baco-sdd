@@ -12,6 +12,9 @@ Em onze entregas reais medidas, o condutor ficou com quase metade de todos os to
 - Padrão de `context.handoff_at` cai de 290000 para 180000. Configuração com 290000 ou 400000 escrita por versão anterior recebe uma vez o aviso e a pergunta 8 de novo.
 - Pergunta 8B da configuração, "Começo da conversa": com o ok da pessoa, desliga no `.claude/settings.local.json` do projeto os conectores do claude.ai (`disableClaudeAiConnectors`), os servidores MCP (`deniedMcpServers`) e os plugins (`enabledPlugins`) que o projeto não usa. Mediu cerca de 12600 tokens a menos por resposta. Nunca desliga o servidor do ambiente, o BACO nem o que a organização gerencia, e não mexe na lista de skills nem nos arquivos de instrução (desligar skills só faz as outras descrições crescerem até o mesmo orçamento). Vale para toda conversa do Claude Code na pasta do projeto, e a pergunta diz isso. Codex como condutor: a mesma escolha num `.codex/config.toml` do projeto, fora do git. Antigravity: a pergunta é pulada, porque ele não tem como desligar um servidor global só numa pasta.
 - Toda chamada `codex exec` do BACO leva `-c skills.max_context_tokens=2500`, cerca de 3800 tokens a menos por turno.
+- Conversa acordada depois da troca não trabalha. Numa entrega real, dois testes deixados em segundo plano terminaram depois da troca de conversa; o aviso de fim acordou a conversa anterior, que leu os resultados, escreveu um relatório e ficou aberta na lista. Em `dispatch.md`, a regra que valia só para a mensagem da conversa nova passa a valer para qualquer despertar (mensagem de outra conversa, fim de um comando deixado em segundo plano, aviso de tarefa, resultado de subagente, despertar agendado): a conversa anterior diz em uma linha onde o trabalho segue, se conclui de novo (`concluir`, sem `link`) e encerra, sem ler arquivo, rodar comando ou escrever relatório.
+- Nada rodando em segundo plano na hora da troca: antes de abrir a conversa nova, o condutor espera em primeiro plano cada comando ou subagente que deixou em segundo plano e grava o resultado na Retomada; o que não termina em uns 20 minutos é parado com a ferramenta do host e fica no próximo passo para a conversa nova rodar de novo. Rodar desacoplado do host (`nohup`, `setsid`, `&`) para fugir do aviso fica proibido.
+- Gancho `autonomy-guard`, na Ratoeira: a conversa citada em `Trocas de conversa` (ou como "antes" em `Conversa condutora`), acordada por algo que não é a pessoa, tem o fim da resposta barrado uma vez, até se concluir; no Claude Code, os comandos e as edições dela também são recusados. No Antigravity, só o fim da resposta é barrado; no Codex, que não tem ganchos de projeto, vale só a regra.
 
 ### Para projetos já configurados: o que revisar na 1.18.0
 
@@ -19,6 +22,7 @@ Em onze entregas reais medidas, o condutor ficou com quase metade de todos os to
 2. `harnesses.claude-code.sandbox: rede` com outra ferramenta de IA em `harnesses`: acrescentar a exceção `node *baco.mjs harness-run start *` em `excludedCommands` do `.claude/settings.local.json` (a configuração oferece).
 3. Pergunta 8B: o BACO oferece uma vez; é opcional.
 4. `.baco/logs/` precisa estar no `.gitignore` para os eventos serem gravados (já está nos projetos configurados pelo BACO).
+5. Na Retomada, o identificador da conversa anterior em `Trocas de conversa` precisa ser o da sessão (o link da Ratoeira ou o identificador que o aviso do gancho dá): é por ele que o gancho reconhece a conversa que já passou a entrega adiante.
 
 ## 1.17.1 (2026-12-08)
 
