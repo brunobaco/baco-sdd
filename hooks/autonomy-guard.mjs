@@ -19,14 +19,20 @@
 // `permissions.ask` rules. Also in any BACO project, `baco harness-answer` must run with its output
 // whole (no pipe after it, no redirection of its stdout): its lines say what to do next, such as the
 // Ratoeira conversation to conclude.
+// In the Ratoeira, a conductor that handed its run over at a switch (named in `Trocas de conversa` or
+// as "(antes: ...)" in `Conversa condutora`) and is woken afterwards by something other than the
+// person (the end of a background command, a subagent's result, another conversation's message) does
+// no work: its Stop is blocked once per wake-up until it concludes itself, and in Claude Code its
+// Bash and file edits are denied.
 // Fails open: any error allows and exits 0.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseRetomada } from '../skills/baco-sdd/scripts/commands/check-stalled.mjs';
 import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { inRatoeira } from '../skills/baco-sdd/scripts/lib/ratoeira.mjs';
 import { readHookInput, preToolAnswer, stopAnswer } from './host.mjs';
 
 export const STOP_BLOCK_LIMIT = 3;
@@ -411,6 +417,139 @@ export function conductedStage(cwd, session, { includeHandoff = false } = {}) {
 
 export const conductedRun = (cwd, session, opts) => conductedDelivery(cwd, session, opts) ?? conductedStage(cwd, session, opts);
 
+// Every run state of the project: each delivery's progresso.md, then each stage file.
+function runStates(root) {
+  const out = [];
+  const deliveries = join(root, docsRoot(root), 'entregas');
+  if (existsSync(deliveries)) {
+    for (const d of readdirSync(deliveries, { withFileTypes: true })) {
+      const m = /^(ENT-\d{3})-/.exec(d.name);
+      const file = join(deliveries, d.name, 'progresso.md');
+      if (m && d.isDirectory() && existsSync(file)) out.push({ kind: 'delivery', id: m[1], path: file, file: relative(root, file) });
+    }
+  }
+  const stages = join(root, '.baco', 'logs', 'retomada');
+  if (existsSync(stages)) {
+    for (const d of readdirSync(stages, { withFileTypes: true })) {
+      if (d.isFile() && d.name.endsWith('.md')) out.push({ kind: 'stage', id: d.name.slice(0, -3), path: join(stages, d.name), file: `.baco/logs/retomada/${d.name}` });
+    }
+  }
+  return out;
+}
+
+// The run this session conducted and handed over at a switch, or null: the session is named in
+// `Trocas de conversa` or after the first conversation of `Conversa condutora` ("(antes: ...)"), and
+// the conductor is now another conversation. Any situation counts, `fim` included: the work belongs to
+// the conversation the chain ended in. The caller checks first that this session conducts no run.
+export function handedOverRun(cwd, session) {
+  if (!cwd || !session) return null;
+  const root = projectRoot(cwd);
+  if (!root) return null;
+  const id = session.toLowerCase();
+  for (const st of runStates(root)) {
+    let info;
+    try { info = parseRetomada(readFileSync(st.path, 'utf8')); } catch { continue; }
+    if (!info.conductor || isConductor(info.conductor, session)) continue;
+    if (`${info.conductor}\n${info.handovers ?? ''}`.toLowerCase().includes(id)) return { kind: st.kind, id: st.id, file: st.file, root };
+  }
+  return null;
+}
+
+// How the current turn of the main conversation started, read from the end of its transcript:
+// `{ byPerson, concluded, key }`, or null when the transcript is missing, unreadable, or the turn's
+// start is not within its last TURN_TAIL_BYTES. `concluded`: this conversation called the Ratoeira's
+// `conversa` with `acao: "concluir"` and no `link` since the turn started.
+// - Claude Code: a turn starts with a user line that carries `turnOrigin` (`human`, `sdk`,
+//   `task_notification`, `peer` for a subagent's hand-back, `scheduled`); a message from another
+//   Ratoeira conversation comes as `human` text that starts with `<ratoeira-conversa`.
+// - Antigravity: a turn starts with a USER_INPUT step (the person) or a system `[Message]` (a
+//   background task that finished, a subagent, another conversation); a tool call is a
+//   PLANNER_RESPONSE with `tool_calls`, whose arguments are JSON-encoded strings.
+const TURN_TAIL_BYTES = 8 * 1024 * 1024;
+const TAIL_CHUNK = 256 * 1024;
+const NOT_PERSON = new Set(['task_notification', 'peer', 'scheduled']);
+const RATOEIRA_MESSAGE = /^\s*<ratoeira-conversa\b/;
+const isConversaTool = (name) => typeof name === 'string' && /(?:^|_)conversa$/.test(name);
+const unquote = (v) => {
+  if (typeof v !== 'string') return v;
+  try { const p = JSON.parse(v); return typeof p === 'string' ? p : v; } catch { return v; }
+};
+const concludesItself = (args) => args && unquote(args.acao) === 'concluir' && !unquote(args.link);
+const textOf = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('') : '');
+
+function turnEvent(line) {
+  if (line.includes('"turnOrigin"')) {
+    const e = JSON.parse(line);
+    if (e?.type === 'user' && typeof e.turnOrigin === 'string' && !e.isSidechain) {
+      const byPerson = !NOT_PERSON.has(e.turnOrigin) && !RATOEIRA_MESSAGE.test(textOf(e.message?.content));
+      return { start: true, byPerson, key: String(e.uuid ?? e.promptId ?? '') };
+    }
+  }
+  if (line.includes('"USER_INPUT"') || line.includes('"SYSTEM_MESSAGE"')) {
+    const e = JSON.parse(line);
+    const content = String(e?.content ?? '');
+    if (e?.type === 'USER_INPUT') return { start: true, byPerson: !/<ratoeira-conversa\b/.test(content), key: `step-${e.step_index}` };
+    if (e?.type === 'SYSTEM_MESSAGE' && /\[Message\] timestamp=/.test(content)) return { start: true, byPerson: false, key: `step-${e.step_index}` };
+  }
+  if (line.includes('concluir')) {
+    const e = JSON.parse(line);
+    if (e?.type === 'assistant' && !e.isSidechain && Array.isArray(e.message?.content)) {
+      if (e.message.content.some((c) => c?.type === 'tool_use' && isConversaTool(c.name) && concludesItself(c.input))) return { concluded: true };
+    }
+    if (e?.type === 'PLANNER_RESPONSE' && Array.isArray(e.tool_calls)) {
+      if (e.tool_calls.some((c) => isConversaTool(c?.name) && concludesItself(c.args))) return { concluded: true };
+    }
+  }
+  return null;
+}
+
+export function currentTurn(transcript) {
+  if (!transcript || !existsSync(transcript)) return null;
+  let fd;
+  try {
+    fd = openSync(transcript, 'r');
+    const size = fstatSync(fd).size;
+    let pos = size;
+    let rest = Buffer.alloc(0);
+    let concluded = false;
+    while (pos > 0 && size - pos < TURN_TAIL_BYTES) {
+      const len = Math.min(TAIL_CHUNK, pos);
+      pos -= len;
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, pos);
+      const data = Buffer.concat([buf, rest]);
+      const cut = pos > 0 ? data.indexOf(0x0a) : -1;
+      if (pos > 0 && cut < 0) { rest = data; continue; }
+      rest = cut >= 0 ? data.subarray(0, cut) : Buffer.alloc(0);
+      const lines = (cut >= 0 ? data.subarray(cut + 1) : data).toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].trim()) continue;
+        let ev;
+        try { ev = turnEvent(lines[i]); } catch { ev = null; }
+        if (ev?.concluded) concluded = true;
+        if (ev?.start) return { byPerson: ev.byPerson, concluded, key: ev.key };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// A previous conductor woken by something other than the person (a background command that ended, a
+// subagent's result, a scheduled wake-up, another conversation's message), in the Ratoeira, where it
+// concludes itself; null otherwise, and whenever the transcript does not tell.
+function wokenPreviousConductor(hook) {
+  if (!inRatoeira()) return null;
+  const run = handedOverRun(hook.cwd, hook.session);
+  if (!run) return null;
+  const turn = currentTurn(hook.transcript);
+  if (!turn || turn.byPerson) return null;
+  return { run, turn };
+}
+
 // Progress of the run: the tips of the delivery branch and of its task branches; for a stage, the
 // tips of the document branches (`docs/*`) and the current commit.
 function progressKey(run) {
@@ -439,6 +578,11 @@ const handoffStatusNote = (run) => (run.handoffPending ? ' Além disso, a Situa�
 const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): esta ação casa com a regra "${rule}" em permissions.ask e abriria um pedido de confirmação humana que travaria o trabalho sem ninguém olhando. Não mude a regra nem tente contornar. Se o casamento foi acidental (por exemplo comando encadeado ou flag extra), reescreva o comando para não casar com "${rule}". Se a ação realmente precisa da confirmação da pessoa, não a rode agora: registre em "## Esperando a pessoa" / "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
 
 const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}): editar arquivos em .claude/ sempre abre pedido de confirmação humana no Claude Code, mesmo no modo sem confirmações, o que travaria o trabalho sem ninguém olhando. Não edite .claude/ durante a execução autônoma: registre a permissão ou ajuste faltante em "## Pendências" e "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
+
+const runLabel = (run) => (run.kind === 'stage' ? `a etapa ${run.id}` : `a ${run.id}`);
+const wokenRule = (run) => `Esta conversa já passou ${runLabel(run)} para outra conversa numa troca (veja "Conversa condutora" e "Trocas de conversa" em ${run.file}) e foi acordada depois, pelo fim de um comando em segundo plano, pelo resultado de um subagente ou por uma mensagem de outra conversa. O trabalho é da conversa nova: aqui não leia arquivo, não rode comando, não escreva relatório nem mande mensagem. Diga em uma linha onde o trabalho segue, marque esta conversa como concluída de novo (ferramenta "conversa" da Ratoeira, ação "concluir", sem "link") e encerre.`;
+const wokenStopReason = (run) => `BACO: ${wokenRule(run)}`;
+const wokenToolReason = (run) => `BACO: chamada recusada. ${wokenRule(run)}`;
 
 // Whether this Stop may still be blocked, counting blocks without progress and blocks in the last hour.
 function mayBlockStop(session, key, now = Date.now()) {
@@ -474,13 +618,19 @@ export function decide(hook) {
           const prog = findCardProneCommand(hook.command);
           if (prog) return { pre: { deny: true, reason: cardProneReason(run, prog, hook.permissionMode) } };
         }
+      } else {
+        const woken = hook.subagent() ? null : wokenPreviousConductor(hook);
+        if (woken) return { pre: { deny: true, reason: wokenToolReason(woken.run) } };
       }
     }
     return ALLOW;
   }
   if (hook.event === 'PreToolUse' && hook.host === 'claude' && CLAUDE_EDIT_TOOLS.has(hook.tool) && hook.filePath) {
     const run = conductedRun(hook.cwd, hook.session, { includeHandoff: true });
-    if (!run) return ALLOW;
+    if (!run) {
+      const woken = hook.subagent() ? null : wokenPreviousConductor(hook);
+      return woken ? { pre: { deny: true, reason: wokenToolReason(woken.run) } } : ALLOW;
+    }
     if (isClaudeConfigPath(hook.filePath, hook.cwd, run.root)) return { pre: { deny: true, reason: claudeConfigEditReason(run) } };
     const matched = findMatchingAskRule(run.root, hook.cwd, hook.tool, { filePath: hook.filePath });
     if (matched) return { pre: { deny: true, reason: askRuleReason(run, matched) } };
@@ -492,7 +642,17 @@ export function decide(hook) {
   if (!isAsk && !isStop) return ALLOW;
   if (isStop && hook.host === 'antigravity' && hook.terminationReason && hook.terminationReason !== 'NO_TOOL_CALL') return ALLOW;
   const run = conductedRun(hook.cwd, hook.session);
-  if (!run) return ALLOW;
+  if (!run) {
+    if (!isStop || hook.stopHookActive) return ALLOW;
+    // A conductor that is not conducting while its run goes on: the switch is under way (its own
+    // `parado para conversa nova`), or it handed over and is woken now. Only the second is blocked, once
+    // per wake-up, and not when it already concluded itself in this turn.
+    if (conductedRun(hook.cwd, hook.session, { includeHandoff: true })) return ALLOW;
+    const woken = wokenPreviousConductor(hook);
+    if (!woken || woken.turn.concluded) return ALLOW;
+    if (!mayBlockStop(hook.session, `troca:${woken.run.kind}:${woken.run.id}:${woken.turn.key}`)) return ALLOW;
+    return { stop: { block: true, reason: wokenStopReason(woken.run) } };
+  }
   const stage = run.kind === 'stage';
   if (isAsk) return { pre: { deny: true, reason: stage ? stageAskReason(run) : askReason(run.id) } };
   if (!mayBlockStop(hook.session, progressKey(run))) return ALLOW;

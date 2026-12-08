@@ -33,6 +33,20 @@ test('parseRetomada extracts status, autonomous flag, conductor conversation and
   assert.equal(off.status, 'parado por pergunta');
   assert.equal(off.autonomous, false);
   assert.equal(off.conductor, null);
+  assert.equal(off.handovers, null);
+});
+
+test('parseRetomada keeps "Trocas de conversa" with the lines below it, up to the next field or heading', () => {
+  const md = prog().replace('- **Próximo passo:**', [
+    '- **Trocas de conversa:** 2026-12-08 01:00, conversa anterior /portal/?chat=claude%3Aum, conversa nova "Construção 02"',
+    '  - 2026-12-08 03:00, conversa anterior /portal/?chat=claude%3Adois, conversa nova "Construção 03"',
+    '- **Próximo passo:**',
+  ].join('\n')) + '\n### Tarefas em andamento\n\nclaude%3Atres\n';
+  const r = parseRetomada(md);
+  assert.match(r.handovers, /claude%3Aum/);
+  assert.match(r.handovers, /claude%3Adois/);
+  assert.doesNotMatch(r.handovers, /tres|continuar T-002/);
+  assert.equal(r.nextStep, 'continuar T-002');
 });
 
 test('check-stalled exits 2 when autonomous running delivery is idle past threshold, and 0 when recent or not autonomous or paused', async (t) => {
