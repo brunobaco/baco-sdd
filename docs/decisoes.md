@@ -386,6 +386,15 @@ Uma pessoa pode ter várias contas da mesma ferramenta (por exemplo, quatro do A
 
 Limites: o jeito do Antigravity é um contorno (não há opção de conta no `-p`) e pode quebrar com uma versão nova da CLI ou do ambiente; a tela de contas do ambiente não fica sabendo dessas chamadas; OpenCode e outras ferramentas ficam de fora até haver um jeito conferido de escolher a conta; as regras com prefixo do Claude Code foram escritas pela documentação dele e são provadas pela verificação de leitura em cada máquina.
 
+## 2026-12-08 | Execução autônoma fora do Bypass: recusar antes do cartão
+
+Na Ratoeira, a conversa aberta por outra nasce no modo automático do Claude Code, e não no Bypass da que abriu. Numa entrega real, um `ssh` com `sudo` virou cartão de permissão e a execução ficou 2h13 parada.
+
+1. **O gancho recusa `sudo` e `ssh` fora do Bypass**, lendo o `permission_mode` da entrada, e a ação vai para `## Esperando a pessoa` com o comando exato. Descartado: só avisar (o aviso não evita a espera de horas no cartão) e recusar em qualquer modo (em Bypass esses comandos rodam sem cartão).
+2. **Passos com servidor ou chave rodam na preparação**, com a pessoa presente. Descartado: deixá-los na ordem do plano, que os põe no meio da noite.
+3. **`baco worktree-remove` no motor** no lugar do laço com `rm`, e o gancho recusa `rm` com variável em qualquer modo, porque a trava de remoção do Claude Code pede uma pessoa até em Bypass. Descartado: só reescrever a instrução de apagar um por um (o condutor já tinha a instrução e escreveu o laço).
+4. A correção de fundo, a conversa aberta por outra herdar o modo da mãe, depende da Ratoeira e foi pedida ao mantenedor dela.
+
 ## 2026-12-06 | CI sem repetição, junção automática sem parada falsa e saída inteira do `harness-answer`
 
 Numa entrega real, o CI do PR rodou quatro vezes para o mesmo código (cerca de 28 minutos cada): dois commits só de texto depois do verde (o filtro de arquivos do GitHub compara o PR inteiro com o destino), uma repetição do trabalho que falhou cancelada por outro envio e a junção na integração repetindo a bateria rápida antes de publicar. A junção automática parou para a pessoa porque o PR estava em rascunho (o CI do projeto não roda em rascunho, e o BACO esperava CI verde antes de tirar do rascunho) e porque conferências do fim estavam na tabela que trava a junção. E três conversas do Antigravity ficaram abertas porque o condutor cortou a saída do `harness-answer`. As correções anteriores tinham ficado no projeto, cada uma num sintoma, e não no BACO.

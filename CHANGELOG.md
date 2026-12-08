@@ -1,5 +1,18 @@
 # Histórico de mudanças
 
+## 1.17.1 (2026-12-08)
+
+Numa entrega real, depois que o condutor passou o trabalho para uma conversa nova, a execução ficou 2h13 parada num cartão de permissão. Na Ratoeira, a conversa aberta por outra nasce no modo automático do Claude Code e não herda o Bypass da que abriu. Nesse modo, um `ssh` com `sudo` num servidor virou pergunta para a pessoa. Na mesma noite, um laço com `rm "$W/$f"` para limpar a pasta de uma tarefa caiu na trava de remoção do Claude Code, que pede o ok de uma pessoa em qualquer modo, e o pedido expirou.
+
+- Comando novo `baco worktree-remove <pasta>`: tira a pasta de uma tarefa juntada sem laço nem `rm` no terminal. Apaga só os arquivos vazios conhecidos da caixa (a mesma lista do `cleanup-branches`), roda `git worktree remove` sem `--force` e mantém a branch. Aceita o nome da pasta em `.worktrees/` também de dentro de outra pasta de tarefa. Pasta já apagada e ainda registrada é limpa com `git worktree prune`. Recusa do git sai com o `git status` da pasta para a linha de Pendências. Vale para as três ferramentas, porque é o motor.
+- Gancho `autonomy-guard`, no Claude Code, durante uma execução autônoma: recusa `rm` com variável no alvo, em qualquer modo, e manda usar o comando novo ou o caminho por extenso. Fora do Bypass (`permission_mode` `auto`, `default` ou `acceptEdits`, lido da entrada do gancho), recusa `sudo` e `ssh`, também depois de `timeout`, `nice` ou `env`, e manda registrar o comando exato em `## Esperando a pessoa` com Tipo `ação no servidor` e seguir com o resto. Em Bypass, `dontAsk` ou sem o campo, nada muda.
+- Preparação da execução (`references/implementation.md`, seção 1A, item 4): passo com `sudo`, `ssh` ou chave fora do projeto roda no começo, com a pessoa presente, antes do trecho sem ninguém olhando.
+- Antigravity: o gancho gerado não ganha essas duas recusas. O Antigravity não informa modo de permissão ao gancho, e a trava de remoção é do Claude Code. O comando novo do motor vale nele. Codex: sem gancho de projeto (pendência já registrada); o comando novo vale nele.
+
+### Para projetos já configurados: o que revisar na 1.17.1
+
+Nada a mudar no projeto. Na Ratoeira, enquanto a conversa aberta por outra não herdar o modo da mãe, quem quer a execução sem cartões deixa o modo padrão das conversas do Claude em Bypass.
+
 ## 1.17.0 (2026-12-06)
 
 Numa entrega real, o CI do pedido de junção rodou quatro vezes para o mesmo código, a junção automática na integração parou para a pessoa sem motivo e três conversas do Antigravity ficaram abertas na Ratoeira. Esta versão corrige as três coisas no BACO, para qualquer projeto.
