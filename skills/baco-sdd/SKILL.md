@@ -155,17 +155,17 @@ You never review your own work in the same context that wrote it: use the review
 ## Cost
 
 Token cost is the user's top risk.
-- Keep context lean: this file plus the current phase's references; do not reprint whole documents on every turn.
+- Keep context lean: this file plus the current phase's references; never reprint whole documents.
 - Read lean, never lose content. Find the section (by heading or search) and read only it. Check a change with `git diff --stat`, then read the diff of the files that matter. Never read several files in one command. Test output comes as the summary of `baco run-tests`, with the full output in the log it names. Exception: whatever proves something is read in full, never by excerpt: the text of a criterion, the test that proves it, and the output of a test that failed.
 - Pass a role only what its file asks for, not the whole conversation, and pass it by path and ID (spec, criteria, QA scenarios, ADRs, plan), never as copied text: the subagent reads the files. A diff to review still goes as a diff.
-- Record every agent run of a delivery with `baco cost add` (phase, agent, the real model and effort that ran, harness, and turns, tokens and seconds only when the host reports them): it is the list of who ran. The real usage comes from the transcripts, with `baco cost measure`, at the end of a delivery and at the gate of every stage outside one ([dispatch.md](references/dispatch.md), section 2).
+- Record every agent run of a delivery with `baco cost add` (phase, agent, real model and effort, harness; turns, tokens and seconds only when the host reports them): it is the list of who ran. The real usage comes from the transcripts, with `baco cost measure`, at the end of a delivery and at the gate of every stage outside one ([dispatch.md](references/dispatch.md), section 2).
 - Prefer the short path for small changes: no ceremony the phase does not require.
 - **One response, many calls.** Each response re-reads the whole context: send independent actions (progress note, `baco cost add`, `git status`, next dispatch) as parallel tool calls in one response ([dispatch.md](references/dispatch.md), section 5).
 - **Where the delivery is:** `baco progress ENT-NNN`, not a read or grep of `progresso.md`. The engine logs its own events; you write `progresso.md` only at milestones ([implementation.md](references/implementation.md), section 10).
 
 ## Conversation size
 
-Each step re-reads the whole conversation: cost grows, recall worsens. State lives on disk, so a new conversation costs little. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 180000 tokens). Claude Code summarizes by itself at about `autoCompactWindow` minus 33000 tokens. In Claude Code with the `baco` plugin, a hook warns you when the conversation passes the threshold (or 30000 tokens before that summary, when it comes first) and again every further 100000 tokens; elsewhere, use the host's own size indicator when it has one. Never stop a step halfway.
+Each step re-reads the whole conversation: cost grows, recall worsens. State lives on disk. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 180000 tokens). Claude Code summarizes by itself at about `autoCompactWindow` minus 33000 tokens. In Claude Code with the `baco` plugin, a hook warns you when the conversation passes the threshold (or 30000 tokens before that summary, when it comes first) and again every further 100000 tokens; elsewhere, use the host's own size indicator when it has one. Never stop a step halfway.
 
 Past the threshold, in any phase or mode, never ask whether to switch, whether the person is present or not ([dispatch.md](references/dispatch.md), section 3):
 
