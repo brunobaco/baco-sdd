@@ -672,6 +672,17 @@ test('language: a phase is always named to the person by number and plain name',
   for (const p of ['0 Configuração', '1 Início do projeto', '2 Especificação', '3 Arquitetura', '4 Planejamento', '5 Publicação das tarefas', '6 Construção', '7 Revisão', '8 Entrega', '9 Reconciliação']) assert.ok(skill.includes(p), `SKILL.md: phase name "${p}" missing`);
 });
 
+// A real delivery: the conductor switched while two test runs it had started in the host's background
+// were still running; their end woke it after it concluded, and it read the results and wrote a report.
+test('conversation size: nothing left running in the background at a switch, and a woken previous conversation does no work', () => {
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  for (const p of ['with nothing left running in the background, open the next conversation', 'A previous conversation woken by anything does no work: it concludes again and ends.']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  const dispatch = ref('dispatch.md');
+  for (const p of ['**Woken after the switch.**', 'whatever woke it', 'the end of a command it left running in the background', 'a subagent\'s result', 'no report of what arrived', '`concluir`, without `link`', 'Only the person writing to it directly gets an answer', '**Nothing left running in the background.**', 'Before `abrir`', '`run_in_background`', 'went asynchronous', '`TaskStop`', 'stretches of up to 9 minutes', 'Never start a run detached from the host', 'Let every command and subagent this conversation left running in the background end']) assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
+  const impl = ref('implementation.md');
+  for (const p of ['leave no command or subagent running in the host\'s background', '"Nothing left running in the background"', '"Woken after the switch"']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+});
+
 test('conversation size: never asks in any phase, state where the phase keeps it, title sequence, no message back', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
   for (const p of ['## Conversation size', '`context.handoff_at`', 'default 290000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
