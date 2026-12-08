@@ -1212,3 +1212,24 @@ Object.assign(messages.en, {
   'answer.account_login': 'Account {account} of {harness} is not logged in and was marked; put it in the end-of-run list so the person signs in to it again. Run baco account pick {harness} and repeat the same call with the new prefix; if it exits 2, the work goes to the role\'s next reserve.',
   'agytask.account': 'Before the call, run {pick} and put the prefix it prints right before antigravity, in the same command (cd <folder> && <prefix> antigravity -p ...); with no prefix, call as is.',
 });
+
+Object.assign(messages['pt-BR'], {
+  'cmd.worktree-remove.summary': 'Remove a pasta de uma tarefa juntada, sem forçar',
+  'worktree.usage': 'Falta a pasta. Uso: {usage}',
+  'worktree.removed': 'Pasta {path} removida; a branch {branch} foi mantida.',
+  'worktree.pruned': 'A pasta {path} já não existia; o registro dela no git foi limpo. A branch {branch} foi mantida.',
+  'worktree.prunable': 'A pasta {path} foi apagada, mas o git não conseguiu limpar o registro dela em .git/worktrees (dentro da caixa do Claude Code essa pasta é somente leitura). Rode "git worktree prune" fora da caixa. A branch {branch} foi mantida.',
+  'worktree.refused': 'O git recusou remover {path} (branch {branch}) sem forçar: {error}. Nada foi apagado à força. Registre uma linha em Pendências com este estado da pasta:\n{status}',
+  'worktree.main': '{path} é a pasta principal do projeto; ela nunca é removida.',
+  'worktree.unknown': '{path} não é uma pasta de tarefa registrada no git (git worktree list).',
+});
+Object.assign(messages.en, {
+  'cmd.worktree-remove.summary': 'Remove a merged task folder, without forcing',
+  'worktree.usage': 'Missing folder. Usage: {usage}',
+  'worktree.removed': 'Folder {path} removed; branch {branch} was kept.',
+  'worktree.pruned': 'Folder {path} was already gone; its git record was cleaned. Branch {branch} was kept.',
+  'worktree.prunable': 'Folder {path} was deleted, but git could not clean its record under .git/worktrees (inside Claude Code\'s sandbox that folder is read-only). Run "git worktree prune" outside the sandbox. Branch {branch} was kept.',
+  'worktree.refused': 'Git refused to remove {path} (branch {branch}) without forcing: {error}. Nothing was force-deleted. Record a row in Pendências with this state of the folder:\n{status}',
+  'worktree.main': '{path} is the main project folder; it is never removed.',
+  'worktree.unknown': '{path} is not a task folder registered in git (git worktree list).',
+});
