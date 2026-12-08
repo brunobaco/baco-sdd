@@ -7,7 +7,11 @@
 // - the conductor may not ask a blocking question nor end its turn (in Antigravity, only on
 //   `NO_TOOL_CALL`; user cancel, error and limits are left alone);
 // - in Claude Code, neither the conductor nor its subagents may run a Bash/Edit/Write call that
-//   matches `permissions.ask` or edit `.claude/`, which would block unattended on a human prompt.
+//   matches `permissions.ask` or edit `.claude/`, which would block unattended on a human prompt;
+//   nor an `rm` with a variable in its target (Claude Code's removal check asks a person in every
+//   mode); and, when the session is not in bypass (`permission_mode` auto, default or acceptEdits,
+//   as a Ratoeira conversation opened by another one is), nor a `sudo` or `ssh` call, which tends to
+//   become a permission card nobody answers.
 // In any BACO project (even before `Situação: rodando`, e.g. phase 4 checks or phase 6 section 1A),
 // a Bash/run_command call to another AI tool (`antigravity`/`agy`, `codex exec`, `opencode run`,
 // `claude -p`) must run alone (at most `cd <dir> &&` before it), never chained with `;`, `&&` after
@@ -243,7 +247,54 @@ export function findFilteredHarnessAnswer(command) {
   return false;
 }
 
-const filteredAnswerReason = 'BACO: rode o "baco harness-answer" sozinho e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas dele dizem o que fazer em seguida: na Ratoeira, qual conversa concluir com o link pronto; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
+// The program a segment runs, past prefix words, variable assignments and wrappers such as
+// `timeout 60`, `nice -n 5` or `env FOO=1`, with its arguments.
+const WRAPPERS = new Set(['timeout', 'nice', 'ionice', 'env', 'nohup', 'command', 'exec', 'time', 'stdbuf']);
+function programOf(segment) {
+  const tokens = tokenizeSegment(segment);
+  let i = 0;
+  for (;;) {
+    while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
+    const word = basename(tokens[i] ?? '');
+    if (!WRAPPERS.has(word)) break;
+    i++;
+    if (word === 'nice' && tokens[i] === '-n') i += 2;
+    while (i < tokens.length && tokens[i].startsWith('-')) i++;
+    if (word === 'timeout' && /^\d/.test(tokens[i] ?? '')) i++;
+  }
+  if (i >= tokens.length) return null;
+  return { prog: basename(tokens[i]), args: tokens.slice(i + 1) };
+}
+
+// Modes in which Claude Code may show a permission card (auto mode sends to the person what its
+// classifier does not decide). bypassPermissions and dontAsk never show one.
+const CARD_MODES = new Set(['auto', 'default', 'acceptEdits']);
+
+// `sudo` or `ssh` anywhere in the command: the calls that became a card nobody answered at night.
+export function findCardProneCommand(command) {
+  if (!command) return null;
+  for (const s of splitShellSegments(command).segments) {
+    const p = programOf(s);
+    if (p && (p.prog === 'sudo' || p.prog === 'ssh')) return p.prog;
+  }
+  return null;
+}
+
+// `rm` whose target holds a variable: Claude Code's built-in removal check asks a person for it in
+// every mode, bypass included, because an empty variable could turn it into `rm -rf /`.
+export function findRmWithVariable(command) {
+  if (!command || !command.includes('rm')) return false;
+  return splitShellSegments(command).segments.some((s) => {
+    const p = programOf(s);
+    return p?.prog === 'rm' && p.args.some((a) => !a.startsWith('-') && a.includes('$'));
+  });
+}
+
+const cardProneReason = (run, prog, mode) => `BACO, execução autônoma (${run.id}): esta conversa roda no modo "${mode}" do Claude Code, não em Bypass (na Ratoeira, a conversa aberta por outra nasce no modo padrão dela, sem herdar o Bypass da que abriu). Nesse modo, um comando com ${prog} costuma virar um cartão de permissão para a pessoa, e a entrega fica parada esperando, às vezes horas. Não rode agora nem tente contornar. Registre em "## Esperando a pessoa" o comando exato, o motivo e o que ele destrava (Tipo "ação no servidor"), e siga com o que não depende dele. Ele roda quando a pessoa estiver presente ou numa conversa em Bypass. Passos assim (chave, .env, servidor) ficam no começo da execução, enquanto a pessoa ainda acompanha.${handoffStatusNote(run)}`;
+
+const rmVariableReason = (run) => `BACO, execução autônoma (${run.id}): "rm" com variável no alvo cai numa trava do Claude Code que pede o ok de uma pessoa em qualquer modo, Bypass inclusive (uma variável vazia viraria "rm -rf /"), e sem ninguém olhando o pedido expira e o comando é recusado. Para tirar a pasta de uma tarefa juntada, use "baco worktree-remove <pasta>": ele apaga só os arquivos vazios conhecidos e roda "git worktree remove" sem forçar. Para outro arquivo, escreva o caminho por extenso, sem variável.${handoffStatusNote(run)}`;
+
+const filteredAnswerReason ='BACO: rode o "baco harness-answer" sozinho e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas dele dizem o que fazer em seguida: na Ratoeira, qual conversa concluir com o link pronto; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
 
 function escapeRegExp(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
@@ -418,6 +469,11 @@ export function decide(hook) {
       if (run) {
         const matched = findMatchingAskRule(run.root, hook.cwd, 'Bash', { command: hook.command });
         if (matched) return { pre: { deny: true, reason: askRuleReason(run, matched) } };
+        if (findRmWithVariable(hook.command)) return { pre: { deny: true, reason: rmVariableReason(run) } };
+        if (CARD_MODES.has(hook.permissionMode)) {
+          const prog = findCardProneCommand(hook.command);
+          if (prog) return { pre: { deny: true, reason: cardProneReason(run, prog, hook.permissionMode) } };
+        }
       }
     }
     return ALLOW;

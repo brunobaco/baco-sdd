@@ -548,3 +548,61 @@ test('harness-answer with its output filtered or redirected is denied; plain, wi
   assert.equal(json(runAgy(runCmd(denied[0]), tmp())).decision, 'deny');
   assert.deepEqual(json(runAgy(runCmd(allowed[0]), tmp())), { decision: 'allow' });
 });
+
+// A conversation opened by another one in the Ratoeira starts in auto mode, not in the bypass of the
+// conversation that opened it. In one real overnight run an `ssh ... sudo` on a staging server became
+// a permission card and the delivery waited 2h13 for it; a loop with `rm "$W/$f"` tripped Claude
+// Code's built-in removal check, whose card timed out.
+test('Claude Code autonomous run outside bypass: sudo and ssh are denied before they become a permission card', async () => {
+  const repo = await repoWith('rodando');
+  const state = tmp();
+  const prompting = [
+    `timeout 60 ssh -o BatchMode=yes staging 'cd /srv/app && sudo -n grep -c X .env'`,
+    'sudo systemctl restart app',
+    'cd infra && ssh host uptime',
+    'git status; sudo -n true',
+    'env FOO=1 nice -n 5 sudo ls',
+  ];
+  for (const mode of ['auto', 'default', 'acceptEdits']) {
+    for (const cmd of prompting) {
+      const out = json(run(bash(repo, cmd, CONDUCTOR, { permission_mode: mode }), state))?.hookSpecificOutput;
+      assert.equal(out?.permissionDecision, 'deny', `${mode}: ${cmd}`);
+      assert.match(out.permissionDecisionReason, /Bypass/);
+      assert.match(out.permissionDecisionReason, /Esperando a pessoa/);
+    }
+  }
+  const sub = json(run(bash(repo, prompting[0], CONDUCTOR, { permission_mode: 'auto', agent_id: 'sub-1' }), state))?.hookSpecificOutput;
+  assert.equal(sub?.permissionDecision, 'deny', 'a subagent runs in the same mode');
+  // In bypass (or dontAsk, which never shows a card), with no mode, outside a running delivery or in
+  // another conversation, nothing changes.
+  for (const extra of [{ permission_mode: 'bypassPermissions' }, { permission_mode: 'dontAsk' }, {}]) {
+    assert.equal(run(bash(repo, prompting[0], CONDUCTOR, extra), state).stdout, '', JSON.stringify(extra));
+  }
+  assert.equal(run(bash(repo, prompting[0], OTHER, { permission_mode: 'auto' }), state).stdout, '');
+  // Words that only look like the programs are not them.
+  for (const cmd of ['grep -n sudo docs/operacao.md', 'echo "ssh host"', 'git log --grep=ssh', 'ls ~/.ssh']) {
+    assert.equal(run(bash(repo, cmd, CONDUCTOR, { permission_mode: 'auto' }), state).stdout, '', cmd);
+  }
+  writeFileSync(join(repo, PROGRESS), progress('fim'));
+  assert.equal(run(bash(repo, prompting[0], CONDUCTOR, { permission_mode: 'auto' }), state).stdout, '');
+});
+
+test('Claude Code autonomous run: rm with a variable in its target is denied in any mode; literal paths pass', async () => {
+  const repo = await repoWith('rodando');
+  const state = tmp();
+  for (const cmd of [
+    'W=.worktrees/T-001; for f in .bashrc .profile; do [ -f "$W/$f" ] && rm "$W/$f"; done',
+    'rm -f "$TARGET"',
+    'rm -r ${DIR}/build',
+  ]) {
+    for (const mode of ['bypassPermissions', 'auto']) {
+      const out = json(run(bash(repo, cmd, CONDUCTOR, { permission_mode: mode }), state))?.hookSpecificOutput;
+      assert.equal(out?.permissionDecision, 'deny', `${mode}: ${cmd}`);
+      assert.match(out.permissionDecisionReason, /worktree-remove/);
+    }
+  }
+  for (const cmd of ['rm .worktrees/T-001/.bashrc', 'rm -f "/tmp/x y.txt"', "grep -c '$W' notes.md", 'echo rm "$X"']) {
+    assert.equal(run(bash(repo, cmd, CONDUCTOR, { permission_mode: 'auto' }), state).stdout, '', cmd);
+  }
+  assert.equal(run(bash(repo, 'rm "$TARGET"', OTHER, { permission_mode: 'auto' }), state).stdout, '');
+});
