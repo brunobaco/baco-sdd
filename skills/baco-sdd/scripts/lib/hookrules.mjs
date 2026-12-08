@@ -55,10 +55,13 @@ export function effectiveLimit(handoffAt, autoCompactWindow) {
 
 // Whether to remind the conductor to update `## Retomada`: a task branch is open, `progresso.md`
 // has not changed for 30 minutes and no reminder was sent in the last 30 minutes (per session).
-export function retomadaReminderDue({ progressMtimeMs, nowMs, hasOpenTaskBranch, lastReminderMs = null, staleMs = RETOMADA_STALE_MS }) {
+// The engine's event log of the delivery (`eventsMtimeMs`, lib/events.mjs) counts as activity too:
+// between milestones the engine records the run, and `baco progress` reads it.
+export function retomadaReminderDue({ progressMtimeMs, nowMs, hasOpenTaskBranch, lastReminderMs = null, staleMs = RETOMADA_STALE_MS, eventsMtimeMs = null }) {
   if (!hasOpenTaskBranch) return false;
   if (!Number.isFinite(progressMtimeMs) || !Number.isFinite(nowMs)) return false;
   if (nowMs - progressMtimeMs <= staleMs) return false;
+  if (Number.isFinite(eventsMtimeMs) && nowMs - eventsMtimeMs <= staleMs) return false;
   if (Number.isFinite(lastReminderMs) && nowMs - lastReminderMs < staleMs) return false;
   return true;
 }

@@ -7,12 +7,14 @@ import { repoRoot, GitError, GitUnavailableError } from './lib/git.mjs';
 import { loadConfig, ConfigError, DEFAULTS } from './lib/config.mjs';
 import { DeliveryError } from './lib/delivery.mjs';
 import { isMainModule } from './lib/entrypoint.mjs';
+import { logCommandEvent } from './lib/events.mjs';
 
 export const COMMANDS = [
   'validate-spec', 'spec-diff', 'catalog', 'trace', 'plan-freshness', 'approve-plan', 'check-branch',
   'guard-tests', 'cleanup-branches', 'build-handoff', 'import-verdict', 'import-pr-verdict',
   'acceptance-report', 'cost', 'qa-evidence', 'waive-review', 'run-tests', 'queue-status', 'board',
   'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled', 'account', 'worktree-remove',
+  'progress',
 ];
 
 // Commands that only a person may run; the execution rules ask before each one.
@@ -105,7 +107,12 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     ctx = await buildContext(flags, mod);
     ctx.io = io; // for commands that report progress while they run (run-tests)
     for (const w of ctx.config.warnings ?? []) io.stderr.write(t(ctx.lang, w.key, w.params) + '\n');
-    const { code, data, messages = [] } = await mod.run({ _: rest, flags, passthrough }, ctx);
+    const result = await mod.run({ _: rest, flags, passthrough }, ctx);
+    const { code, data, messages = [] } = result;
+    // The engine logs what it knows about the delivery itself (lib/events.mjs), with the person's
+    // local time, so the conductor neither writes that to progresso.md nor asks the clock.
+    const event = logCommandEvent(name, { _: rest, flags }, ctx, result);
+    if (event) messages.push({ key: 'event.logged', params: { time: event.local, file: event.rel } });
     const out = code >= 3 ? io.stderr : io.stdout;
     if (flags.json) {
       // Usage/environment errors are never silent: messages go to stderr and the first one is
