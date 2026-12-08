@@ -47,6 +47,7 @@ export function readHookInput(input, argv = process.argv.slice(2)) {
       terminationReason: str(raw.terminationReason),
       stopHookActive: raw.continuationActive === true,
       compact: false,
+      permissionMode: null,
       subagent: () => isAntigravitySubagent(transcript),
     };
   }
@@ -63,6 +64,8 @@ export function readHookInput(input, argv = process.argv.slice(2)) {
     terminationReason: null,
     stopHookActive: raw.stop_hook_active === true,
     compact: raw.source === 'compact',
+    // bypassPermissions, auto, default, acceptEdits, dontAsk or plan; absent in older versions.
+    permissionMode: str(raw.permission_mode),
     // Claude Code sends `agent_id` only inside a subagent.
     subagent: () => raw.agent_id !== undefined && raw.agent_id !== null,
   };

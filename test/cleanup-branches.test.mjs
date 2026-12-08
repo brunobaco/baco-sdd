@@ -510,14 +510,16 @@ test('cleanup-branches reports the prunable leftover when git removes the folder
   assert.doesNotMatch(g(f.dir, 'worktree', 'list', '--porcelain'), /wt1/);
 });
 
-test('the sandbox stub list is the same in the engine, ambientes.md, implementation.md and the engine README', async () => {
+test('the sandbox stub list is the same in the engine, ambientes.md and the engine README; implementation.md sends to worktree-remove', async () => {
   const { readFileSync } = await import('node:fs');
   const root = join(import.meta.dirname, '..', 'skills', 'baco-sdd');
-  const files = [join(root, 'references', 'ambientes.md'), join(root, 'references', 'implementation.md'), join(root, 'scripts', 'README.md')];
+  const files = [join(root, 'references', 'ambientes.md'), join(root, 'scripts', 'README.md')];
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
     const line = text.split('\n').find((l) => l.includes('.ripgreprc'));
     assert.ok(line, `${file}: line with the stub list not found`);
     for (const stub of SANDBOX_EMPTY_STUBS) assert.ok(line.includes('`' + stub + '`'), `${file}: "${stub}" missing`);
   }
+  const impl = readFileSync(join(root, 'references', 'implementation.md'), 'utf8');
+  assert.match(impl, /Remove the task's worktree folder[^\n]*`baco worktree-remove \.worktrees\/<folder>`/);
 });
