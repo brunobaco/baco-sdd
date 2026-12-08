@@ -218,4 +218,6 @@ provenance:
 context:
   handoff_at: 290000   # a partir de quantos tokens de contexto continuar numa conversa nova
                        # (feito para autoCompactWindow: 400000 nas configurações do seu Claude Code)
+# O começo enxuto da conversa (integrações que o projeto não usa, desligadas só nele) não fica
+# aqui: fica em .claude/settings.local.json (Claude Code) ou .codex/config.toml (Codex), fora do git.
 

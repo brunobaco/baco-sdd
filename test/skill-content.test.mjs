@@ -783,7 +783,7 @@ test('the plan decides harness, model and effort per task and role; the conducto
   const amb = ref('ambientes.md');
   assert.ok(!/codex exec [^`]*--ephemeral/.test(amb),'ambientes.md: a Codex call must keep its session, or cost measure cannot read it');
   assert.ok(amb.includes('No `--ephemeral`'), 'ambientes.md: says why the Codex session is kept');
-  for (const p of ['## 5. Harnesses of the project', 'decided in the plan, never at run time', 'only read-only roles', '`implementers: on`', 'codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -s read-only', '-o <answer file>', 'opencode run -m <provider/model>', '--harness', '## 8. Running a role in a fresh session', 'The pr-reviewer never runs in this conversation']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  for (const p of ['## 5. Harnesses of the project', 'decided in the plan, never at run time', 'only read-only roles', '`implementers: on`', 'codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only', '-o <answer file>', 'opencode run -m <provider/model>', '--harness', '## 8. Running a role in a fresh session', 'The pr-reviewer never runs in this conversation']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
   assert.ok(skill.includes('the pr-reviewer never runs inline'), 'SKILL.md: the pr-reviewer never runs inline');
   assert.ok(ref('dispatch.md').includes('git status --porcelain --ignored --untracked-files=all -- .baco .worktrees'), 'dispatch.md: ignored paths in the check');
@@ -1187,4 +1187,30 @@ test('handoff request prompts explicitly instruct the new conversation to set Si
   const phrase = 'Grave o link desta conversa em "Conversa condutora" e mude "Situação" para "rodando" antes do primeiro passo.';
   assert.ok(ref('dispatch.md').includes(phrase), 'dispatch.md: handoff prompt must set Situação to rodando');
   assert.ok(ref('implementation.md').includes(phrase), 'implementation.md: handoff prompt must set Situação to rodando');
+});
+
+test('lean start of the conversation: question 8B per host, written only with the person\'s ok, never the host server', () => {
+  // 8B lives in configure.md (the questions file is at its size cap); question 8 points to it.
+  assert.ok(ref('configure-questions-tools.md').includes('Question 8B, the lean start of the conversation, comes right after this one'), 'question 8 points to 8B');
+  const conf = ref('configure.md');
+  const i = conf.indexOf('**8B. Lean start of the conversation**');
+  assert.ok(i > conf.indexOf('## Question 8B') && i < conf.indexOf('## Write the file'), 'question 8B has its own section before "Write the file"');
+  const q = conf.slice(i, conf.indexOf('## Write the file'));
+  // Claude Code: project-scoped keys, verified in the docs and measured.
+  for (const p of ['`.claude/settings.local.json`', '`disableClaudeAiConnectors: true`', '`deniedMcpServers`', '`{"serverName": "<name>"}`', '`enabledPlugins`', 'from the next conversation']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  // What is never switched off, and why skills and instruction files stay.
+  for (const p of ['the host\'s own server', '`ratoeira`', 'never `baco`', 'managed by the organization', '`skillListingBudgetFraction`', '`claudeMdExcludes`', '`--bare`']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  // Scope said to the person: this project only, every conversation in it.
+  assert.ok(q.includes('só neste projeto') && q.includes('as outras pastas e as suas configurações não mudam'), '8B: scope in pt-BR');
+  // The other hosts, each with its reason.
+  for (const p of ['Antigravity', '`.agents/mcp_config.json` only adds servers', 'Codex', 'skills.max_context_tokens=2500', '`.codex/config.toml`', 'pending host request']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  assert.ok(!/[–—]/.test(q), '8B: no em or en dash');
+  // Written with the execution rules, after the ok, and named in the summary.
+  assert.ok(conf.includes('| 8, 8B |'), 'configure.md index: 8B');
+  assert.ok(conf.includes('the lean-start keys of question 8B'), 'configure.md: 8B written in step 7');
+  assert.ok(conf.includes('Começo da conversa:'), 'configure.md: 8B in the final summary');
+  // Codex calls carry the smaller skill catalog, scoped to the call.
+  const amb = ref('ambientes.md');
+  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only'), 'ambientes.md: Codex read-only call with the skill cap');
+  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<effort> -c skills.max_context_tokens=2500 <sandbox flags>'), 'ambientes.md: Codex implementer call with the skill cap');
 });
