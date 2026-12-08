@@ -1,10 +1,12 @@
-# Dispatch details: review reports, cost measure, new conversation, resume state
+# Dispatch details: review reports, cost measure, new conversation, resume state, one response
 
-Load this reference when you dispatch a review role, measure cost, open a new conversation or start a stage outside a delivery (its resume state, section 4). The short rules stay in [SKILL.md](../SKILL.md); this file holds the detail.
+Load this reference when you dispatch a review role, measure cost, open a new conversation, start a stage outside a delivery (its resume state, section 4) or start a run (several tool calls in one response, section 5). The short rules stay in [SKILL.md](../SKILL.md); this file holds the detail.
 
 ## 1. Review roles: report and the check of what they changed
 
 A review role (cold-reader, spec-auditor, simplifier, devils-advocate, task-reviewer, final-reviewer, pr-reviewer, acceptance-validator, ci-triage; `Tools: report` in its header) writes only its own report, at the one path you name in the brief, and returns the verdict, the count of findings per severity and the path; two exceptions: the cold-reader gives no verdict (it returns the count of gaps, the count of questions and the path), and the architect, which also has `Tools: report`, returns a short summary of its proposal and the path (its report holds the proposal; it writes each draft ADR and the architecture README draft itself as files with status `Proposta`, which you review and approve at the gate); whoever acts on the findings (you, or the implementer in a fix round) reads them in that file. Report paths: in a delivery, `docs/entregas/ENT-NNN-<slug>/revisao/` (reviews, numbered `-NN`) or `relatorios/` (CI triage); outside a delivery (phases 2 and 3), `.baco/logs/revisoes/`, git-ignored. Check what a review changed, in every folder the role worked in: before dispatching it, note the output of `git status --porcelain` and of `git status --porcelain --ignored --untracked-files=all -- .baco .worktrees` (ignored paths, which plain `git status` hides); after it, run both again and compare. Any new or changed entry other than the role's own report (and, for the pr-reviewer, its `resposta.md`; for the architect outside mode `Audit`, the new draft files `docs/arquitetura/adr/ADR-NNN-<slug>.md` and the draft `docs/arquitetura/README.md`, which are expected, while mode `Audit` writes only its audit report; a scratch copy `.worktrees/copia-*` a reviewer made to run a command is not a finding, and you remove it with `git worktree remove --force <folder>`) is reverted (`git restore <file>`; `git clean -f -- <file>` for an untracked file it created, `git clean -f -X -- <file>` for an ignored one, naming only that file) and becomes a finding against that review. Git cannot see a change inside a file that was already ignored; that is what the read-only tools of the review roles are for; output the test tools write by themselves (for example a test results folder) is reverted the same way and recorded as a pending item to ignore it, not as a finding. Commit a report inside `docs/entregas/` with the delivery records.
+
+**Roles running in parallel.** Review roles may run at the same time (the final-reviewer and the simplifier in phase 7). A file written by another role that is running in parallel is not a reviewer's concern and not a change of its own: the other roles' reports (`.baco/logs/revisoes/*`, `docs/entregas/*/revisao/*`) and the conductor's cost ledger (`custo.md`). Each reviewer compares its `git status` after the review only against its own report: it neither reads those files as input nor flags them as stray changes. For the same reason, you do not run `baco cost add` (or `cost measure --write`) while a reviewer is running: record the cost after it returns.
 
 ## 2. Cost measure
 
@@ -48,3 +50,22 @@ Every phase keeps on disk what a new conversation needs to continue without the 
 | Issue: write | `.baco/logs/retomada/issue-<slug>.md`; implementing issues is a delivery |
 
 Before creating it, check that `.baco/logs/` is git-ignored (`git check-ignore -q .baco/logs/retomada/x.md`); when it is not and the person declined the `.gitignore` line (SKILL.md, "Startup checks", item 4), add `.baco/logs/` to `.git/info/exclude`, so conversation links and the person's instructions never reach a commit. Create the stage file when the stage starts, at the beginning of its conversation with the person, with `Execução autônoma: não` (with `Início da etapa` from `date`, which also feeds the stage's cost measure after any switch), and update it at every step end, every review that returns, every finding handled and before any switch. At startup (SKILL.md, "Startup checks", item 7), a stage file whose situation is not `fim` is an unfinished stage: offer to continue it. When the stage ends (approved and joined, or the audit delivered), set `fim`; the file may then be deleted.
+
+## 5. One response, many tool calls
+
+Your cost is the number of your responses times the context each one re-reads. A tool call inside a response adds only its own input and output; a new response re-reads the whole conversation. In one measured delivery the conductor gave 1402 responses at about 206000 tokens each, and a large share of them did a single piece of bookkeeping (a `progresso.md` edit, a `baco cost add`, a `date`) or searched `progresso.md` to find where it was. So:
+
+1. Independent actions go in the same response, as parallel tool calls: the milestone note in `progresso.md` (several edits of the same file are fine when each replaces a different text), `baco cost add` for the agent that returned, `git status` before or after a review, `baco progress`, the board sync, and the next dispatch or command. Bookkeeping never takes a response of its own.
+2. Only what needs a result waits for the next response: you read the result, then decide.
+3. The limits stay: a call to another AI tool is alone in its own command (a separate tool call beside the others is fine, never chained in one shell command; [ambientes.md](ambientes.md), section 5); `baco cost add` waits while a reviewer runs (section 1); a command that matches an `ask` rule is not sent unattended.
+4. Where the run is comes from `baco progress ENT-NNN` (a few lines), never from reading or searching the whole `progresso.md`; the time comes from the engine's output ([implementation.md](implementation.md), section 8).
+
+Per host:
+
+| Host | Several tool calls in one response | How |
+|---|---|---|
+| Claude Code | yes | Send the calls together in one response; read-only ones run at the same time, the others one after another, in the order sent. |
+| Codex | yes | The model sends several calls in one response (`parallel_tool_calls`); Codex runs at the same time the tools marked safe for it and the others one after another (checked in the Codex source, `codex-rs/core/src/tools/parallel.rs`). |
+| Antigravity | not documented | Its documentation covers parallel subagents and background tasks, not several tool calls in one step. Try them in one response; if the host runs one call per step, put the independent short commands of the step in one terminal command, each with its own output (engine, `git`, `date`; never a call to another AI tool, which stays alone, and never a command that matches an `ask` rule), and make the `progresso.md` note one edit. |
+
+A host not in this table: use the Antigravity fallback until it is checked.

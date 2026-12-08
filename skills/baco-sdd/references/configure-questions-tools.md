@@ -2,15 +2,17 @@
 
 Questions 8 to 12B of the configuration interview: conversation size, AI tools and review. Load this file when you run the interview, after [configure.md](configure.md), whose "How to ask" rules (numbering, format, plain words, "não entendi") apply to every block here. Questions 1 to 7B are in [configure-questions.md](configure-questions.md); 13 and 14 in [ambientes.md](ambientes.md), section 9.
 
-**8. Conversation size** (`context.handoff_at`, default 290000)
+**8. Conversation size** (`context.handoff_at`, default 180000)
+
+Why 180000: every response of the conductor re-reads the whole conversation, so its cost is the number of responses times the context of each. In a real delivery with 290000, the conductor re-read about 206000 tokens per response on average, while a new conversation starts at about 76000 and resumes from the state on disk. Switching earlier cuts that average more than the switches cost.
 
 Before showing the default, in Claude Code read the `autoCompactWindow` setting (`.claude/settings.local.json` of the project, then `.claude/settings.json`, then `~/.claude/settings.json`; the first that has it wins; a missing or unreadable file is skipped). Claude Code summarizes the conversation by itself at about that window minus 33000 tokens (measured: 18 automatic summaries between 366000 and 375000 with a window of 400000), before a larger `handoff_at` would ever fire. The warning is read only after the step that crossed the line, and a step adds 10000 to 20000 tokens, so the plugin hook warns 30000 tokens before that point: the value that really counts (the effective limit) is the smaller of `handoff_at` and `autoCompactWindow` minus 33000 minus 30000 (with a window of 400000: 337000). The hook names both numbers in its warning.
 
-When the setting exists, propose the smaller of the default 290000 and that effective limit as the value and write it as `handoff_at`: a `handoff_at` above the effective limit is never reached and misleads whoever reads the configuration. When the person's answer is above the effective limit, explain in pt-BR that the Claude Code would summarize the conversation before that and the warning will come at the effective limit anyway, and write the effective limit (or a smaller value they choose).
+When the setting exists, propose the smaller of the default 180000 and that effective limit as the value and write it as `handoff_at`: a `handoff_at` above the effective limit is never reached and misleads whoever reads the configuration. When the person's answer is above the effective limit, explain in pt-BR that the Claude Code would summarize the conversation before that and the warning will come at the effective limit anyway, and write the effective limit (or a smaller value they choose).
 
-Suggest a window of 400000 (follow-up after the question, below) when `autoCompactWindow` is missing or smaller: the default 290000 is made for that window, leaving room to finish the step and save the state before the summary. The setting belongs to the person's Claude Code, outside the project: write it only with their ok, into `~/.claude/settings.json` (keeping what the file has), and say that it applies from the next conversation.
+Suggest a window of 400000 (follow-up after the question, below) when `autoCompactWindow` is missing or smaller than 250000: below that the automatic summary comes before the default 180000 leaves room to finish the step and save the state. The setting belongs to the person's Claude Code, outside the project: write it only with their ok, into `~/.claude/settings.json` (keeping what the file has), and say that it applies from the next conversation.
 
-The context does not start at zero: the host's instructions, tools and skills already take some room before the first question (in some environments close to 130000 tokens). The room for work is the limit minus that starting size, so with a limit near 300000 the first switch may come before the plan is written. Say this in one sentence when the person picks a small value.
+The context does not start at zero: the host's instructions, tools and skills already take some room before the first question (in some environments close to 130000 tokens). The room for work is the limit minus that starting size, so when the starting size is large the first switch may come early. Say this in one sentence when the person picks a value below the default.
 
 Show the default first, then ask the question:
 
@@ -21,14 +23,14 @@ Show the default first, then ask the question:
 > Por que importa: conversa muito longa fica mais cara a cada passo e lembra pior dos detalhes. Como tudo fica salvo nos arquivos, continuar numa conversa nova custa pouco.
 >
 > Opções:
-> (a) o padrão: a partir de 290 mil tokens de contexto, troco para uma conversa nova sem perguntar.
+> (a) o padrão: a partir de 180 mil tokens de contexto, troco para uma conversa nova sem perguntar.
 > (b) outro valor (diga qual): um valor menor troca mais cedo e mais vezes; um maior deixa a conversa crescer mais, mais cara e com mais chance de esquecer detalhes.
 >
 > Minha recomendação: [a opção e o motivo ligado a este projeto, por exemplo: (a), porque o projeto é pequeno e cada entrega cabe numa conversa].
 >
-> Padrão: (a) 290 mil tokens.
+> Padrão: (a) 180 mil tokens.
 
-When `autoCompactWindow` exists, use this wording instead, filling the brackets (for example, with a window of 400000: the automatic summary at about 367 mil, and the warning at 290 mil, the default, which is smaller than the effective limit of 337 mil):
+When `autoCompactWindow` exists, use this wording instead, filling the brackets with the proposed value, the smaller of 180 mil and the effective limit (for example, with a window of 400000: the automatic summary at about 367 mil, and the warning at 180 mil, the default, which is smaller than the effective limit of 337 mil; with a window of 200000, the effective limit of 137 mil):
 
 > Pergunta [N] de [total] · Tamanho da conversa
 >
@@ -37,24 +39,24 @@ When `autoCompactWindow` exists, use this wording instead, filling the brackets 
 > Por que importa: conversa muito longa fica mais cara a cada passo e lembra pior dos detalhes. Como tudo fica salvo nos arquivos, continuar numa conversa nova custa pouco. O seu Claude Code resume a conversa sozinho perto de [janela de resumo automático menos 33 mil] tokens. Lembre que a conversa já começa com uma parte ocupada pelas instruções e ferramentas, então a primeira troca pode vir cedo.
 >
 > Opções:
-> (a) avisar em [limite efetivo] tokens: dá tempo de terminar o passo e trocar de conversa antes do resumo automático.
-> (b) um valor menor (diga qual): a troca vem mais cedo e mais vezes.
+> (a) avisar em [valor proposto] tokens: dá tempo de terminar o passo e trocar de conversa antes do resumo automático, e cada passo relê menos.
+> (b) outro valor (diga qual, até [limite efetivo]): um valor menor troca mais cedo e mais vezes; um maior deixa cada passo mais caro.
 >
-> Minha recomendação: (a) [limite efetivo] tokens, porque é o maior valor em que a troca ainda vem antes do resumo automático.
+> Minha recomendação: (a) [valor proposto] tokens, porque cada passo relê a conversa inteira, e uma conversa nova retoma pelos arquivos.
 >
-> Padrão: (a) [limite efetivo] tokens.
+> Padrão: (a) [valor proposto] tokens.
 
 There is no second question: the switch never asks, in any phase (SKILL.md, "Conversation size"). Right after the answer, say it once as a statement, with the Ratoeira sentence only in the Ratoeira and the other one elsewhere:
 
 > Como funciona a troca: passado esse tamanho, em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar. [Na Ratoeira: eu mesmo abro a conversa nova, com o mesmo título e o próximo número, e encerro esta; você acompanha por lá.] [Fora da Ratoeira: eu não consigo abrir conversa, então deixo pronto o pedido para colar numa conversa nova e sigo trabalhando nesta até você trocar.] A conversa nova continua até o fim da fase e não manda resumo para a anterior.
 
-When `autoCompactWindow` is missing or below 400000, ask this follow-up after the first answer:
+When `autoCompactWindow` is missing or below 250000, ask this follow-up after the first answer:
 
 > Pergunta [N] de [total] · Tamanho da conversa (continuação)
 >
-> O Claude Code resume a conversa sozinho, e o ponto em que isso acontece depende de uma configuração dele, a janela de resumo automático. [Está em X / Não está definida.] Com 400 mil, o aviso de troca de conversa vem em 290 mil, com folga para eu terminar o passo e salvar onde parei antes do resumo. Esta configuração é do seu Claude Code, não do projeto, e vale para todos os seus projetos. Posso gravar `autoCompactWindow: 400000` no seu arquivo de configurações do Claude Code? Se preferir, deixo como está e o aviso vem mais cedo.
+> O Claude Code resume a conversa sozinho, e o ponto em que isso acontece depende de uma configuração dele, a janela de resumo automático. [Está em X / Não está definida.] Com 400 mil, o aviso de troca de conversa vem em 180 mil, com folga para eu terminar o passo e salvar onde parei antes do resumo. Esta configuração é do seu Claude Code, não do projeto, e vale para todos os seus projetos. Posso gravar `autoCompactWindow: 400000` no seu arquivo de configurações do Claude Code? Se preferir, deixo como está e o aviso vem mais cedo.
 
-A number -> `handoff_at` (a positive whole number of tokens; above the effective limit, the effective limit, as said above); "pode ser o padrão" keeps 290000, or the effective limit when `autoCompactWindow` exists and gives a smaller one. A yes to the follow-up writes `autoCompactWindow: 400000` into `~/.claude/settings.json`, outside the project, and a no changes nothing. Never write `auto_handoff`: the key was retired in 1.15.0. The plugin hook reads `handoff_at` in Claude Code and Antigravity; in another host it guides the agent only. Question 8B, the lean start of the conversation, comes right after this one and lives in [configure.md](configure.md), section "Question 8B".
+A number -> `handoff_at` (a positive whole number of tokens; above the effective limit, the effective limit, as said above); "pode ser o padrão" keeps 180000, or the effective limit when `autoCompactWindow` exists and gives a smaller one. A yes to the follow-up writes `autoCompactWindow: 400000` into `~/.claude/settings.json`, outside the project, and a no changes nothing. Never write `auto_handoff`: the key was retired in 1.15.0. The plugin hook reads `handoff_at` in Claude Code and Antigravity; in another host it guides the agent only. Question 8B, the lean start of the conversation, comes right after this one and lives in [configure.md](configure.md), section "Question 8B".
 
 **9. AI tools** (`harnesses`)
 

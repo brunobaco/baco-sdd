@@ -1,0 +1,158 @@
+// The engine's own event log of a delivery: one JSON line per engine command that knows the delivery
+// (a test run, a cost entry, a verdict import, a merge check, a task folder removed), written by the
+// engine so the conductor does not keep `progresso.md` up to date by hand between milestones. It lives
+// in the main checkout, `.baco/logs/eventos-ENT-NNN.jsonl` (git-ignored), never in a task folder, and
+// it is written only while git ignores it. It doubles as the run's heartbeat (check-stalled already
+// counts writes under `.baco/logs`). Never in progresso.md: a file the engine changes under the
+// conductor's feet makes its next edit fail until it reads the file again, which costs a response.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mainCheckout, currentBranch } from './git.mjs';
+import { readLocalEnv } from './localenv.mjs';
+
+export const eventLogRel = (ent) => `.baco/logs/eventos-${ent}.jsonl`;
+const base = (root) => mainCheckout(root) ?? root;
+export const eventLogPath = (root, ent) => join(base(root), eventLogRel(ent));
+
+const BRANCH = /^baco\/(ENT-\d{3})(?:-([A-Z]+-\d+))?$/;
+// The delivery and task of a BACO branch (`baco/ENT-NNN`, `baco/ENT-NNN-T-NNN`); null for any other.
+export function deliveryOfBranch(branch) {
+  const m = BRANCH.exec(String(branch ?? ''));
+  return m ? { ent: m[1], task: m[2] ?? null } : null;
+}
+
+const validZone = (z) => {
+  if (typeof z !== 'string' || !z.trim()) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return true; } catch { return false; }
+};
+
+// The person's time zone: `TZ` in `.baco/local.env` (main checkout's when a task folder has none),
+// else null, which means the process zone (the `TZ` variable, or the machine's).
+export function personZone(root) {
+  try {
+    const z = root ? readLocalEnv(root).vars.TZ : null;
+    return validZone(z) ? z.trim() : null;
+  } catch { return null; }
+}
+
+// `2026-12-08 11:10 (UTC-03:00, America/Sao_Paulo)`: local date and time with offset and zone name.
+// An unknown zone falls back to the process zone.
+export function formatLocal(date, zone = null) {
+  const tz = validZone(zone) ? zone : undefined;
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
+  }).formatToParts(date)) parts[p.type] = p.value;
+  const stamp = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  const offset = !parts.timeZoneName || parts.timeZoneName === 'GMT' ? 'UTC+00:00' : parts.timeZoneName.replace('GMT', 'UTC');
+  let name = tz ?? null;
+  if (!name) { try { name = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { name = null; } }
+  return { stamp, offset, zone: name, text: `${stamp} (${name ? `${offset}, ${name}` : offset})` };
+}
+
+const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const ENT_IN = /\b(ENT-\d{3})\b/;
+const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
+
+// What one engine command tells about the delivery, or null when it tells nothing (usage error,
+// no delivery known, a read-only command). `ctx.branch` is the branch of the folder it ran in.
+// Returns { ent, task, kind, code, detail }; the text is rendered later from `event.<kind>`.
+export function describeEvent(name, args, ctx, result) {
+  const code = result?.code;
+  if (typeof code !== 'number' || code >= 64) return null;
+  const data = result.data ?? {};
+  const fromBranch = deliveryOfBranch(ctx?.branch);
+  const ev = (ent, task, detail) => (ent ? { ent, task: task ?? null, kind: name, code, detail } : null);
+  switch (name) {
+    case 'run-tests': {
+      if (data.smoke) return ev(fromBranch?.ent, fromBranch?.task, { layers: 'smoke', failures: code === 0 ? 0 : 1 });
+      const runs = Array.isArray(data.runs) ? data.runs : [];
+      if (!runs.length) return null;
+      const layers = runs.map((r) => `${r.layer}${r.quick ? ' --quick' : ''}`).join(', ');
+      const failures = runs.reduce((n, r) => n + (Array.isArray(r.failures) ? r.failures.length : 0), 0);
+      return ev(fromBranch?.ent, fromBranch?.task, { layers, failures });
+    }
+    case 'guard-tests':
+      return ev(fromBranch?.ent, fromBranch?.task, {});
+    case 'trace': {
+      const ent = str(args.flags?.delivery) ?? fromBranch?.ent;
+      return ev(ent, fromBranch?.ent === ent ? fromBranch?.task : null, { ca: str(args.flags?.ca) ?? '-' });
+    }
+    case 'cost': {
+      if (args._?.[0] !== 'add') return null;
+      const f = args.flags ?? {};
+      const note = str(f.note);
+      return ev(args._[1], note ? TASK_IN.exec(note)?.[1] : null, { agent: str(f.agent) ?? '-', model: str(f.model) ?? '-', effort: str(f.effort) ?? '-', note: note ?? '' });
+    }
+    case 'import-verdict':
+    case 'import-pr-verdict':
+      return ev(args._?.[0], null, { verdict: data.verdict ?? '-', round: data.round ?? '-', fixes: Array.isArray(data.fixes) ? data.fixes.length : 0 });
+    case 'merge-check':
+      return ev(args._?.[0], null, { target: data.target ?? str(args.flags?.target) ?? '-', ok: data.ok === true, merged: data.merged === true });
+    case 'worktree-remove': {
+      const b = deliveryOfBranch(result.messages?.find((m) => m.params?.branch)?.params.branch);
+      return b ? ev(b.ent, b.task, { removed: data.removed === true }) : null;
+    }
+    case 'harness-answer': {
+      const out = str(args.flags?.out) ?? '';
+      const ent = fromBranch?.ent ?? ENT_IN.exec(out)?.[1];
+      return ev(ent, fromBranch?.task ?? TASK_IN.exec(out)?.[1], { outcome: data.outcome ?? '-', agent: str(args.flags?.agent) ?? '-', harness: str(args.flags?.harness) ?? '-' });
+    }
+    default:
+      return null;
+  }
+}
+
+// Appends one event, only while git ignores the log (as the account ledger does), so it never ends
+// up in a commit. Returns { file, rel, local } or null when the log is off or the write failed
+// (a sandbox that cannot write outside the task folder): an event is never worth failing a command.
+export function recordEvent(root, ent, event, now = new Date()) {
+  try {
+    const dir = base(root);
+    const rel = eventLogRel(ent);
+    const r = spawnSync('git', ['check-ignore', '-q', rel], { cwd: dir, stdio: 'ignore' });
+    if (r.status !== 0) return null;
+    const local = formatLocal(now, personZone(dir));
+    const file = join(dir, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, `${JSON.stringify({ at: now.toISOString(), local: local.text, ...event, ent })}\n`);
+    return { file, rel, local: local.text };
+  } catch { return null; }
+}
+
+// The dispatcher's hook: describes and records the event of a command that just ran.
+export function logCommandEvent(name, args, ctx, result) {
+  try {
+    if (!ctx?.root) return null;
+    let branch = null;
+    try { branch = currentBranch(ctx.root); } catch { /* detached or no git */ }
+    const ev = describeEvent(name, args, { ...ctx, branch }, result);
+    if (!ev) return null;
+    const { ent, ...rest } = ev;
+    return recordEvent(ctx.root, ent, rest, ctx.now ? ctx.now() : new Date());
+  } catch { return null; }
+}
+
+// The last `limit` events of a delivery, oldest first; broken lines are skipped.
+export function readEvents(root, ent, limit = Infinity) {
+  const file = eventLogPath(root, ent);
+  if (!existsSync(file)) return [];
+  const out = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch { /* broken line */ }
+  }
+  return Number.isFinite(limit) ? out.slice(-limit) : out;
+}
+
+// Last write of the event log, or null: the hook counts it as activity of the run.
+export function eventLogMtimeMs(root, ent) {
+  try { return statSync(eventLogPath(root, ent)).mtimeMs; } catch { return null; }
+}
+
+// Whether the event log of `root` is on (git ignores it).
+export function eventLogOn(root, ent) {
+  const r = spawnSync('git', ['check-ignore', '-q', eventLogRel(ent)], { cwd: base(root), stdio: 'ignore' });
+  return r.status === 0;
+}
