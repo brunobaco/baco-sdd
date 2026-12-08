@@ -338,10 +338,12 @@ test('the pt-BR template documents provenance.ignore and loads to the defaults',
 });
 
 // context: conversation size handoff.
-test('context: the default is handoff_at 290000, and auto_handoff no longer exists', () => {
-  assert.deepEqual(DEFAULTS.context, { handoff_at: 290000 });
+test('context: the default is handoff_at 180000, and auto_handoff no longer exists', () => {
+  // 1.18: from 290000 to 180000. With 290000 the conductor re-read about 206000 tokens per response
+  // on average in a real delivery; a new conversation starts at about 76000, with the state on disk.
+  assert.deepEqual(DEFAULTS.context, { handoff_at: 180000 });
   const cfg = loadConfig(rootWith());
-  assert.deepEqual(cfg.context, { handoff_at: 290000 });
+  assert.deepEqual(cfg.context, { handoff_at: 180000 });
 });
 
 test('context: a positive integer handoff_at loads', () => {
@@ -357,13 +359,13 @@ test('context: an auto_handoff line written by an older version is dropped witho
     assert.deepEqual(cfg.context, { handoff_at: 250000 }, v);
     assert.deepEqual(cfg.warnings, [], v);
   }
-  assert.deepEqual(loadConfig(rootWith('context:\n  auto_handoff: off\n')).context, { handoff_at: 290000 });
+  assert.deepEqual(loadConfig(rootWith('context:\n  auto_handoff: off\n')).context, { handoff_at: 180000 });
 });
 
 test('context: invalid values warn in the existing style and keep the default for that key', () => {
   for (const bad of ['0', '-5', '1.5', 'muito', '"300000"', '[1]']) {
     const cfg = loadConfig(rootWith(`context:\n  handoff_at: ${bad}\n`));
-    assert.equal(cfg.context.handoff_at, 290000, bad);
+    assert.equal(cfg.context.handoff_at, 180000, bad);
     assert.deepEqual(cfg.warnings, [{ key: 'config.invalid_section', params: { section: 'context.handoff_at' } }], bad);
   }
   const scalar = loadConfig(rootWith('context: 5\n'));
@@ -374,7 +376,7 @@ test('context: invalid values warn in the existing style and keep the default fo
 test('the pt-BR template documents context and loads to the defaults', () => {
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
   assert.match(text, /^context:/m);
-  assert.match(text, /handoff_at: 290000/);
+  assert.match(text, /handoff_at: 180000/);
   assert.doesNotMatch(text, /auto_handoff/);
   const cfg = loadConfig(rootWith(text));
   assert.deepEqual(cfg.context, DEFAULTS.context);
