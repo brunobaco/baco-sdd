@@ -385,6 +385,13 @@ test('harness-run: the cost row is recorded when the call names its delivery', a
   assert.match(custo, /T-001 rodada 1/);
   assert.match(custo, /\| 15 \|/);
   assert.equal((await baco(dir, reader(['--ent', 'ENT-001']))).code, 64, '--ent needs --phase and --effort');
+  // The finished call is also an engine event, so baco progress shows it without a hand-written line.
+  const events = readFileSync(join(dir, '.baco', 'logs', 'eventos-ENT-001.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const ev = events.find((e) => e.kind === 'harness-answer');
+  assert.ok(ev, 'harness-run wait records the finished call as an event');
+  assert.equal(ev.task, 'T-001');
+  assert.equal(ev.detail.outcome, 'written');
+  assert.equal(ev.detail.agent, 'task-reviewer');
 });
 
 // The references send the conductor through harness-run on every host, conclude in batch, and keep

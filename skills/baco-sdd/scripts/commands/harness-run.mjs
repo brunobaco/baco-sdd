@@ -11,6 +11,9 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
+import { recordEvent } from '../lib/events.mjs';
+
+const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
 export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> [--note <texto>]] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--json] [--cwd <dir>]';
@@ -366,6 +369,11 @@ async function settle(st, ctx, de) {
       turns: st.usage.turns, tokens: st.usage.tokens, seconds: st.usage.seconds, note, harness: st.harness,
     }));
     costRecorded = true;
+  }
+  // Same event as harness-answer writes, so baco progress shows the call with no hand-written line.
+  if (st.ent) {
+    const task = TASK_IN.exec(st.note ?? '')?.[1] ?? TASK_IN.exec(st.answer ?? '')?.[1] ?? null;
+    recordEvent(st.folder ?? ctx.root, st.ent, { task, kind: 'harness-answer', code: 0, detail: { outcome, agent: st.agent, harness: st.harness } }, now);
   }
   st.status = 'done';
   st.outcome = outcome;
