@@ -105,7 +105,15 @@ export async function run(args, ctx) {
   const path = resolve(ctx.cwd, file);
   const out = resolve(ctx.cwd, outFlag.trim());
   if (out === path) return usageError();
+  for (const k of ['harness', 'model', 'agent', 'account']) if (args.flags[k] !== undefined && !text(args.flags[k])) return usageError();
+  return readHarnessAnswer(ctx, {
+    path, out, harness: text(args.flags.harness), model: text(args.flags.model), agent: text(args.flags.agent), account: text(args.flags.account),
+  });
+}
 
+// The whole reading of one answer file, shared with `baco harness-run wait`: `path` is the tool's
+// JSON output, `out` the answer file to write; `harness`, `model`, `agent` and `account` as the flags.
+export function readHarnessAnswer(ctx, { path, out, harness: harnessName = null, model = null, agent = null, account = null }) {
   const { env, problem } = readEnvelope(readFileSync(path, 'utf8'));
   if (!env) return { code: 65, data: {}, messages: [{ key: 'answer.invalid_json', params: { path, message: problem } }] };
 
@@ -116,10 +124,8 @@ export async function run(args, ctx) {
     : [];
   const response = typeof env.response === 'string' ? env.response : '';
   const conversation = typeof env.conversation_id === 'string' ? env.conversation_id : null;
-  for (const k of ['harness', 'model', 'agent', 'account']) if (args.flags[k] !== undefined && !text(args.flags[k])) return usageError();
-  const account = text(args.flags.account);
   const call = record(ctx, {
-    harness: text(args.flags.harness) ?? 'antigravity', model: text(args.flags.model) ?? 'desconhecido', agent: text(args.flags.agent),
+    harness: harnessName ?? 'antigravity', model: model ?? 'desconhecido', agent,
     account, conversation, usage, turns: num(env.num_turns),
   });
   const base = {
@@ -158,7 +164,7 @@ export async function run(args, ctx) {
     const said = `${env.status} ${error ?? ''}`;
     base.quota = looksLikeQuota(said);
     base.login = !base.quota && looksLikeLoginError(said);
-    const harness = text(args.flags.harness);
+    const harness = harnessName;
     const switched = [];
     if ((base.quota || base.login) && account && harness) {
       const mark = markSpent(ctx.root, { harness, account, until: null, now: ctx.now ? ctx.now() : new Date() });

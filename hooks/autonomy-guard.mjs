@@ -14,11 +14,12 @@
 //   become a permission card nobody answers.
 // In any BACO project (even before `Situação: rodando`, e.g. phase 4 checks or phase 6 section 1A),
 // a Bash/run_command call to another AI tool (`antigravity`/`agy`, `codex exec`, `opencode run`,
-// `claude -p`) must run alone (at most `cd <dir> &&` before it), never chained with `;`, `&&` after
-// the call, `||`, `|`, newlines or shell loops, which break sandbox exceptions and falsely trigger
-// `permissions.ask` rules. Also in any BACO project, `baco harness-answer` must run with its output
-// whole (no pipe after it, no redirection of its stdout): its lines say what to do next, such as the
-// Ratoeira conversation to conclude.
+// `claude -p`, and `baco harness-run start`, which starts them) must run alone (at most
+// `cd <dir> &&` before it), never chained with `;`, `&&` after the call, `||`, `|`, newlines or shell
+// loops, which break sandbox exceptions and falsely trigger `permissions.ask` rules. Also in any BACO
+// project, `baco harness-answer` and `baco harness-run wait` must run with their output whole (no
+// pipe after them, no redirection of their stdout): their lines say what to do next, such as the
+// Ratoeira conversations to conclude.
 // Fails open: any error allows and exits 0.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -182,7 +183,19 @@ function externalHarnessOf(segment) {
   if (prog === 'codex' && args[0] === 'exec') return 'codex exec';
   if (prog === 'opencode' && args[0] === 'run') return 'opencode run';
   if (prog === 'claude' && args.some((a) => a === '-p' || a === '--print')) return 'claude -p';
+  // `baco harness-run start` starts those same calls: it runs alone too, so the sandbox exception
+  // written for it in Claude Code (`node *baco.mjs harness-run start *`) matches.
+  const after = engineCommandEnd(tokens, i, 'harness-run');
+  if (after !== -1 && tokens[after] === 'start') return 'baco harness-run start';
   return null;
+}
+
+// When tokens[i] runs the engine (`baco`, `baco.mjs`, `node .../baco.mjs` or a variable such as
+// `$B`) with the command `name`, the index of the word after `name`; otherwise -1.
+function engineCommandEnd(tokens, i, name) {
+  const prog = tokens[i] ?? '';
+  if (basename(prog) === 'node') return /baco\.mjs$/.test(tokens[i + 1] ?? '') && tokens[i + 2] === name ? i + 3 : -1;
+  return (basename(prog) === 'baco' || basename(prog) === 'baco.mjs' || prog.startsWith('$')) && tokens[i + 1] === name ? i + 2 : -1;
 }
 
 function isSimpleCd(segment) {
@@ -212,16 +225,16 @@ export function findChainedHarness(command) {
   return harnessName;
 }
 
-// True when a segment runs `baco harness-answer` (the engine called as `baco`, `node .../baco.mjs` or
-// through a variable such as `$B`): the word `harness-answer` right after the program word.
+// True when a segment runs `baco harness-answer` or `baco harness-run wait` (the engine called as
+// `baco`, `node .../baco.mjs` or through a variable such as `$B`): the command word right after the
+// program word. Both print what to do next (the conversations to conclude, a spent account, a resume).
 function runsHarnessAnswer(segment) {
   const tokens = tokenizeSegment(segment);
   let i = 0;
   while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
-  const prog = tokens[i] ?? '';
-  const next = prog === 'node' ? 2 : 1;
-  const engine = prog === 'node' ? /baco\.mjs$/.test(tokens[i + 1] ?? '') : (basename(prog) === 'baco' || basename(prog) === 'baco.mjs' || prog.startsWith('$'));
-  return engine && tokens[i + next] === 'harness-answer';
+  if (engineCommandEnd(tokens, i, 'harness-answer') !== -1) return true;
+  const after = engineCommandEnd(tokens, i, 'harness-run');
+  return after !== -1 && tokens[after] === 'wait';
 }
 
 // Redirections that hide stdout: `>`, `>>`, `1>`, `&>`, `>|` (with or without the file glued on);
@@ -234,10 +247,10 @@ function hidesStdout(segment) {
   return /\s(?:1|&)?>/.test(text);
 }
 
-// True when `baco harness-answer` runs with its output piped into another command or its stdout
-// redirected away from the conductor.
+// True when `baco harness-answer` or `baco harness-run wait` runs with its output piped into another
+// command or its stdout redirected away from the conductor.
 export function findFilteredHarnessAnswer(command) {
-  if (!command || !command.includes('harness-answer')) return false;
+  if (!command || !/harness-(?:answer|run)/.test(command)) return false;
   const { segments, operators } = splitShellSegments(command);
   for (let i = 0; i < segments.length; i++) {
     if (!runsHarnessAnswer(segments[i])) continue;
@@ -294,7 +307,7 @@ const cardProneReason = (run, prog, mode) => `BACO, execução autônoma (${run.
 
 const rmVariableReason = (run) => `BACO, execução autônoma (${run.id}): "rm" com variável no alvo cai numa trava do Claude Code que pede o ok de uma pessoa em qualquer modo, Bypass inclusive (uma variável vazia viraria "rm -rf /"), e sem ninguém olhando o pedido expira e o comando é recusado. Para tirar a pasta de uma tarefa juntada, use "baco worktree-remove <pasta>": ele apaga só os arquivos vazios conhecidos e roda "git worktree remove" sem forçar. Para outro arquivo, escreva o caminho por extenso, sem variável.${handoffStatusNote(run)}`;
 
-const filteredAnswerReason ='BACO: rode o "baco harness-answer" sozinho e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas dele dizem o que fazer em seguida: na Ratoeira, qual conversa concluir com o link pronto; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
+const filteredAnswerReason ='BACO: rode o "baco harness-answer" e o "baco harness-run wait" sozinhos e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas deles dizem o que fazer em seguida: na Ratoeira, quais conversas concluir com os links prontos; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
 
 function escapeRegExp(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');

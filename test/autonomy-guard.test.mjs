@@ -549,6 +549,28 @@ test('harness-answer with its output filtered or redirected is denied; plain, wi
   assert.deepEqual(json(runAgy(runCmd(allowed[0]), tmp())), { decision: 'allow' });
 });
 
+// `baco harness-run wait` prints the same kind of next steps (the conversations to conclude, an
+// account switched, a resume), and `start` starts an AI call: wait is never filtered, start runs alone.
+test('harness-run: wait with its output filtered is denied; start chained with anything is denied; both alone are allowed', async () => {
+  const repo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' }));
+  const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
+  for (const cmd of [`${B} harness-run wait | tail -5`, `${B} harness-run wait --max 540 2>&1 | grep concluir`, `$B harness-run wait > .baco/logs/w.txt`]) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /harness-run wait/);
+  }
+  for (const cmd of [`${B} harness-run start --calls .baco/logs/c.json && ${B} harness-run wait`, `${B} harness-run start --harness antigravity --prompt "x" ; echo ok`]) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /sozinha/);
+  }
+  for (const cmd of [
+    `${B} harness-run wait`, `${B} harness-run wait --max 540 --de pessoa%40example.com 2>&1`, `${B} harness-run wait --json`,
+    `${B} harness-run start --harness antigravity --agent task-reviewer --model m --prompt "a | b && c" --answer .baco/logs/r.md`,
+    `${B} harness-run start --calls .baco/logs/c.json`, `ls .baco/logs/harness-run | head -3`,
+  ]) assert.equal(run(bash(repo, cmd, OTHER), tmp()).stdout, '', cmd);
+});
+
 // A conversation opened by another one in the Ratoeira starts in auto mode, not in the bypass of the
 // conversation that opened it. In one real overnight run an `ssh ... sudo` on a staging server became
 // a permission card and the delivery waited 2h13 for it; a loop with `rm "$W/$f"` tripped Claude
