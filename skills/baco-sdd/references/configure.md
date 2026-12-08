@@ -45,6 +45,8 @@ The questions for the missing keys go in these words:
 
 If the user declines, go on with the defaults and do not ask again in that session. With a yes, ask only those questions and add only those keys, keeping every other line of the file as it is.
 
+Question 8B ("Question 8B", below) has no key in `.baco/config.yaml`, so it never brings this offer on its own: add it to the questions offered here when the host has something to switch off and the project's `.claude/settings.local.json` has neither `disableClaudeAiConnectors` nor `deniedMcpServers` (Codex as conductor: `.codex/config.toml` without `[skills]`). The person can also ask for it at any time, in words such as "a conversa já começa grande" or "desliga o que o projeto não usa"; then ask only 8B, on `baco/configuracao`.
+
 When `review.pr` is missing, also say once, as a statement, whether they answered or declined (the PR review is the default either way):
 
 > Uma mudança desta versão: durante a construção, eu envio a linha de trabalho da entrega para o GitHub e abro o pedido de junção (PR) como rascunho, sem perguntar, para a revisão de fora. O pedido de junção é a página do GitHub em que a entrega espera para entrar no código principal; como rascunho, ele não junta nada.
@@ -75,12 +77,43 @@ Each question is a bold heading with its number (for example **9. AI tools**), f
 | 3, 4 | Branch roles; protected branches | [configure-questions.md](configure-questions.md) |
 | 5, 6, 6B | Parallelism; gates; pending manual scenarios | [configure-questions.md](configure-questions.md) |
 | 7, 7B | Test commands per layer; start the app | [configure-questions.md](configure-questions.md) |
-| 8 | Conversation size | [configure-questions-tools.md](configure-questions-tools.md) |
+| 8, 8B | Conversation size; lean start of the conversation (integrations this project does not use, switched off only here) | [configure-questions-tools.md](configure-questions-tools.md); 8B in this file, "Question 8B" below |
 | 9 | AI tools: Claude Code's sandbox, other tools and their levels, an implementer's sandbox, the suggested split when Codex is available, the tool check | [configure-questions-tools.md](configure-questions-tools.md) |
 | 10 | Review of the delivery's PR | [configure-questions-tools.md](configure-questions-tools.md) |
 | 11, 12, 12B | AI level per task type; external review rounds; reviews of a task | [configure-questions-tools.md](configure-questions-tools.md) |
 | 13, 14 | How the plan splits the tasks; who does each role, and the reserves | [ambientes.md](ambientes.md), section 9 |
 | 15 to 26 | Risk criterion; size of a delivery and frozen specs; review focus and final rounds; screen tests per task, full battery in CI and CI minutes; where a delivery ends and the merge without asking; specialist scenarios; whether the system uses AI | [configure-questions-delivery.md](configure-questions-delivery.md) |
+
+## Question 8B
+
+**8B. Lean start of the conversation** (no `.baco/config.yaml` key; asked right after question 8, only in the host that runs this conversation and only when that host has something to switch off, as below)
+
+Every conversation starts with part of its context already taken, before the first request: the host's instructions, the names of every tool and the notes of every MCP server (an integration that connects the AI to another service), and the list of skills. Each step reads all of it again. Measured on a real delivery with a Claude Code conductor: about 76000 tokens at the first response of every conductor conversation, more than a third of all its tokens; the MCP servers and claude.ai connectors the project did not use were about 15000 of them, and switching them off while keeping the host's server and a documentation server took about 12600 tokens off every step.
+
+**Claude Code.** Ask when this conversation's own tool list shows MCP servers, claude.ai connectors or plugins enabled by the person that this project does not use: the server names come from the tool names (`mcp__<server>__<tool>`) and from the server notes; the person's plugins from `enabledPlugins` in their `settings.json` (in `CLAUDE_CONFIG_DIR` when it is set, otherwise `~/.claude/`). Nothing to switch off: skip the question. With the person's ok, the answer writes these keys into `.claude/settings.local.json` (not versioned; keep what the file has), on `baco/configuracao` with the execution rules (step 7 of "Write the file"): `disableClaudeAiConnectors: true` when the project uses none of the claude.ai connectors (all of them go off in this project; there is no per-connector choice); `deniedMcpServers`, one `{"serverName": "<name>"}` per server the person agreed to switch off here; `enabledPlugins`, with `"<plugin>@<marketplace>": false` for a plugin the person enabled and this project does not use.
+
+Never switch off: the host's own server (in the Ratoeira, `ratoeira`: it opens, hands back and concludes conversations), a server the project's tracker, tests or app use, a server the person names, the BACO plugin (never `baco`) and a plugin or setting managed by the organization. Leave the skill listing and the instruction files alone: the listing has a fixed share of the context window (about 6000 tokens measured), and switching skills off with `skillOverrides` only lets the other descriptions grow back to it (measured), while a smaller `skillListingBudgetFraction` cut BACO's own description (measured); `claudeMdExcludes` would drop the person's own rules, and `--bare` skips the instruction files and plugins and needs an API key. The keys apply from the next conversation: in it, check that the switched-off servers no longer show in the tool list and say the result in one line.
+
+**Antigravity.** Skip the question there: a server of the person's global `mcp_config.json` cannot be switched off for one workspace (a workspace's `.agents/mcp_config.json` only adds servers, and `/mcp` or `antigravity mcp disable` change the global file, so every project), and no `--settings` key for it is documented. Its start was also smaller (about 24000 tokens for a one-line prompt on the machine where Claude Code started at about 68000), and `--disable-slash-commands` changed nothing. This is a pending host request: a per-workspace way to switch off a global MCP server.
+
+**Codex.** As a role (`codex exec`), its MCP tools already load on demand (eight servers switched off saved about 200 tokens), and its skill catalog is the large piece (about 7000 tokens): every BACO Codex call carries `-c skills.max_context_tokens=2500` ([ambientes.md](ambientes.md), section 5), which keeps every skill name with shorter descriptions and changes nothing outside that call (measured: about 3800 tokens less per turn). When Codex is the conductor, ask the same question; the answer writes `[skills] max_context_tokens = 2500` and, per server agreed, `[mcp_servers.<name>] enabled = false` into the project's `.codex/config.toml`, which Codex reads only in a trusted project ([ambientes.md](ambientes.md), section 5, "Check before relying on it"), and adds that file to `.gitignore`: it describes this person's machine, and the task folders carry only `.codex/rules/baco.rules`.
+
+> Pergunta [N] de [total] · Começo da conversa
+>
+> O que é: toda conversa comigo já começa com uma parte do contexto ocupada antes do seu primeiro pedido: as minhas instruções, os nomes de todas as ferramentas e as notas de cada integração, que liga a IA a outro serviço (aqui: [as integrações detectadas, por exemplo os conectores do claude.ai e os servidores X e Y]). Cada passo lê tudo isso de novo.
+>
+> Por que importa: numa entrega real, esse começo fixo foi mais de um terço de todos os tokens da conversa condutora, e as integrações que o projeto não usava eram uns 15 mil tokens dele, lidos a cada passo. Desligar o que este projeto não usa deixa cada passo mais barato.
+>
+> Opções:
+> (a) desligar só neste projeto: [o que eu desligo]. Ficam ligados [o servidor da Ratoeira, que abre e encerra as conversas, e o que o projeto usa]. Vale para toda conversa do Claude Code nesta pasta, também as suas fora do BACO; as outras pastas e as suas configurações não mudam. Para voltar, é só pedir.
+> (b) escolher um por um: eu mostro a lista e você diz o que fica ligado neste projeto.
+> (c) deixar como está: nada muda, e cada passo continua lendo todas as integrações.
+>
+> Minha recomendação: [(a), porque nenhum desses serviços aparece no projeto / (b), porque o projeto usa X e talvez você use Y aqui].
+>
+> Padrão: (c) deixar como está.
+
+(a) or the list agreed in (b) -> the keys above, written only after the person sees the final list; (c) or "pode ser o padrão" writes nothing. When the host is Codex as conductor, say "do Codex" instead of "do Claude Code" in option (a).
 
 ## Write the file
 
@@ -92,7 +125,7 @@ Each question is a bold heading with its number (for example **9. AI tools**), f
 4. Use spaces only (no tabs), `on`/`off` for gates, comments with `#`. Replace the template's example test commands with the confirmed ones; delete example layers the project lacks.
 5. Add `.baco/junit/`, `.baco/logs/` and `.baco/local.env` to `.gitignore` (create the file if needed): test reports and the full test output that `baco run-tests` writes to `.baco/logs/` are regenerated by every run, and machine settings are never committed.
 6. Save as `.baco/config.yaml`, creating `.baco/` if needed, on `baco/configuracao` from step 0.
-7. Write the execution rules (next section), still on `baco/configuracao`. Then commit `.baco/config.yaml`, `.gitignore` and, when Codex is in `harnesses`, `.codex/rules/baco.rules` there, and, when Antigravity is, `.baco/antigravity/leitura.json` (`.claude/settings.local.json` is not versioned), and bring the setup into the integration branch: `git switch <integration>` and `git merge --no-ff baco/configuracao` (moving onto the integration branch asks the person, as the rules say), then `git branch -d baco/configuracao`. Writing straight to a protected branch is a project decision: if the person wants it, ask where to save the change.
+7. Write the execution rules (next section), still on `baco/configuracao`, and, in the same `.claude/settings.local.json` (Claude Code) or `.codex/config.toml` (Codex as conductor, added to `.gitignore`), the lean-start keys of question 8B when the person agreed to them. Then commit `.baco/config.yaml`, `.gitignore` and, when Codex is in `harnesses`, `.codex/rules/baco.rules` there, and, when Antigravity is, `.baco/antigravity/leitura.json` (`.claude/settings.local.json` is not versioned), and bring the setup into the integration branch: `git switch <integration>` and `git merge --no-ff baco/configuracao` (moving onto the integration branch asks the person, as the rules say), then `git branch -d baco/configuracao`. Writing straight to a protected branch is a project decision: if the person wants it, ask where to save the change.
 
 ## Execution rules (permissions and blocks)
 
@@ -175,6 +208,7 @@ Then close with this summary, in everyday words, one short line per subject, say
 > Ritmo: até [número] tarefas ao mesmo tempo; eu paro para você aprovar em [paradas ligadas, em palavras simples].
 > Testes: [cada tipo de teste com o comando completo e o rápido, e se eu já conferi que rodam]; [o comando que liga o sistema é X / a fase de arquitetura vai criar o comando que liga o sistema].
 > Conversa: a partir de [número] mil tokens, em qualquer fase, eu troco sozinho para uma conversa nova [na Ratoeira, abrindo ela eu mesmo / fora da Ratoeira, deixando o pedido pronto para colar e seguindo nesta].
+> Começo da conversa: [neste projeto desliguei X e Y, que ele não usa, e isso vale a partir da próxima conversa / ficou como estava].
 > Entregas: no máximo [número] tarefas e [número] critérios; [as specs ficam congeladas depois do plano / as specs podem mudar no meio]; terminam na linha [integração / principal], [e eu pergunto antes de cada junção / e junto sozinho quando tudo estiver conferido, menos na principal].
 > Revisões: [o critério de risco e o que procuram, se você definiu]; revisão final em até [número] rodadas.
 > Testes: [a bateria completa roda no CI a cada junção / só quando você disparar]; [testes de tela nos outros navegadores em cada tarefa / só no fim]; [testes que ficam com um especialista, se houver].
