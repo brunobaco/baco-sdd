@@ -73,3 +73,18 @@ Per host:
 | Antigravity | not documented | Its documentation covers parallel subagents and background tasks, not several tool calls in one step. Try them in one response; if the host runs one call per step, put the independent short commands of the step in one terminal command, each with its own output (engine, `git`, `date`; never a call to another AI tool, which stays alone, and never a command that matches an `ask` rule), and make the `progresso.md` note one edit. |
 
 A host not in this table: use the Antigravity fallback until it is checked.
+
+### Waiting without polling
+
+This applies whenever you wait for something that takes minutes: a test run, CI, a build, a call to another AI tool. Wait in the foreground with one blocking call of up to 9 minutes that returns when the thing ends, repeated while it has not ended; never with a loop of check, sleep and check again in separate responses (each check is a response that re-reads the whole context, and in one measured delivery such loops took 57 responses, 8% of the run), and never with a watch you leave in the background (its report wakes a concluded conversation, section 3, and in the Ratoeira a turn ended while it runs loses it).
+
+- Tests and builds: `baco run-tests` (or the build command) in the foreground, with the host's command timeout above the run's expected time.
+- CI: `baco ci-wait`, as [delivery.md](delivery.md), section 5, step 3 says (the one CI rule): `--pr <number>` after a push, `--run <id>` after `gh run rerun`. It prints one line and, on a failure, saves the failed log to `.baco/logs/ci-failed-<id>.log` for ci-triage. Not `gh run watch` or `gh pr checks --watch`: outside a terminal they print the whole table again on every refresh, into your context.
+- Another AI tool: `baco harness-run wait` ([ambientes.md](ambientes.md), section 5).
+- A subagent: its result comes back by itself; do not check on it.
+
+When a blocking call reaches its limit (`ci-wait` or `harness-run wait` exits 2, or the host ends the command), do the independent work you have, then make one new blocking call of the same kind. Never `sleep`, `until`, `watch`, or `gh run view` repeated by hand, and never read the output file of a command the host moved to the background to see whether it ended.
+
+Per host:
+- Claude Code: the Bash tool accepts a `timeout` of up to 600000 ms (10 minutes); give each blocking call one above its own limit (600000 for `ci-wait` and `harness-run wait` at the default 540 s). Do not start a wait with `run_in_background`. A test run that passes the 10 minutes is moved to the background by the host, which sends a notice when it ends: go on with other work and do not end the turn while it runs; before a conversation switch, section 3, "Nothing left running in the background".
+- Antigravity CLI and Codex: no notice when a background command ends, so every wait is a foreground call with the timeout of the host's terminal tool. When that limit is under 9 minutes, pass `--max` below it to `ci-wait` and `harness-run wait`. A command the host stops or leaves running when its limit passes is awaited with one call of the host's own wait for that command, at its longest duration, not a series of short checks. Not checked live with Codex conducting.

@@ -1253,3 +1253,48 @@ test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape
     assert.ok(ref('delivery.md').includes(p), `delivery.md: "${p}" missing`);
   }
 });
+
+test('waiting is one blocking call per wait, never a polling loop, in every host', () => {
+  assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, never a polling loop'), 'SKILL.md: waiting rule');
+  const dispatch = ref('dispatch.md');
+  for (const p of ['### Waiting without polling', 'never with a loop of check, sleep and check again in separate responses',
+    'never with a watch you leave in the background', 'section 5, step 3 says (the one CI rule)', '`baco harness-run wait`',
+    'Not `gh run watch` or `gh pr checks --watch`', 'make one new blocking call of the same kind',
+    'never read the output file of a command the host moved to the background',
+    'Claude Code: the Bash tool accepts a `timeout` of up to 600000 ms', 'Do not start a wait with `run_in_background`',
+    'Antigravity CLI and Codex: no notice when a background command ends', 'pass `--max` below it']) {
+    assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
+  }
+  assert.ok(!/[–—]/.test(dispatch), 'dispatch.md: no em or en dash');
+  for (const name of ['delivery.md', 'implementation.md', 'ambientes.md']) {
+    assert.ok(ref(name).includes('"Waiting without polling"'), `${name}: points to the waiting rule`);
+  }
+  // One CI rule, in delivery.md step 3: foreground ci-wait stretches of up to 9 minutes, never a background watch.
+  const delivery = ref('delivery.md');
+  for (const p of ['one `baco ci-wait --pr <number>` call of up to 9 minutes', 'repeated while it exits 2', 'Never a background watch',
+    'where `gh pr checks --watch` prints the whole table again on every refresh outside a terminal']) {
+    assert.ok(delivery.includes(p), `delivery.md: "${p}" missing`);
+  }
+  assert.ok(ref('review.md').includes('section 5, step 3 says (`baco ci-wait --pr <number>` in the foreground'), 'review.md: points to the one CI rule');
+  for (const name of ['delivery.md', 'review.md']) {
+    assert.ok(!/one `gh pr checks <number> --watch` call|start one background wait or check once/.test(ref(name)), `${name}: old CI wait advice left`);
+  }
+});
+
+test('a flaky test is defined by at most two re-runs, and a second flaky blocks the merge', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['**Unstable (flaky) failure.**', 'Re-run only the failed tests on the same code, at most twice',
+    'Fails again in a re-run: a real failure', 'never merge it', 'Fails once, then passes in both re-runs: flaky',
+    'the failure signature', 'the run links or log paths of the failure and of both re-runs', 'name it in the end summary',
+    'The same test flaky a second time in the same delivery', 'it blocks the merge until it is fixed or the person accepts it explicitly',
+    '`baco ci-wait --run <run-id>`', '`failed_again`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  const delivery = ref('delivery.md');
+  assert.ok(delivery.includes('at most twice: `gh run rerun <run-id> --failed`, then `baco ci-wait --run <run-id>`'), 'delivery.md: CI re-runs counted');
+  assert.ok(delivery.includes('at most two re-runs of only those tests'), 'delivery.md: battery re-runs counted');
+  const triage = ref('roles/ci-triage.md');
+  assert.ok(triage.includes('at most two re-runs of only what failed'), 'ci-triage: re-run count');
+  assert.ok(triage.includes('a test that failed again in a re-run is never `instável`'), 'ci-triage: failing again is real');
+  for (const text of [impl, delivery, triage]) assert.ok(!/"Unstable failure"/.test(text), 'old section name left');
+});
