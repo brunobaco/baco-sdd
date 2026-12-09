@@ -1366,3 +1366,31 @@ Object.assign(messages.en, {
   'hrun.conclude': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action. Links: {links}',
   'hrun.conclude_de': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action, completing each de= with the de= of your own link (the (esta) row of conversa listar ativas). Links: {links}',
 });
+
+// ci-wait: one blocking call per CI wait, with one short line back.
+Object.assign(messages['pt-BR'], {
+  'cmd.ci-wait.summary': 'Espera o CI de uma execução ou de um PR terminar numa chamada só e salva o log das falhas',
+  'ci.usage': 'Uso: {usage}',
+  'ci.passed': '{target}: o CI terminou e passou ({n} verificação(ões), {seconds} s de espera).',
+  'ci.failed': '{target}: o CI terminou com falha em {checks}.',
+  'ci.log_saved': 'Log das falhas da execução {run} salvo em {path} ({lines} linhas): passe esse caminho para a triagem de CI, sem ler o log aqui.',
+  'ci.log_unavailable': 'Não consegui salvar o log das falhas da execução {run}: {error}.',
+  'ci.waiting': '{target}: o CI ainda não terminou em {max} s ({pending} verificação(ões) rodando). Rode baco ci-wait de novo, uma vez, sem conferir à mão no meio.',
+  'ci.no_checks': '{target}: nenhuma verificação apareceu em {max} s (o CI não roda em PR rascunho nem antes de o GitHub receber o envio). Rode baco ci-wait de novo depois de conferir isso.',
+  'ci.head_differs': '{target}: o GitHub ainda mostra o commit {seen}, não {head}, depois de {max} s. Confira se o envio foi feito, ou passe --head com o commit que deve ser esperado.',
+  'ci.no_gh': 'Não encontrei o programa {bin}: instale o GitHub CLI (gh) e entre na conta com gh auth login.',
+  'ci.gh_error': 'O gh falhou {n} vezes seguidas: {error}.',
+});
+Object.assign(messages.en, {
+  'cmd.ci-wait.summary': 'Wait for a CI run or a PR\'s checks to end in one call and save the failed log',
+  'ci.usage': 'Usage: {usage}',
+  'ci.passed': '{target}: CI ended and passed ({n} check(s), {seconds} s of waiting).',
+  'ci.failed': '{target}: CI ended with a failure in {checks}.',
+  'ci.log_saved': 'Failed log of run {run} saved in {path} ({lines} lines): give that path to the CI triage, without reading the log here.',
+  'ci.log_unavailable': 'Could not save the failed log of run {run}: {error}.',
+  'ci.waiting': '{target}: CI has not ended in {max} s ({pending} check(s) running). Run baco ci-wait again, once, without checking by hand in between.',
+  'ci.no_checks': '{target}: no check appeared in {max} s (CI does not run on a draft PR, nor before GitHub receives the push). Run baco ci-wait again after checking that.',
+  'ci.head_differs': '{target}: GitHub still shows commit {seen}, not {head}, after {max} s. Check that the push was made, or pass --head with the commit to wait for.',
+  'ci.no_gh': 'Could not find the program {bin}: install the GitHub CLI (gh) and sign in with gh auth login.',
+  'ci.gh_error': 'gh failed {n} times in a row: {error}.',
+});
