@@ -26,6 +26,7 @@ Em onze entregas reais medidas, o condutor ficou com quase metade de todos os to
 - Retomada por trecho: a conversa que retoma uma execução lê o `progresso.md` e as referências por seção (Retomada, instruções da pessoa, a tarefa em curso), nunca inteiros. Numa entrega real, cada troca de conversa custava de 40 a 70 mil tokens em leituras inteiras, pagos de novo em cada resposta seguinte.
 - Tarefa que precisa de uma ferramenta MCP vai para um subagente ou para a ferramenta que tem o MCP, para a saída dele não ficar no contexto do condutor; sem acesso, o condutor faz e guarda só um resultado curto.
 - Resumo do fim da entrega com estrutura fixa e linguagem simples: o que foi entregue, onde está, o que espera a pessoa, o que o agente decidiu e ela pode querer mudar, pendências e custo.
+- Pedido de aprovação do plano curto, em quatro partes: o que a entrega faz, quantas tarefas e onde para, as decisões que só a pessoa toma (critérios fora da entrega, teste marcado a liberar, parada humana, revisão menos independente) e a pergunta. Veredito, tabelas, estimativas, arquivos consultados e saída do motor ficam no `plano.md`. Um "pode seguir até o fim" dado antes de o plano existir não substitui a aprovação.
 - Na Ratoeira, a pergunta 8 não propõe mais `autoCompactWindow: 400000`: o portal já usa 1 milhão quando o valor não existe.
 - CI que reinicia sem commit do condutor: conferir primeiro se o ambiente fez um envio automático antes de tratar como falha.
 
