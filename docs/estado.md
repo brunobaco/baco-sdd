@@ -1,6 +1,6 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-08.
+Atualizado em 2026-12-09.
 
 ## Pronto
 
