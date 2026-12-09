@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { appendCost, agentRuns, writeMeasured, usage as costUsage } from '../skills/baco-sdd/scripts/commands/cost.mjs';
@@ -21,13 +21,13 @@ const base = ['--agent', 'impl', '--effort', 'medium'];
 test('add x4 then summary aggregates by phase/model and counts unknown tokens', async () => {
   const dir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
   const add = (...a) => call(dir, 'cost', 'add', 'ENT-001', ...base, ...a);
-  assert.equal((await add('--phase', '6', '--model', 'sonnet', '--turns', '3', '--tokens', '1000', '--seconds', '60')).code, 0);
+  assert.equal((await add('--phase', '6', '--model', 'sonnet', '--turns', '3', '--tokens', '1000', '--seconds', '60', '--note', 'T-001 rodada 1')).code, 0);
   assert.equal((await add('--phase', '6', '--model', 'sonnet', '--tokens', '500', '--note', 'a | b')).code, 0);
-  assert.equal((await add('--phase', '7', '--model', 'opus', '--tokens', '200')).code, 0);
-  assert.equal((await add('--phase', '7', '--model', 'sonnet', '--tokens', '—')).code, 0);
+  assert.equal((await add('--phase', '7', '--model', 'opus', '--tokens', '200', '--note', 'revisão final')).code, 0);
+  assert.equal((await add('--phase', '7', '--model', 'sonnet', '--tokens', '—', '--note', 'simplificação')).code, 0);
   const md = readFileSync(join(dir, ENT, 'custo.md'), 'utf8');
   assert.match(md, /^# Custo \| ENT-001\n/);
-  assert.match(md, /\| \d{4}-\d{2}-\d{2} \d{2}:\d{2} \| 6 \| impl \| sonnet \| medium \| 3 \| 1000 \| 60 \|  \|/);
+  assert.match(md, /\| \d{4}-\d{2}-\d{2} \d{2}:\d{2} \| 6 \| impl \| sonnet \| medium \| 3 \| 1000 \| 60 \| T-001 rodada 1 \|/);
   assert.match(md, /a \\\| b/);
   const r = await call(dir, 'cost', 'summary', 'ENT-001', '--json');
   const s = JSON.parse(r.stdout);
@@ -52,29 +52,46 @@ test('appendCost keeps existing bytes and uses injected timestamp', () => {
 
 test('usage errors exit 64', async () => {
   const dir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
-  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--model', 'x')).code, 64);
+  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--model', 'x', '--note', 'n')).code, 64);
   for (const bad of ['-1', '1.5', 'abc']) {
-    assert.equal((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x', '--turns', bad)).code, 64, bad);
+    assert.equal((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x', '--note', 'n', '--turns', bad)).code, 64, bad);
   }
-  assert.equal((await call(dir, 'cost', 'add', 'nope', ...base, '--phase', '6', '--model', 'x')).code, 64);
-  assert.equal((await call(dir, 'cost', 'add', 'ENT-009', ...base, '--phase', '6', '--model', 'x')).code, 65);
+  assert.equal((await call(dir, 'cost', 'add', 'nope', ...base, '--phase', '6', '--model', 'x', '--note', 'n')).code, 64);
+  assert.equal((await call(dir, 'cost', 'add', 'ENT-009', ...base, '--phase', '6', '--model', 'x', '--note', 'n')).code, 65);
   assert.equal((await call(dir, 'cost', 'summary', 'ENT-001')).code, 65);
+});
+
+test('add requires --note: without it, or empty, exit 64 with a message that says what to write, and no row', async () => {
+  const dir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
+  for (const extra of [[], ['--note', ''], ['--note', '   ']]) {
+    const r = await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x', ...extra);
+    assert.equal(r.code, 64, JSON.stringify(extra));
+    assert.match(r.stderr + r.stdout, /--note/);
+    assert.match(r.stderr + r.stdout, /descri/i);
+  }
+  assert.equal(existsSync(join(dir, ENT, 'custo.md')), false, 'nothing written');
+  const enDir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n', '.baco/config.yaml': 'language: en\n' });
+  const en = await call(enDir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x');
+  assert.equal(en.code, 64);
+  assert.match(en.stderr + en.stdout, /--note/);
+  assert.match(en.stderr + en.stdout, /short description/);
+  assert.match(costUsage, /--effort <e> --note <texto> \[--harness <h>\]/);
 });
 
 test('--harness: a new ledger gets a Harness column; old calls still work and leave it unknown', async () => {
   const dir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
   const add = (...a) => call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '7', ...a);
-  assert.equal((await add('--model', 'modelo-x', '--harness', 'codex', '--tokens', '10')).code, 0);
-  assert.equal((await add('--model', 'opus')).code, 0);
+  assert.equal((await add('--model', 'modelo-x', '--harness', 'codex', '--tokens', '10', '--note', 'PR')).code, 0);
+  assert.equal((await add('--model', 'opus', '--note', 'final')).code, 0);
   const md = readFileSync(join(dir, ENT, 'custo.md'), 'utf8');
   assert.match(md, /\| Data\/hora \| Fase \| Agente \| Modelo \| Esforço \| Turnos \| Tokens \| Segundos \| Nota \| Harness \|/);
-  assert.match(md, /\| 7 \| impl \| modelo-x \| medium \| — \| 10 \| — \|  \| codex \|/);
-  assert.match(md, /\| 7 \| impl \| opus \| medium \| — \| — \| — \|  \| — \|/);
+  assert.match(md, /\| 7 \| impl \| modelo-x \| medium \| — \| 10 \| — \| PR \| codex \|/);
+  assert.match(md, /\| 7 \| impl \| opus \| medium \| — \| — \| — \| final \| — \|/);
   const s = JSON.parse((await call(dir, 'cost', 'summary', 'ENT-001', '--json')).stdout);
   assert.equal(s.total.runs, 2);
   assert.equal(s.byHarness.codex.runs, 1);
   assert.equal(s.byHarness['—'].runs, 1);
-  assert.equal((await add('--model', 'x', '--harness', '')).code, 64);
+  assert.equal((await add('--model', 'x', '--harness', '', '--note', 'n')).code, 64);
 });
 
 test('--harness on a ledger written before the column: the row keeps 9 cells and the harness goes into the note', async () => {
@@ -165,12 +182,12 @@ test('cost history: no delivery measured yet exits 1 with a hint; a ratio withou
 
 test('add says so when it creates custo.md, and only then', async () => {
   const dir = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
-  const first = await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x');
+  const first = await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x', '--note', 'n');
   assert.equal(first.code, 0);
   assert.match(first.stdout, /Arquivo .*custo\.md criado\./);
-  const second = await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x');
+  const second = await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '6', '--model', 'x', '--note', 'n');
   assert.doesNotMatch(second.stdout, /criado/);
-  const json = JSON.parse((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '7', '--model', 'x', '--json')).stdout);
+  const json = JSON.parse((await call(dir, 'cost', 'add', 'ENT-001', ...base, '--phase', '7', '--model', 'x', '--note', 'n', '--json')).stdout);
   assert.equal(json.created, undefined);
 });
 

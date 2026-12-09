@@ -420,6 +420,10 @@ test('harness-run: the cost row is recorded when the call names its delivery', a
   assert.match(custo, /T-001 rodada 1/);
   assert.match(custo, /\| 15 \|/);
   assert.equal((await baco(dir, reader(['--ent', 'ENT-001']))).code, 64, '--ent needs --phase and --effort');
+  // The cost row needs its short description, as `baco cost add --note`.
+  const noNote = await baco(dir, reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto']), { json: false });
+  assert.equal(noNote.code, 64, '--ent needs --note');
+  assert.match(noNote.text, /--note/);
   // The finished call is also an engine event, so baco progress shows it without a hand-written line.
   const events = readFileSync(join(dir, '.baco', 'logs', 'eventos-ENT-001.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const ev = events.find((e) => e.kind === 'harness-answer');
@@ -427,6 +431,26 @@ test('harness-run: the cost row is recorded when the call names its delivery', a
   assert.equal(ev.task, 'T-001');
   assert.equal(ev.detail.outcome, 'written');
   assert.equal(ev.detail.agent, 'task-reviewer');
+});
+
+test('harness-run: a call started before --note was required still gets a described cost row', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, reader());
+  await wait(dir);
+  const runs = join(dir, '.baco', 'logs', 'harness-run');
+  const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+  const costFile = join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md');
+  writeFileSync(join(runs, 'antiga.json'), JSON.stringify({
+    id: 'antiga', status: 'running', pid: dead, harness: 'antigravity', tool: 'antigravity', mode: 'reader', agent: 'task-reviewer', model: 'm', effort: 'alto',
+    prompt: 'x', folder: dir, answer: join(dir, '.baco', 'logs', 'a.md'), account: 'padrao', accountEnv: {}, attempt: 1, resumes: 0,
+    raw: join(runs, 'antiga-1.json'), log: join(runs, 'antiga-1.log'), exit: join(runs, 'antiga-1.exit.json'),
+    ent: 'ENT-001', phase: '6', note: null, costFile, usage: { tokens: null, turns: null, seconds: null },
+  }));
+  await wait(dir);
+  const row = readFileSync(costFile, 'utf8').trim().split('\n').at(-1);
+  assert.match(row, /\| task-reviewer \| m \|/);
+  assert.match(row, /task-reviewer em antigravity/);
 });
 
 // The references send the conductor through harness-run on every host, conclude in batch, and keep

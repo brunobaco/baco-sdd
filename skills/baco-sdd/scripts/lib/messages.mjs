@@ -671,6 +671,7 @@ export function t(lang, key, params = {}) {
 Object.assign(messages['pt-BR'], {
   'cost.added': 'Custo registrado: {ent}, fase {phase}, modelo {model}.',
   'cost.bad_number': 'Valor inválido para --{flag}: "{value}" (use um inteiro não negativo).',
+  'cost.note_required': 'Falta --note: uma descrição curta da linha, o que essa execução fez (por exemplo --note "T-003 rodada 2" ou --note "revisão final"). Nada foi gravado.',
   'cost.summary_title': 'Custo da entrega {ent}',
   'cost.by_phase_head': '\n| Fase | Execuções | Turnos | Tokens | Segundos |\n|---|---|---|---|---|',
   'cost.by_model_head': '\n| Modelo | Execuções | Turnos | Tokens | Segundos |\n|---|---|---|---|---|',
@@ -717,6 +718,7 @@ Object.assign(messages['pt-BR'], {
 Object.assign(messages.en, {
   'cost.added': 'Cost recorded: {ent}, phase {phase}, model {model}.',
   'cost.bad_number': 'Invalid value for --{flag}: "{value}" (use a non-negative integer or —).',
+  'cost.note_required': 'Missing --note: a short description of the row, what this run did (for example --note "T-003 round 2" or --note "final review"). Nothing was written.',
   'cost.summary_title': 'Delivery cost {ent}',
   'cost.by_phase_head': '\n| Phase | Runs | Turns | Tokens | Seconds |\n|---|---|---|---|---|',
   'cost.by_model_head': '\n| Model | Runs | Turns | Tokens | Seconds |\n|---|---|---|---|---|',
@@ -949,7 +951,7 @@ Object.assign(messages.en, {
 
 // 1.7.0: answers of AI tools run in non-interactive JSON mode (Antigravity CLI).
 Object.assign(messages['pt-BR'], {
-  'answer.written': 'Resposta gravada em {out} ({chars} caracteres). Uso informado pela ferramenta: {tokens} tokens, {turns} turno(s), {seconds} s; registre com baco cost add ... --tokens {tokens} --seconds {seconds}.',
+  'answer.written': 'Resposta gravada em {out} ({chars} caracteres). Uso informado pela ferramenta: {tokens} tokens, {turns} turno(s), {seconds} s; registre com baco cost add ... --note "<o que rodou>" --tokens {tokens} --seconds {seconds}.',
   'answer.denied_warning': 'Aviso: a ferramenta negou {n} ação(ões) ({actions}) durante o trabalho e ainda assim respondeu; leia a resposta sabendo disso.',
   'answer.denied': 'A ferramenta parou sem responder porque uma ação foi negada ({actions}); nada foi gravado. Retome a mesma conversa ({conversation}) com --conversation e a mensagem de retomada (ambientes.md, seção 5).',
   'answer.failed': 'A ferramenta terminou com o estado {status}{error}; nada foi gravado.',
@@ -959,7 +961,7 @@ Object.assign(messages['pt-BR'], {
 });
 
 Object.assign(messages.en, {
-  'answer.written': 'Answer written to {out} ({chars} characters). Usage reported by the tool: {tokens} tokens, {turns} turn(s), {seconds} s; record it with baco cost add ... --tokens {tokens} --seconds {seconds}.',
+  'answer.written': 'Answer written to {out} ({chars} characters). Usage reported by the tool: {tokens} tokens, {turns} turn(s), {seconds} s; record it with baco cost add ... --note "<what ran>" --tokens {tokens} --seconds {seconds}.',
   'answer.denied_warning': 'Warning: the tool denied {n} action(s) ({actions}) while working and still answered; read the answer knowing that.',
   'answer.denied': 'The tool stopped without answering because an action was denied ({actions}); nothing was written. Resume the same conversation ({conversation}) with --conversation and the resume message (ambientes.md, section 5).',
   'answer.failed': 'The tool ended with status {status}{error}; nothing was written.',

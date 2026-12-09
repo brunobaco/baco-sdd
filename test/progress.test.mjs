@@ -70,7 +70,7 @@ test('events: cost add logs to .baco/logs/eventos-ENT-NNN.jsonl and prints the l
 
 test('events: off while .baco/logs/ is not ignored; the command output stays as it was', async () => {
   const dir = await makeRepo({ '.gitignore': '.worktrees/\n', 'docs/entregas/ENT-001-a/plano.md': '# Plano\n' });
-  const r = await run(['cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'implementer', '--model', 'm', '--effort', 'medio', '--cwd', dir]);
+  const r = await run(['cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'implementer', '--model', 'm', '--effort', 'medio', '--note', 'T-001', '--cwd', dir]);
   assert.equal(r.code, 0, r.out.stderr);
   assert.doesNotMatch(r.out.stdout, /Registrado/);
   assert.equal(existsSync(join(dir, eventLogRel('ENT-001'))), false);

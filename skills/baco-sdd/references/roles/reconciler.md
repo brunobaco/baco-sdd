@@ -30,4 +30,4 @@ Purpose: audit the delivered code against the planned spec version and work out 
 - Never claim a check you did not make; never mark implemented or validated on faith.
 
 ## Output contract
-Return to the conductor: the status table per definition; the divergences (one per item, with a recommendation); the exact `baco catalog set` command per spec; the QA, ADR, plan and lesson deltas; the reconciliation report (with its `detalhe técnico, fora da spec` list); what you could not access. Keep proposto, alterado and verificado apart. The conductor records the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e>`.
+Return to the conductor: the status table per definition; the divergences (one per item, with a recommendation); the exact `baco catalog set` command per spec; the QA, ADR, plan and lesson deltas; the reconciliation report (with its `detalhe técnico, fora da spec` list); what you could not access. Keep proposto, alterado and verificado apart. The conductor records the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e> --note "reconciliação"`.

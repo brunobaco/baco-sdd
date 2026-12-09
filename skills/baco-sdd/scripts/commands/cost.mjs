@@ -7,7 +7,7 @@ import { formatLocal, personZone, wallTime } from '../lib/events.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 
-export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> [--harness <h>] [--turns n] [--tokens n] [--seconds n] [--note s] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity>] [--write [--label <etapa>]] [--json] | baco cost history [--json] [--cwd <dir>]';
+export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity>] [--write [--label <etapa>]] [--json] | baco cost history [--json] [--cwd <dir>]';
 
 const DASH = '—';
 const HARNESS_NAME = { 'claude-code': 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -468,6 +468,8 @@ export async function run(args, ctx) {
     if (!v.phase || !v.agent || !v.model || !v.effort) return bad('cli.usage', { usage });
     const harness = f.harness === undefined ? null : str(f.harness);
     if (f.harness !== undefined && !harness) return bad('cli.usage', { usage });
+    const note = str(f.note);
+    if (!note) return bad('cost.note_required', {});
     const n = {};
     for (const k of ['turns', 'tokens', 'seconds']) {
       const raw = f[k];
@@ -477,7 +479,6 @@ export async function run(args, ctx) {
     }
     const path = resolveFile(ctx, ent);
     const md = existsSync(path) ? readFileSync(path, 'utf8') : null;
-    const note = typeof f.note === 'string' ? f.note : '';
     const now = ctx.now ? ctx.now() : new Date();
     writeFileSync(path, appendCost(md, { ent, timestamp: formatTimestamp(now), ...v, ...n, note, harness }));
     const created = md === null;

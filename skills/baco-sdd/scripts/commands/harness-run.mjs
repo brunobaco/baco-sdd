@@ -17,7 +17,7 @@ import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
-export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> [--note <texto>]] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--json] [--cwd <dir>]';
 
 // One call to another AI tool costs the conductor two responses: `start` (the account, the task
 // folder, the read rules, the call in the background) and `wait` (the answer, a resume, the next
@@ -156,6 +156,8 @@ async function startOne(c, ctx, root) {
   if (v.effort && !Object.hasOwn(EFFORT, v.effort)) return usageError();
   if (v.ent && (!ENT_ID.test(v.ent) || !v.phase || !v.effort)) return usageError();
   if (!v.ent && (v.phase || v.note)) return usageError();
+  // The call writes a cost row: it needs its short description, as `baco cost add --note`.
+  if (v.ent && !v.note) return { code: 64, messages: [{ key: 'cost.note_required', params: {} }] };
   const toolName = harnessTool(ctx.config, v.harness);
   const tool = accountTool(toolName);
   if (!tool) return refuse('hrun.unsupported', { harness: v.harness, tool: toolName });
@@ -372,7 +374,8 @@ async function settle(st, ctx, de) {
   let costRecorded = false;
   if (st.costFile) {
     const md = existsSync(st.costFile) ? readFileSync(st.costFile, 'utf8') : null;
-    const note = [st.note, st.resumes ? `${st.resumes} retomada(s)` : null, outcome === 'written' ? null : outcome].filter(Boolean).join('; ');
+    // A call started before --note was required still gets a described row.
+    const note = [st.note ?? `${st.agent} em ${st.harness}`, st.resumes ? `${st.resumes} retomada(s)` : null, outcome === 'written' ? null : outcome].filter(Boolean).join('; ');
     writeFileSync(st.costFile, appendCost(md, {
       ent: st.ent, timestamp: formatTimestamp(now), phase: st.phase, agent: st.agent, model: st.model, effort: EFFORT[st.effort] ?? st.effort,
       turns: st.usage.turns, tokens: st.usage.tokens, seconds: st.usage.seconds, note, harness: st.harness,

@@ -16,7 +16,7 @@ Run `baco check-branch` before editing. Land it like any change once the work is
 
 ## 2. Audit spec and code
 
-Run the role [reconciler](roles/reconciler.md) on the delivered state (the commit where the delivery landed), with: the spec at the version in the plan header, the plan and its coverage table, the traces, the verdicts, the QA files and evidence, the ADRs, `docs/arquitetura/README.md` and the catalog row (`baco catalog get <CODE>`). It audits and proposes; it edits only files you assign on the RECON branch, and runs no test of its own. Record the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e>`.
+Run the role [reconciler](roles/reconciler.md) on the delivered state (the commit where the delivery landed), with: the spec at the version in the plan header, the plan and its coverage table, the traces, the verdicts, the QA files and evidence, the ADRs, `docs/arquitetura/README.md` and the catalog row (`baco catalog get <CODE>`). It audits and proposes; it edits only files you assign on the RECON branch, and runs no test of its own. Record the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e> --note "reconciliação"`.
 
 For every definition of the cut (RF, RN, RNF, INV, CA) it reports one status with evidence (`file:line`, a test, a trace line):
 - **cumprida**: the code does what the text says, and a test or a verifiable fact shows it;

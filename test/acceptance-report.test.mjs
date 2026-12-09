@@ -597,7 +597,7 @@ test('P4: the report lists which agents ran, from custo.md', async () => {
   assert.equal((await json(dir, '--trace', 'trace-ok.json')).code, 0);
   let md = readFileSync(join(dir, ENT, 'aceite.md'), 'utf8');
   assert.match(md, /## Agentes\n\nOs agentes que trabalharam nesta entrega não foram registrados\./);
-  const add = (agent, model, effort) => main(['cost', 'add', 'ENT-001', '--phase', '6', '--agent', agent, '--model', model, '--effort', effort, '--cwd', dir], capture().io);
+  const add = (agent, model, effort) => main(['cost', 'add', 'ENT-001', '--phase', '6', '--agent', agent, '--model', model, '--effort', effort, '--note', 'T-001', '--cwd', dir], capture().io);
   for (const a of [['task-reviewer', 'sonnet', 'high'], ['implementer', 'opus', 'medium'], ['task-reviewer', 'sonnet', 'high'], ['task-reviewer', 'opus', 'high']]) assert.equal(await add(...a), 0);
   assert.equal((await json(dir, '--trace', 'trace-ok.json')).code, 0);
   md = readFileSync(join(dir, ENT, 'aceite.md'), 'utf8');
@@ -608,7 +608,7 @@ test('P4: the report lists which agents ran, from custo.md', async () => {
 
 test('the agents list names the harness when custo.md records it', async () => {
   const dir = await setup({ [`${ENT}/revisao/veredito-01.md`]: verdictFile('aprovado') });
-  const add = (...extra) => main(['cost', 'add', 'ENT-001', '--phase', '7', '--agent', 'pr-reviewer', '--model', 'modelo-x', '--effort', 'high', ...extra, '--cwd', dir], capture().io);
+  const add = (...extra) => main(['cost', 'add', 'ENT-001', '--phase', '7', '--agent', 'pr-reviewer', '--model', 'modelo-x', '--effort', 'high', '--note', 'PR', ...extra, '--cwd',dir], capture().io);
   assert.equal(await add('--harness', 'codex'), 0);
   assert.equal(await add(), 0);
   assert.equal((await json(dir, '--trace', 'trace-ok.json')).code, 0);

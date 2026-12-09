@@ -265,7 +265,7 @@ test('measure ENT --write: window from the plan start, section replaced on a new
   assert.match(md, /\| entrega \| 2026-03-10 00:00 a \d{4}-\d{2}-\d{2} \d{2}:\d{2} \| claude-code \| modelo-forte \| condutor \| 3 \| 13 \| 3400 \| 150 \| 34 \| 3597 \| 2052 \|/);
   assert.ok(!/s1|s2|msg-|texto qualquer|sessao-ficticia/.test(md), 'no transcript content or ids in the file');
   // A cost row added later goes into the ledger table, above the measured section.
-  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'impl', '--model', 'm', '--effort', 'e', '--harness', 'codex')).code, 0);
+  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'impl', '--model', 'm', '--effort', 'e', '--harness', 'codex', '--note', 'T-001')).code, 0);
   md = readFileSync(file, 'utf8');
   assert.ok(md.indexOf('| 6 | impl |') < md.indexOf('## Medido'), 'ledger row above the measured section');
   // Measuring again replaces the rows of the same stage.
