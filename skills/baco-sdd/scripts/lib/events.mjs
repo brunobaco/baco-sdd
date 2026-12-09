@@ -51,6 +51,24 @@ export function formatLocal(date, zone = null) {
   return { stamp, offset, zone: name, text: `${stamp} (${name ? `${offset}, ${name}` : offset})` };
 }
 
+// The instant of a wall-clock date and time read in `zone` (the rule the engine uses when it writes a
+// local time, as `formatLocal` does). An unknown or missing zone means the process zone.
+export function wallTime(zone, y, mo, d, h = 0, mi = 0, s = 0) {
+  if (!validZone(zone)) return new Date(y, mo - 1, d, h, mi, s).getTime();
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  // Offset of the zone at instant t, in ms (zone wall clock minus UTC).
+  const offset = (t) => {
+    const p = {};
+    for (const x of fmt.formatToParts(new Date(t))) p[x.type] = x.value;
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(t / 1000) * 1000;
+  };
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+  const first = wall - offset(wall);
+  return wall - offset(first);
+}
+
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const ENT_IN = /\b(ENT-\d{3})\b/;
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
