@@ -676,7 +676,9 @@ test('language: a phase is always named to the person by number and plain name',
 // were still running; their end woke it after it concluded, and it read the results and wrote a report.
 test('end of a run: the stop Situação is the last record, and the host memory is never written', () => {
   const impl = ref('implementation.md');
-  for (const p of ['The stop `Situação` (any value other than `rodando`) is the last record of the run', 'Never write to the host\'s own memory', '`## Lições aprendidas` in phase 9', 'Antigravity and Codex have this rule only']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  for (const p of ['The stop `Situação` (any value other than `rodando`) is the last record of the run', 'Never write to the host\'s own memory', '`## Lições aprendidas` in phase 9', 'Antigravity and Codex have this rule only',
+    'it lives outside the project', 'and the next conductors never read it']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  assert.ok(!impl.includes('becomes a permission card'), 'implementation.md: the memory reason is no longer the permission card');
 });
 
 test('conversation size: nothing left running in the background at a switch, and a woken previous conversation does no work', () => {

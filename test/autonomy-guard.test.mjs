@@ -474,6 +474,18 @@ test('Claude Code conductor: the host memory is denied while running and after t
   const ended = json(run(editFile(repo, index), state))?.hookSpecificOutput;
   assert.equal(ended?.permissionDecision, 'deny');
   assert.match(ended.permissionDecisionReason, /Lições aprendidas/);
+  // The true motive: outside the project, seen only by this tool and account, never read by the
+  // other tools or by the next conductors. Not a confirmation card (the Ratoeira allows the write).
+  for (const r of [running.permissionDecisionReason, ended.permissionDecisionReason]) {
+    assert.match(r, /fora do projeto/);
+    assert.match(r, /só esta ferramenta, nesta conta/);
+    assert.match(r, /Antigravity, Codex/);
+    assert.match(r, /próximos condutores/);
+    assert.match(r, /## Pendências/);
+    assert.match(r, /proposta no resumo do fim/);
+    assert.doesNotMatch(r, /confirmação/);
+    assert.doesNotMatch(r, /[–—]/);
+  }
   // Once ended, other paths are the person's business again, and other conversations are never touched.
   assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
   assert.equal(run(editFile(repo, memory, OTHER), state).stdout, '');
