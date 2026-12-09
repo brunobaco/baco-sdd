@@ -118,7 +118,7 @@ test('ci-wait --pr: waits for the PR to show the local head, then for its checks
 });
 
 test('ci-wait --pr: --head names the commit to wait for; a PR with no checks yet keeps waiting', async () => {
-  const r = await ciWait({ 'pr view': [{ out: { headRefOid: 'a'.repeat(40), statusCheckRollup: [] } }] }, ['--pr', '7', '--head', 'a'.repeat(40), '--max', '0']);
+  const r = await ciWait({ 'pr view': [{ out: { headRefOid: 'a'.repeat(40), statusCheckRollup: [] } }] }, ['--pr', '7', '--head', 'A'.repeat(12), '--max', '0']);
   assert.equal(r.code, 2);
   assert.match(r.out.stdout, /nenhuma verificação apareceu/);
   const other = await ciWait({ 'pr view': [{ out: { headRefOid: 'b'.repeat(40), statusCheckRollup: [] } }] }, ['--pr', '7', '--max', '0']);

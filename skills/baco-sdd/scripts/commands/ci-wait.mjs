@@ -51,8 +51,8 @@ function readRun(res, id) {
 function readPr(res, wantHead) {
   const r = parse(res.out);
   if (!r || typeof r !== 'object') return { error: 'resposta do gh sem JSON' };
-  const seen = String(r.headRefOid ?? '');
-  if (wantHead && seen !== wantHead) return { otherHead: seen };
+  const seen = String(r.headRefOid ?? '').toLowerCase();
+  if (wantHead && !seen.startsWith(wantHead)) return { otherHead: seen };
   const checks = [];
   let pending = 0;
   for (const c of Array.isArray(r.statusCheckRollup) ? r.statusCheckRollup : []) {
