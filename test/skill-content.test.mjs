@@ -1230,3 +1230,24 @@ test('lean start of the conversation: question 8B per host, written only with th
   assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only'), 'ambientes.md: Codex read-only call with the skill cap');
   assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<effort> -c skills.max_context_tokens=2500 <sandbox flags>'), 'ambientes.md: Codex implementer call with the skill cap');
 });
+
+test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape, Ratoeira window, auto-push note', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['**Resume reads by section.**', 'then only the rows or section of the task in hand', 'paid again on every later response']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  for (const p of ['**Tasks that need an MCP tool.**', 'never to the conductor itself', 'When no subagent or harness can reach that MCP', 'keeps only a short result in `progresso.md`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  for (const p of ['**Shape of the message.**', '`O que foi entregue`', '`Onde está`', '`O que espera por você`', '`O que decidi e você pode querer mudar`', '`Pendências`', '`Custo`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  assert.ok(ref('delivery.md').includes('"Shape of the message"'), 'delivery.md: closeout points to the fixed shape');
+  const tools = ref('configure-questions-tools.md');
+  for (const p of ['leave `autoCompactWindow` unset', 'Do not propose 400000 there', 'and the environment is not the Ratoeira']) {
+    assert.ok(tools.includes(p), `configure-questions-tools.md: "${p}" missing`);
+  }
+  for (const p of ['**A run that restarts by itself.**', 'check for an automatic push by the environment before treating it as a failure']) {
+    assert.ok(ref('delivery.md').includes(p), `delivery.md: "${p}" missing`);
+  }
+});

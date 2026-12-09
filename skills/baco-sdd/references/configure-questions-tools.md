@@ -10,7 +10,7 @@ Before showing the default, in Claude Code read the `autoCompactWindow` setting 
 
 When the setting exists, propose the smaller of the default 180000 and that effective limit as the value and write it as `handoff_at`: a `handoff_at` above the effective limit is never reached and misleads whoever reads the configuration. When the person's answer is above the effective limit, explain in pt-BR that the Claude Code would summarize the conversation before that and the warning will come at the effective limit anyway, and write the effective limit (or a smaller value they choose).
 
-Suggest a window of 400000 (follow-up after the question, below) when `autoCompactWindow` is missing or smaller than 250000: below that the automatic summary comes before the default 180000 leaves room to finish the step and save the state. The setting belongs to the person's Claude Code, outside the project: write it only with their ok, into `~/.claude/settings.json` (keeping what the file has), and say that it applies from the next conversation.
+In the Ratoeira ([implementation.md](implementation.md), section 10, "Ratoeira", gives the test; the engine has it as `inRatoeira`), skip the follow-up and leave `autoCompactWindow` unset: the portal already injects a window of 1 million tokens when the value is unset, so the automatic summary comes far after `handoff_at`. Do not propose 400000 there (it would bring the summary closer than the portal's own). If the setting exists there, treat it as in any environment. Elsewhere in Claude Code, suggest a window of 400000 (follow-up after the question, below) when `autoCompactWindow` is missing or smaller than 250000: below that the automatic summary comes before the default 180000 leaves room to finish the step and save the state. Antigravity and Codex have no such setting, so there is nothing to ask. The setting belongs to the person's Claude Code, outside the project: write it only with their ok, into `~/.claude/settings.json` (keeping what the file has), and say that it applies from the next conversation.
 
 The context does not start at zero: the host's instructions, tools and skills already take some room before the first question (in some environments close to 130000 tokens). The room for work is the limit minus that starting size, so when the starting size is large the first switch may come early. Say this in one sentence when the person picks a value below the default.
 
@@ -50,7 +50,7 @@ There is no second question: the switch never asks, in any phase (SKILL.md, "Con
 
 > Como funciona a troca: passado esse tamanho, em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar. [Na Ratoeira: eu mesmo abro a conversa nova, com o mesmo título e o próximo número, e encerro esta; você acompanha por lá.] [Fora da Ratoeira: eu não consigo abrir conversa, então deixo pronto o pedido para colar numa conversa nova e sigo trabalhando nesta até você trocar.] A conversa nova continua até o fim da fase e não manda resumo para a anterior.
 
-When `autoCompactWindow` is missing or below 250000, ask this follow-up after the first answer:
+When `autoCompactWindow` is missing or below 250000, and the environment is not the Ratoeira, ask this follow-up after the first answer:
 
 > Pergunta [N] de [total] · Tamanho da conversa (continuação)
 >
