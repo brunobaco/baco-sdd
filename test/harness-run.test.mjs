@@ -321,7 +321,7 @@ test('harness-run: a Codex reviewer runs read-only with -o into the engine\'s fi
     const [call] = calls();
     assert.equal(call.bin, 'codex');
     const o = call.args[call.args.indexOf('-o') + 1];
-    assert.deepEqual(call.args, ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=high', '-s', 'read-only', '-C', dir, '-o', o, 'Leia o pedido']);
+    assert.deepEqual(call.args, ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=high', '-c', 'skills.max_context_tokens=2500', '-s', 'read-only', '-C', dir, '-o', o, 'Leia o pedido']);
     assert.equal(w.data.finished[0].outcome, 'written');
     assert.equal(readFileSync(join(dir, '.baco', 'logs', 'pr.md'), 'utf8'), 'RESPOSTA CODEX Leia o pedido');
     assert.deepEqual(w.data.conclude, [`/portal/?chat=codex%3A${SESSION}&de=`]);

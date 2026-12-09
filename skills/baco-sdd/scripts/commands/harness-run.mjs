@@ -101,7 +101,7 @@ function argvOf(st) {
     return ['-p', st.currentPrompt, ...resume, ...rest];
   }
   if (st.tool === 'codex') {
-    return ['exec', '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-s', 'read-only', '-C', st.folder, '-o', st.raw, st.prompt];
+    return ['exec', '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-c', 'skills.max_context_tokens=2500', '-s', 'read-only', '-C', st.folder, '-o', st.raw, st.prompt];
   }
   return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'dontAsk', '--tools', CLAUDE_TOOLS,
     '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId];
