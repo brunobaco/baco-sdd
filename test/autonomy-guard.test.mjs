@@ -714,6 +714,35 @@ test('Ratoeira: a subagent hand-back, a scheduled wake-up or another conversatio
   assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: person }), tmp()).stdout, '', 'the person asked something here');
 });
 
+test('Ratoeira: another conversation\'s message is recognized after notice or delegation blocks and a [Name]: prefix, never when buried in the person\'s text', async () => {
+  const repo = await handedOverRepo('rodando');
+  const MSG = '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>';
+  const fromRatoeira = [
+    `<ratoeira-avisos>\n- lembrete: revisar o PR\n</ratoeira-avisos>\n${MSG}`,
+    `<ratoeira-delegou de="RAIZ - Organização">pedido repassado</ratoeira-delegou>\n\n${MSG}`,
+    `<ratoeira-avisos>aviso 1</ratoeira-avisos><ratoeira-delegou>x</ratoeira-delegou> ${MSG}`,
+    `[Construção 05]: ${MSG}`,
+    `  [Ana]: <ratoeira-avisos>aviso</ratoeira-avisos>\n${MSG}`,
+  ];
+  for (const content of fromRatoeira) {
+    for (const shape of [content, [{ type: 'text', text: content }]]) {
+      const t = ccTranscript(...switchTurn(), ccTurn('human', shape));
+      assert.equal(json(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), tmp()))?.decision, 'block', content);
+    }
+  }
+  const byPerson = [
+    `olha o que chegou: ${MSG}`,
+    `[Ana]: veja isto ${MSG}`,
+    `<ratoeira-avisos>aviso</ratoeira-avisos>\no que falta? ${MSG}`,
+    `<ratoeira-avisos>aviso sem fim\n${MSG}`,
+    '<ratoeira-avisos>aviso</ratoeira-avisos>\no que falta?',
+  ];
+  for (const content of byPerson) {
+    const t = ccTranscript(...switchTurn(), ccTurn('human', content));
+    assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), tmp()).stdout, '', content);
+  }
+});
+
 test('a previous conductor is found through "Trocas de conversa" or "(antes: ...)", in any situation, also for a stage', async () => {
   const t = () => woken();
   const viaTrocas = await handedOverRepo('fim');
@@ -796,4 +825,18 @@ test('antigravity, Ratoeira: a previous conductor woken by a finished background
   // The command guard stays in Claude Code, where the turn's origin is a field of the transcript.
   const cmd = { hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, transcriptPath: wokenT, toolCall: { id: 'c1', name: 'run_command', args: { CommandLine: 'tail -1 x.out' } } };
   assert.deepEqual(json(agy(cmd, tmp())), { decision: 'allow' });
+});
+
+test('antigravity, Ratoeira: another conversation\'s message is recognized with leading notice blocks or a [Name]: prefix, not when buried in the person\'s text', async () => {
+  const repo = await handedOverRepo('rodando', { conductor: AGY_NEW, trocas: `2026-12-08 03:10, conversa anterior ${AGY_OLD}` });
+  const agy = agyRunAt({ BACO_RATOEIRA: '1' });
+  const MSG = '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>';
+  for (const text of [MSG, `<ratoeira-avisos>aviso</ratoeira-avisos>\n${MSG}`, `<ratoeira-delegou>x</ratoeira-delegou>\n${MSG}`, `[Construção 05]: ${MSG}`]) {
+    const t = agyLines(agyRequest('continuar'), agyConclude, agyRequest(text));
+    assert.equal(json(agy(agyStop(repo, CONDUCTOR, {}, t), tmp())).decision, 'continue', text);
+  }
+  for (const text of [`olha o que chegou: ${MSG}`, `[Ana]: veja isto ${MSG}`]) {
+    const t = agyLines(agyRequest('continuar'), agyConclude, agyRequest(text));
+    assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, {}, t), tmp())), {}, text);
+  }
 });

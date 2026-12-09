@@ -484,14 +484,20 @@ export function handedOverRun(cwd, session) {
 // `conversa` with `acao: "concluir"` and no `link` since the turn started.
 // - Claude Code: a turn starts with a user line that carries `turnOrigin` (`human`, `sdk`,
 //   `task_notification`, `peer` for a subagent's hand-back, `scheduled`); a message from another
-//   Ratoeira conversation comes as `human` text that starts with `<ratoeira-conversa`.
+//   Ratoeira conversation comes as `human` text that starts with `<ratoeira-conversa` (after the
+//   Ratoeira's own leading blocks or sender prefix, RATOEIRA_MESSAGE).
 // - Antigravity: a turn starts with a USER_INPUT step (the person) or a system `[Message]` (a
 //   background task that finished, a subagent, another conversation); a tool call is a
 //   PLANNER_RESPONSE with `tool_calls`, whose arguments are JSON-encoded strings.
 const TURN_TAIL_BYTES = 8 * 1024 * 1024;
 const TAIL_CHUNK = 256 * 1024;
 const NOT_PERSON = new Set(['task_notification', 'peer', 'scheduled']);
-const RATOEIRA_MESSAGE = /^\s*<ratoeira-conversa\b/;
+// The Ratoeira may put, before `<ratoeira-conversa`, a sender prefix `[Name]: ` and whole
+// `<ratoeira-avisos>...</ratoeira-avisos>` or `<ratoeira-delegou>...</ratoeira-delegou>` blocks, in any
+// order; anything else before it (the person's own words) makes it the person's message.
+const RATOEIRA_MESSAGE = /^\s*(?:\[[^\]\n]{1,120}\]:\s*|<(ratoeira-avisos|ratoeira-delegou)\b[^>]*>[\s\S]*?<\/\1>\s*)*<ratoeira-conversa\b/;
+// Antigravity wraps what arrives in `<USER_REQUEST>`; the same test applies inside it.
+const isRatoeiraMessage = (text) => RATOEIRA_MESSAGE.test(String(text ?? '').replace(/^\s*<USER_REQUEST>/, ''));
 const isConversaTool = (name) => typeof name === 'string' && /(?:^|_)conversa$/.test(name);
 const unquote = (v) => {
   if (typeof v !== 'string') return v;
@@ -504,14 +510,14 @@ function turnEvent(line) {
   if (line.includes('"turnOrigin"')) {
     const e = JSON.parse(line);
     if (e?.type === 'user' && typeof e.turnOrigin === 'string' && !e.isSidechain) {
-      const byPerson = !NOT_PERSON.has(e.turnOrigin) && !RATOEIRA_MESSAGE.test(textOf(e.message?.content));
+      const byPerson = !NOT_PERSON.has(e.turnOrigin) && !isRatoeiraMessage(textOf(e.message?.content));
       return { start: true, byPerson, key: String(e.uuid ?? e.promptId ?? '') };
     }
   }
   if (line.includes('"USER_INPUT"') || line.includes('"SYSTEM_MESSAGE"')) {
     const e = JSON.parse(line);
     const content = String(e?.content ?? '');
-    if (e?.type === 'USER_INPUT') return { start: true, byPerson: !/<ratoeira-conversa\b/.test(content), key: `step-${e.step_index}` };
+    if (e?.type === 'USER_INPUT') return { start: true, byPerson: !isRatoeiraMessage(content), key: `step-${e.step_index}` };
     if (e?.type === 'SYSTEM_MESSAGE' && /\[Message\] timestamp=/.test(content)) return { start: true, byPerson: false, key: `step-${e.step_index}` };
   }
   if (line.includes('concluir')) {
