@@ -186,7 +186,9 @@ test('antigravity-task --sandbox livre: no write hook (a BACO one is removed), o
   const s = settingsOf(task);
   assert.equal(s.toolPermission, 'request-review');
   for (const d of ['read_url(*)', 'execute_url(*)', 'download_url(*)']) assert.ok(s.permissions.deny.includes(d), d);
-  const res = [...READ.permissions.allow.map(regexOf), ...extraRules(task)];
+  // The file tools read in the task folder (the call's workspace) only, as for a reviewer.
+  assert.ok(s.permissions.allow.includes('read_file(.)'), 'file tools read in the task folder');
+  const res = [...READ.permissions.allow.filter((r) => r.startsWith('command(')).map(regexOf), ...extraRules(task)];
   for (const ok of ['git status', 'git diff --stat', 'git log --oneline', 'git show HEAD', 'ls -la', 'grep -rn x src', 'cat a.js', 'head -5 a.js', 'tail -n 3 a.js', 'wc -l a.js', 'npm install', 'npx --no vitest run', 'node a.js', `node ${BACO} run-tests`]) {
     assert.ok(allows(res, ok), ok);
   }
