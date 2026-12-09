@@ -12,6 +12,7 @@ import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
 import { recordEvent } from '../lib/events.mjs';
+import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
@@ -30,6 +31,8 @@ const MAX_WAIT_SECONDS = 3600;
 const POLL_MS = 400;
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNNER = join(SCRIPTS, 'harness-runner.mjs');
+// The one path outside the call's folder a prompt may name: the implementer's test command.
+const BACO = join(SCRIPTS, 'baco.mjs');
 const READ_RULES = '.baco/antigravity/leitura.json';
 const READ_TEMPLATE = join(SCRIPTS, '..', 'templates', 'antigravity', 'leitura.json');
 export const RESUME_PROMPT = {
@@ -165,6 +168,10 @@ async function startOne(c, ctx, root) {
 
   const folder = implementer ? resolve(ctx.cwd, v.task) : resolve(ctx.cwd, v.folder ?? '.');
   if (!existsSync(folder)) return refuse('hrun.no_folder', { folder });
+  // A prompt that asks for a command or a read the call's rules deny: refused for every tool (the
+  // same brief may go to the role's reserve), before anything is picked or prepared.
+  const problems = promptProblems(v.prompt, { mode: implementer ? 'implementer' : 'reader', folder, home: env.HOME ?? null, allow: [BACO] });
+  if (problems.length) return { code: 1, messages: problems.map(({ key, params }) => ({ key, params })) };
   if (tool === 'antigravity' && !implementer) {
     let same = false;
     try { same = readFileSync(join(folder, READ_RULES)).equals(readFileSync(READ_TEMPLATE)); } catch { same = false; }
@@ -201,11 +208,13 @@ async function startOne(c, ctx, root) {
 
   const now = ctx.now ? ctx.now() : new Date();
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+  // Antigravity ends a call on its first denied action: its terminal rules go before the prompt.
+  const prompt = tool === 'antigravity' ? withRules(implementer ? 'implementer' : 'reader', v.prompt) : v.prompt;
   const st = {
     id: `${stamp}-${v.agent}-${randomBytes(3).toString('hex')}`,
     dir: join(root, RUN_DIR), root, startedAt: now.toISOString(),
     harness: v.harness, tool, bin, mode: implementer ? 'implementer' : 'reader', agent: v.agent, model: v.model, effort: v.effort ?? null,
-    prompt: v.prompt, currentPrompt: v.prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
+    prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };

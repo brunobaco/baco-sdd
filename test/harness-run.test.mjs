@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
+import { withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
 
 // `baco harness-run start|wait`: one call to another AI tool costs the conductor two responses. The
 // engine picks the account, prepares the task folder, checks the read rules, starts the tool in the
@@ -126,13 +127,15 @@ test('harness-run start: an Antigravity reviewer starts in the background with t
   const w = await wait(dir);
   assert.equal(w.code, 0, w.text);
   const [call] = calls();
-  assert.deepEqual(call.args, ['-p', 'Leia LENTA', '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--output-format', 'json']);
+  // The engine puts the read rules line before the conductor's prompt (Antigravity only).
+  assert.deepEqual(call.args, ['-p', withRules('reader', 'Leia LENTA'), '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--output-format', 'json']);
+  assert.ok(call.args[1].startsWith('Você só lê: use suas ferramentas de ler e buscar arquivos'));
   assert.equal(call.cwd, dir);
   assert.equal(w.data.finished.length, 1);
   const f = w.data.finished[0];
   assert.equal(f.outcome, 'written');
   assert.equal(f.answer, join(dir, '.baco', 'logs', 'resposta.md'));
-  assert.equal(readFileSync(f.answer, 'utf8'), 'RESPOSTA Leia LENTA');
+  assert.equal(readFileSync(f.answer, 'utf8'), `RESPOSTA ${withRules('reader', 'Leia LENTA')}`);
   assert.equal(f.tokens, 15);
   assert.deepEqual(w.data.running, []);
   assert.deepEqual(w.data.conclude, []);
@@ -157,6 +160,38 @@ test('harness-run start: refuses a read-rules file that differs from the templat
   assert.equal((await baco(missing, reader())).code, 1);
   assert.deepEqual(calls(), []);
   assert.ok(!existsSync(join(dir, '.baco', 'logs', 'harness-run')) || readdirSync(join(dir, '.baco', 'logs', 'harness-run')).length === 0);
+});
+
+// A command the call's rules deny ends an Antigravity call with no answer, and the same brief may go
+// to the role's reserve on another tool: start refuses, for every tool, a prompt that asks for sed,
+// for npx (a reader runs none; an implementer only npx --no) or for a path outside the call's folder.
+test('harness-run start: refuses a prompt that asks for a denied command or a path outside the folder, on every tool, and calls nothing', async () => {
+  resetCalls();
+  const dir = await project();
+  const cases = [
+    [reader(['--prompt', "Rode sed -n '1,40p' src/a.js e revise"]), 'hrun.prompt_sed'],
+    [reader(['--prompt', 'Leia /etc/outro/AGENTS.md antes de revisar']), 'hrun.prompt_outside'],
+    [reader(['--prompt', 'Leia ../AGENTS.md antes de revisar']), 'hrun.prompt_outside'],
+    [reader(['--prompt', 'Rode npx vitest run e revise']), 'hrun.prompt_npx'],
+    [['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto',
+      '--prompt', "Rode sed -n '1,40p' a.js", '--answer', '.baco/logs/pr.md'], 'hrun.prompt_sed'],
+    [['harness-run', 'start', '--harness', 'claude-code', '--agent', 'pr-reviewer', '--model', 'sonnet', '--effort', 'medio',
+      '--prompt', 'Leia ~/notas/AGENTS.md', '--answer', '.baco/logs/rev.md'], 'hrun.prompt_outside'],
+  ];
+  for (const [args, key] of cases) {
+    const r = await baco(dir, args);
+    assert.equal(r.code, 1, `${args.join(' ')}: ${r.text}`);
+    assert.deepEqual(r.data.refused.map((x) => x.key), [key]);
+    assert.deepEqual(r.data.runs, []);
+  }
+  const text = (await baco(dir, reader(['--prompt', 'Leia /etc/outro/AGENTS.md']), { json: false })).text;
+  assert.match(text, /\/etc\/outro\/AGENTS\.md/);
+  assert.match(text, /nada foi chamado/);
+  assert.deepEqual(calls(), [], 'nothing was called');
+  // A path inside the folder goes through.
+  const ok = await baco(dir, reader(['--prompt', `Leia ${join(dir, '.baco', 'logs', 'pedido.md')} e siga`]));
+  assert.equal(ok.code, 0, ok.text);
+  await wait(dir);
 });
 
 test('harness-run: refuses when .baco/logs/ is not git-ignored, an unknown tool, and an implementer on Codex or Claude Code', async () => {
@@ -235,7 +270,7 @@ test('harness-run wait: a spent account is marked and the same call repeats on t
     const [one, two] = calls();
     assert.ok(one.home.includes('antigravity-a1'));
     assert.ok(two.home.includes('antigravity-a2'));
-    assert.equal(two.args[1], 'Leia COTA_A1', 'the brief is unchanged');
+    assert.equal(two.args[1], withRules('reader', 'Leia COTA_A1'), 'the brief is unchanged');
     assert.ok(!two.args.includes('--conversation'));
     const spent = JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'contas.json'), 'utf8'));
     assert.ok(spent.antigravity.a1);
@@ -261,7 +296,7 @@ test('harness-run: an Antigravity implementer gets its task folder prepared, the
   assert.equal(w.data.finished[0].outcome, 'written', w.text);
   const [call] = calls();
   assert.equal(call.cwd, task);
-  assert.deepEqual(call.args, ['-p', 'Construa DEMORA', '--settings', '.agents/baco-construcao.json', '--model', 'gemini-x-high', '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json']);
+  assert.deepEqual(call.args, ['-p', withRules('implementer', 'Construa DEMORA'), '--settings', '.agents/baco-construcao.json', '--model', 'gemini-x-high', '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json']);
   assert.ok(!existsSync(join(task, '.agents')), 'cleaned at the end');
   assert.equal(w.data.finished[0].cleaned, true);
   // Only with implementers on in the config.
