@@ -461,6 +461,24 @@ test('Claude Code autonomous run: editing .claude/ is denied before Claude Code 
   assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
 });
 
+test('Claude Code conductor: the host memory is denied while running and after the run ended, other conversations left alone', async () => {
+  const repo = await repoWith('rodando');
+  const state = tmp();
+  const memory = join(state, '.claude', 'projects', '-x-proj', 'memory', 'licao.md');
+  const index = join(state, '.claude', 'projects', '-x-proj', 'memory', 'MEMORY.md');
+  const running = json(run(editFile(repo, memory), state))?.hookSpecificOutput;
+  assert.equal(running?.permissionDecision, 'deny');
+  assert.match(running.permissionDecisionReason, /memória/);
+  // The conductor wrote the final Situação and kept writing records: the memory stays closed to it.
+  writeFileSync(join(repo, PROGRESS), progress('juntada na develop; pronta para testar'));
+  const ended = json(run(editFile(repo, index), state))?.hookSpecificOutput;
+  assert.equal(ended?.permissionDecision, 'deny');
+  assert.match(ended.permissionDecisionReason, /Lições aprendidas/);
+  // Once ended, other paths are the person's business again, and other conversations are never touched.
+  assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
+  assert.equal(run(editFile(repo, memory, OTHER), state).stdout, '');
+});
+
 test('Claude Code autonomous stage: permissions.ask and .claude/ edits are also blocked while stage runs', async () => {
   const repo = await stageRepo('rodando');
   mkdirSync(join(repo, '.claude'), { recursive: true });

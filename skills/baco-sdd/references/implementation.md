@@ -187,6 +187,8 @@ Fill the last line with "ninguém recebe cópia" by default: the person follows 
 
 ## 11. End-of-run summary
 
+The stop `Situação` (any value other than `rodando`) is the last record of the run: write every other record first (`progresso.md`, the board, the cost, the commit), then the `Situação`, then the message below. The plugin's hooks protect the conductor only while `Situação` is `rodando`, and the wrap-up still runs with nobody watching. Never write to the host's own memory (Claude Code's auto memory, Antigravity's knowledge items, Codex's memories), during the run or after it: only that host, in that account, sees it, and in Claude Code the write is outside the project and becomes a permission card. A lesson of the delivery goes to `## Pendências` now and to `## Lições aprendidas` in phase 9 ([reconciliation.md](reconciliation.md), section 5); a rule worth keeping goes into the end message as a proposal for the project's instructions. In Claude Code the `autonomy-guard` hook denies the host memory to the conductor of an autonomous run in any `Situação`; Antigravity and Codex have this rule only.
+
 When the run stops (when the delivery is ready to test, [delivery.md](delivery.md); when the PR review waits for a person, [review.md](review.md), sections 4 and 5; or earlier when nothing can move), send one message in plain pt-BR with everything that waits for the person, read from `progresso.md`:
 
 1. what was built: a short table (tarefa, estado, revisões, modelo e esforço do revisor);

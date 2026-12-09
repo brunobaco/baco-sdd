@@ -85,7 +85,8 @@ function isConductor(field, session) {
 
 const isRunning = (info) => info.autonomous && /^rodando(?:\b|$)/.test(info.status ?? '');
 const isHandoffPending = (info) => info.autonomous && /^parado para conversa nova(?:\b|$)/.test(info.status ?? '');
-const matchesStatus = (info, includeHandoff) => isRunning(info) || (includeHandoff && isHandoffPending(info));
+const matchesStatus = (info, includeHandoff, anyStatus = false) =>
+  isRunning(info) || (includeHandoff && isHandoffPending(info)) || (anyStatus && info.autonomous);
 
 // Splits a shell command into top-level segments and the operators between them, respecting single
 // quotes, double quotes, backslash escapes, comments and redirections (`>&`, `&>`, `>|`).
@@ -389,10 +390,19 @@ function isClaudeConfigPath(filePath, cwd, root, home = homedir(), env = process
   return target === userClaude || target.startsWith(`${userClaude}/`);
 }
 
+// The host's own memory (Claude Code's auto memory, `<config>/projects/<project>/memory/`): what is
+// written there only this host sees, in this account. A conductor's lesson belongs to the project.
+function isHostMemoryPath(filePath, cwd, root, home = homedir(), env = process.env) {
+  if (!filePath) return false;
+  const target = resolve(cwd || root, filePath).replace(/\\/g, '/');
+  const bases = [env.CLAUDE_CONFIG_DIR, join(home, '.claude')].filter(Boolean).map((b) => resolve(b).replace(/\\/g, '/').replace(/\/+$/, ''));
+  return bases.some((b) => target.startsWith(`${b}/projects/`) && /\/projects\/[^/]+\/memory(?:\/|$)/.test(target.slice(b.length)));
+}
+
 // The running autonomous delivery this session conducts, or null. With `includeHandoff`, also
 // matches `Situação: parado para conversa nova` so a new conductor that recorded its link but
 // forgot to flip Situação to `rodando` stays protected from human permission prompts.
-export function conductedDelivery(cwd, session, { includeHandoff = false } = {}) {
+export function conductedDelivery(cwd, session, { includeHandoff = false, anyStatus = false } = {}) {
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
@@ -404,7 +414,7 @@ export function conductedDelivery(cwd, session, { includeHandoff = false } = {})
     const file = join(base, d.name, 'progresso.md');
     if (!existsSync(file)) continue;
     const info = parseRetomada(readFileSync(file, 'utf8'));
-    if (!matchesStatus(info, includeHandoff) || !isConductor(info.conductor, session)) continue;
+    if (!matchesStatus(info, includeHandoff, anyStatus) || !isConductor(info.conductor, session)) continue;
     return { kind: 'delivery', id: m[1], root, handoffPending: !isRunning(info) };
   }
   return null;
@@ -413,7 +423,7 @@ export function conductedDelivery(cwd, session, { includeHandoff = false } = {})
 // The stage outside a delivery (a spec, the architecture, ...) whose autonomous stretch this session
 // conducts, or null. Its state is `.baco/logs/retomada/<etapa>.md` in the main checkout, with the same
 // `## Retomada` fields as progresso.md (template retomada-etapa.md; dispatch.md, section 4).
-export function conductedStage(cwd, session, { includeHandoff = false } = {}) {
+export function conductedStage(cwd, session, { includeHandoff = false, anyStatus = false } = {}) {
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
@@ -422,7 +432,7 @@ export function conductedStage(cwd, session, { includeHandoff = false } = {}) {
   for (const d of readdirSync(base, { withFileTypes: true })) {
     if (!d.isFile() || !d.name.endsWith('.md')) continue;
     const info = parseRetomada(readFileSync(join(base, d.name), 'utf8'));
-    if (!matchesStatus(info, includeHandoff) || !isConductor(info.conductor, session)) continue;
+    if (!matchesStatus(info, includeHandoff, anyStatus) || !isConductor(info.conductor, session)) continue;
     return { kind: 'stage', id: d.name.slice(0, -3), file: `.baco/logs/retomada/${d.name}`, root, handoffPending: !isRunning(info) };
   }
   return null;
@@ -592,6 +602,8 @@ const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): es
 
 const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}): editar arquivos em .claude/ sempre abre pedido de confirmação humana no Claude Code, mesmo no modo sem confirmações, o que travaria o trabalho sem ninguém olhando. Não edite .claude/ durante a execução autônoma: registre a permissão ou ajuste faltante em "## Pendências" e "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
 
+const hostMemoryReason = (run) => `BACO, execução autônoma (${run.id}): não grave na memória própria da ferramenta. Ela fica fora do projeto (pede confirmação humana, que ninguém responde) e só esta ferramenta, nesta conta, a enxerga. Lição da entrega vai para "## Lições aprendidas" do progresso.md (fase 9) ou para "## Pendências"; regra que vale para o futuro vira proposta no resumo do fim. Siga sem gravar a memória.`;
+
 const runLabel = (run) => (run.kind === 'stage' ? `a etapa ${run.id}` : `a ${run.id}`);
 const wokenRule = (run) => `Esta conversa já passou ${runLabel(run)} para outra conversa numa troca (veja "Conversa condutora" e "Trocas de conversa" em ${run.file}) e foi acordada depois, pelo fim de um comando em segundo plano, pelo resultado de um subagente ou por uma mensagem de outra conversa. O trabalho é da conversa nova: aqui não leia arquivo, não rode comando, não escreva relatório nem mande mensagem. Diga em uma linha onde o trabalho segue, marque esta conversa como concluída de novo (ferramenta "conversa" da Ratoeira, ação "concluir", sem "link") e encerre.`;
 const wokenStopReason = (run) => `BACO: ${wokenRule(run)}`;
@@ -639,6 +651,13 @@ export function decide(hook) {
     return ALLOW;
   }
   if (hook.event === 'PreToolUse' && hook.host === 'claude' && CLAUDE_EDIT_TOOLS.has(hook.tool) && hook.filePath) {
+    // The host memory stays closed to a conductor of an autonomous run even after its Situação left
+    // `rodando`: the wrap-up still runs with nobody watching, and the write would become a card.
+    const root = projectRoot(hook.cwd);
+    if (root && isHostMemoryPath(hook.filePath, hook.cwd, root)) {
+      const owner = conductedRun(hook.cwd, hook.session, { anyStatus: true });
+      if (owner) return { pre: { deny: true, reason: hostMemoryReason(owner) } };
+    }
     const run = conductedRun(hook.cwd, hook.session, { includeHandoff: true });
     if (!run) {
       const woken = hook.subagent() ? null : wokenPreviousConductor(hook);

@@ -674,6 +674,11 @@ test('language: a phase is always named to the person by number and plain name',
 
 // A real delivery: the conductor switched while two test runs it had started in the host's background
 // were still running; their end woke it after it concluded, and it read the results and wrote a report.
+test('end of a run: the stop Situação is the last record, and the host memory is never written', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['The stop `Situação` (any value other than `rodando`) is the last record of the run', 'Never write to the host\'s own memory', '`## Lições aprendidas` in phase 9', 'Antigravity and Codex have this rule only']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+});
+
 test('conversation size: nothing left running in the background at a switch, and a woken previous conversation does no work', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
   for (const p of ['with nothing left running in the background, open the next conversation', 'A previous conversation woken by anything does no work: it concludes again and ends.']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
