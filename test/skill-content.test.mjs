@@ -1255,7 +1255,7 @@ test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape
 });
 
 test('waiting is one blocking call per wait, never a polling loop, in every host', () => {
-  assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, never a polling loop'), 'SKILL.md: waiting rule');
+  assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, no polling loop'), 'SKILL.md: waiting rule');
   const dispatch = ref('dispatch.md');
   for (const p of ['### Waiting without polling', 'never with a loop of check, sleep and check again in separate responses',
     'never with a watch you leave in the background', 'section 5, step 3 says (the one CI rule)', '`baco harness-run wait`',

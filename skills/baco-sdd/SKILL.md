@@ -160,7 +160,7 @@ Token cost is the user's top risk.
 - Pass a role only what its file asks for, not the whole conversation, and pass it by path and ID (spec, criteria, QA scenarios, ADRs, plan), never as copied text: the subagent reads the files. A diff to review still goes as a diff.
 - Record every agent run of a delivery with `baco cost add` (phase, agent, real model and effort, harness, `--note`; turns, tokens and seconds only when the host reports them): it is the list of who ran. The real usage comes from the transcripts, with `baco cost measure`, at the end of a delivery and at the gate of every stage outside one ([dispatch.md](references/dispatch.md), section 2).
 - Prefer the short path for small changes: no ceremony the phase does not require.
-- **One response, many calls.** Each response re-reads the whole context: send independent actions as parallel calls in one response, and wait for tests or CI with one blocking call, never a polling loop ([dispatch.md](references/dispatch.md), section 5).
+- **One response, many calls.** Each response re-reads the whole context: send independent actions as parallel tool calls in one response, and wait for tests or CI with one blocking call, no polling loop ([dispatch.md](references/dispatch.md), section 5).
 - **Where the delivery is:** `baco progress ENT-NNN`, not a read or grep of `progresso.md`. The engine logs its own events; you write `progresso.md` only at milestones ([implementation.md](references/implementation.md), section 10).
 
 ## Conversation size
