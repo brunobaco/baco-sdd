@@ -1,6 +1,6 @@
 # Histórico de mudanças
 
-## 1.18.0 (2026-12-08)
+## 1.18.0 (2026-12-10)
 
 Em onze entregas reais medidas, o condutor ficou com quase metade de todos os tokens e, na mais recente, com cerca de dois terços do gasto no Claude. O custo dele é o número de respostas vezes o contexto que cada uma relê: nessa entrega foram 1402 respostas, relendo em média 206 mil tokens cada, e toda conversa já começava em 76 mil. O progresso escrito à mão ocupou 323 respostas, cada chamada a outra ferramenta de IA custava de 4 a 8 respostas e anotações pequenas (custo, horário) ocupavam uma resposta só para elas. Esta versão corta o número de respostas e o tamanho do contexto.
 
