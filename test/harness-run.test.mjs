@@ -69,6 +69,8 @@ before(() => {
   process.env.PATH = `${FAKE}${delimiter}${process.env.PATH}`;
   process.env.BACO_HOME = tmp('baco-hrun-home-');
   process.env.BACO_RATOEIRA = '0';
+  // The suite may itself run inside Claude Code, which marks its shell: the conductor is set per test.
+  delete process.env.CLAUDECODE;
 });
 
 const calls = () => (existsSync(CALLS) ? readFileSync(CALLS, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -194,7 +196,7 @@ test('harness-run start: refuses a prompt that asks for a denied command or a pa
   await wait(dir);
 });
 
-test('harness-run: refuses when .baco/logs/ is not git-ignored, an unknown tool, and an implementer on Codex or Claude Code', async () => {
+test('harness-run: refuses when .baco/logs/ is not git-ignored, an unknown tool, and an implementer on Codex or Claude Code with Claude Code conducting', async () => {
   const notIgnored = await project({ '.gitignore': '.worktrees/\n' });
   const a = await baco(notIgnored, reader());
   assert.equal(a.code, 1);
@@ -204,9 +206,21 @@ test('harness-run: refuses when .baco/logs/ is not git-ignored, an unknown tool,
   const open = await baco(dir, ['harness-run', 'start', '--harness', 'opencode', '--agent', 'pr-reviewer', '--model', 'algum/modelo', '--prompt', 'x', '--answer', '.baco/logs/r.md']);
   assert.equal(open.code, 1);
   assert.match(open.text, /opencode/);
-  const codexTask = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
-    '--prompt', 'x', '--answer', '.baco/logs/r.md', '--task', dir]);
-  assert.equal(codexTask.code, 1);
+  // With Claude Code conducting, its own builder is a subagent and a Codex write call waits for the
+  // person's permission rule: both stay out of harness-run.
+  const on = await project({ '.baco/config.yaml': CONFIG.replace('    models: { forte: modelo-codex }', '    models: { forte: modelo-codex }\n    implementers: true')
+    .replace('    models: { forte: opus }', '    models: { forte: opus }\n    implementers: true') });
+  process.env.CLAUDECODE = '1';
+  try {
+    for (const [harness, model] of [['codex', 'modelo-codex'], ['claude-code', 'opus']]) {
+      const r = await baco(on, ['harness-run', 'start', '--harness', harness, '--agent', 'implementer-standard', '--model', model, '--effort', 'medio',
+        '--prompt', 'x', '--answer', '.baco/logs/r.md', '--task', on]);
+      assert.equal(r.code, 1, harness);
+      assert.equal(r.data.refused[0].key, 'hrun.implementer_manual', harness);
+    }
+  } finally {
+    delete process.env.CLAUDECODE;
+  }
   for (const bad of [
     ['harness-run'], ['harness-run', 'go'], ['harness-run', 'start'],
     ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'x', '--model', 'm', '--answer', '.baco/logs/r.md'],
@@ -353,6 +367,85 @@ test('harness-run: a Claude Code reviewer runs with the read-only tools, its own
   }
 });
 
+const withBuilder = (harness, sandbox) => CONFIG.replace(
+  harness === 'codex' ? '    models: { forte: modelo-codex }' : '    models: { forte: opus }',
+  (m) => `${m}\n    implementers: true\n    sandbox: ${sandbox}`,
+);
+const taskOf = (dir, id) => {
+  const task = join(dir, '.worktrees', id);
+  execFileSync('git', ['worktree', 'add', '-q', '-b', `baco/ENT-001-${id}`, task], { cwd: dir });
+  return task;
+};
+
+test('harness-run: a Claude Code implementer (another tool conducting) runs in its task folder with acceptEdits, the build tools and its own session; the call is listed to conclude', async () => {
+  resetCalls();
+  const dir = await project({ '.baco/config.yaml': withBuilder('claude-code', 'rede') });
+  const task = taskOf(dir, 'T-001');
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'implementer-risky', '--model', 'opus', '--effort', 'alto',
+      '--prompt', 'Leia .baco/pedido-T-001.md e siga.', '--answer', '.baco/logs/resposta-T-001.md', '--task', task, '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 rodada 1']);
+    assert.equal(s.code, 0, s.text);
+    assert.equal(s.data.runs[0].mode, 'implementer');
+    const w = await wait(dir);
+    assert.equal(w.data.finished[0].outcome, 'written', w.text);
+    const [call] = calls();
+    assert.equal(call.bin, 'claude');
+    assert.equal(call.cwd, task);
+    assert.equal(call.entry, 'baco-sdd');
+    const sid = call.args[call.args.indexOf('--session-id') + 1];
+    assert.deepEqual(call.args.slice(0, 9), ['-p', 'Leia .baco/pedido-T-001.md e siga.', '--model', 'opus', '--effort', 'high', '--permission-mode', 'acceptEdits', '--allowedTools']);
+    const allowed = call.args[9].split(',');
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node *)', 'Bash(npm ci*)', 'Bash(npx --no *)', 'Bash(git diff*)']) assert.ok(allowed.includes(t), t);
+    for (const t of allowed) assert.doesNotMatch(t, /git (commit|push|reset)|sudo|rm /, t);
+    assert.ok(!call.args.includes('--dangerously-skip-permissions'));
+    assert.equal(w.data.finished[0].cleaned, null, 'no Antigravity rules to clean');
+    assert.deepEqual(w.data.conclude, [`/portal/?chat=claude%3A${sid}&de=`]);
+    assert.match(readFileSync(join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md'), 'utf8'), /implementer-risky \| opus \| high .*T-001 rodada 1 \| claude-code/);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+  // protegida: no install and no package runner.
+  resetCalls();
+  const closed = await project({ '.baco/config.yaml': withBuilder('claude-code', 'protegida') });
+  const t2 = taskOf(closed, 'T-002');
+  assert.equal((await baco(closed, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'implementer-standard', '--model', 'opus', '--effort', 'medio',
+    '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', t2])).code, 0);
+  await wait(closed);
+  const allowed = calls()[0].args[calls()[0].args.indexOf('--allowedTools') + 1].split(',');
+  assert.ok(!allowed.some((t) => /npm|npx/.test(t)), allowed.join(','));
+  assert.ok(allowed.includes('Bash(node *)'), 'the test command runs through node');
+});
+
+test('harness-run: a Codex implementer runs in its task folder with the flags of its sandbox, and only with the template rules in its .codex/', async () => {
+  resetCalls();
+  const rules = readFileSync(join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'), 'utf8');
+  const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), '.codex/rules/baco.rules': rules });
+  const task = taskOf(dir, 'T-001');
+  const s = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
+    '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);
+  assert.equal(s.code, 0, s.text);
+  const w = await wait(dir);
+  assert.equal(w.data.finished[0].outcome, 'written', w.text);
+  const [call] = calls();
+  assert.equal(call.cwd, task);
+  const o = call.args[call.args.indexOf('-o') + 1];
+  assert.deepEqual(call.args, ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=medium', '-c', 'skills.max_context_tokens=2500',
+    '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'shell_environment_policy.set={npm_config_cache="/tmp/baco-npm-cache"}',
+    '-C', task, '-o', o, 'Construa']);
+  // Anything else in the task's .codex/, or rules that differ from the template: nothing is called.
+  for (const [name, body] of [['config.toml', 'x = 1\n'], ['rules/baco.rules', `${rules}\n# extra\n`]]) {
+    resetCalls();
+    const bad = await project({ '.baco/config.yaml': withBuilder('codex', 'protegida'), '.codex/rules/baco.rules': rules, [`.codex/${name}`]: body });
+    const t = taskOf(bad, 'T-009');
+    const r = await baco(bad, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
+      '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', t]);
+    assert.equal(r.code, 1, name);
+    assert.equal(r.data.refused[0].key, 'hrun.codex_folder', name);
+    assert.equal(calls().length, 0, name);
+  }
+});
+
 test('harness-run: a Codex quota failure with one account is final, marks it, and points to the reserve', async () => {
   resetCalls();
   const dir = await project();
@@ -461,7 +554,8 @@ test('references: harness-run is the default way, per host, with batch concludin
   for (const p of ['**The default way: `baco harness-run`, two responses per call.**', 'baco harness-run start --harness <harness entry> --agent <role>',
     '`start --calls <file.json>`', 'baco harness-run wait [--max <seconds>]', 'no `sleep`, `until` or `pgrep` loops', 'Read its output whole',
     'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex: no hooks',
-    'the implementer calls of Codex and Claude Code', '`node *baco.mjs harness-run start *`', 'ONE `conversa` call, action `concluir`, `links: [...]`',
+    'with Claude Code conducting, a Codex implementer', 'reviewer and implementer (an implementer on Codex or Claude Code only when another tool conducts',
+    'An implementer\'s brief goes into its task folder first', '`node *baco.mjs harness-run start *`', 'ONE `conversa` call, action `concluir`, `links: [...]`',
     'never in a response of its own', 'For another harness, that stretch is `baco harness-run wait`']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   assert.ok(ref('configure.md').includes('`node *baco.mjs harness-run start *`'), 'configure.md: sandbox exception');
   assert.ok(ref('implementation.md').includes('gets this row from `baco harness-run wait`'), 'implementation.md: cost row from wait');

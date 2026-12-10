@@ -42,6 +42,18 @@ export const RESUME_PROMPT = {
 const EFFORT = { alto: 'high', medio: 'medium', baixo: 'low', high: 'high', medium: 'medium', low: 'low' };
 const CLAUDE_TOOLS = 'Read,Glob,Grep,Bash';
 const CLAUDE_ALLOWED = 'Read,Glob,Grep,Bash(git diff *),Bash(git show *),Bash(git log *),Bash(git blame *),Bash(git status*),Bash(git rev-parse *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(pwd)';
+// A Claude Code builder (another tool conducting): the edit tools, reading, `node` for the test
+// command and, outside `protegida`, the same npm and `npx --no` as Antigravity's `rede`. With
+// `acceptEdits` and no one to answer, any other command is refused, never asked.
+const CLAUDE_BUILD = 'Read,Edit,Write,Glob,Grep,Bash(node *),Bash(git diff*),Bash(git status*),Bash(git log*),Bash(git show*),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(pwd)';
+const CLAUDE_INSTALL = 'Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm test*),Bash(npm run *),Bash(npm ls*),Bash(npm view *),Bash(npx --no *),Bash(npx --no-install *)';
+// Codex's own sandbox for a builder, by the entry's `sandbox` value (ambientes.md, section 5).
+const CODEX_SANDBOX = {
+  protegida: ['-s', 'workspace-write'],
+  rede: ['-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'shell_environment_policy.set={npm_config_cache="/tmp/baco-npm-cache"}'],
+  livre: ['-s', 'danger-full-access'],
+};
+const CODEX_RULES = join(SCRIPTS, '..', 'templates', 'codex', 'baco.rules');
 // The program names of each covered tool, in the order they are looked for on the PATH.
 const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'] };
 // The agent name of each tool in a Ratoeira conversation link.
@@ -69,6 +81,20 @@ function findBinary(names, env) {
     }
   }
   return null;
+}
+
+// True when the folder's .codex/ holds exactly rules/baco.rules, byte for byte the skill's template.
+function codexFolderOk(folder) {
+  const dir = join(folder, '.codex');
+  try {
+    const top = readdirSync(dir);
+    if (top.length !== 1 || top[0] !== 'rules') return false;
+    const rules = readdirSync(join(dir, 'rules'));
+    if (rules.length !== 1 || rules[0] !== 'baco.rules') return false;
+    return readFileSync(join(dir, 'rules', 'baco.rules')).equals(readFileSync(CODEX_RULES));
+  } catch {
+    return false;
+  }
 }
 
 const stateFile = (st) => join(st.dir, `${st.id}.json`);
@@ -101,7 +127,12 @@ function argvOf(st) {
     return ['-p', st.currentPrompt, ...resume, ...rest];
   }
   if (st.tool === 'codex') {
-    return ['exec', '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-c', 'skills.max_context_tokens=2500', '-s', 'read-only', '-C', st.folder, '-o', st.raw, st.prompt];
+    const sandbox = st.mode === 'implementer' ? CODEX_SANDBOX[st.sandbox] : ['-s', 'read-only'];
+    return ['exec', '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-c', 'skills.max_context_tokens=2500', ...sandbox, '-C', st.folder, '-o', st.raw, st.prompt];
+  }
+  if (st.mode === 'implementer') {
+    const allowed = st.sandbox === 'protegida' ? CLAUDE_BUILD : `${CLAUDE_BUILD},${CLAUDE_INSTALL}`;
+    return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'acceptEdits', '--allowedTools', allowed, '--session-id', st.sessionId];
   }
   return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'dontAsk', '--tools', CLAUDE_TOOLS,
     '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId];
@@ -163,13 +194,18 @@ async function startOne(c, ctx, root) {
   if (!tool) return refuse('hrun.unsupported', { harness: v.harness, tool: toolName });
   if (tool !== 'antigravity' && !v.effort) return usageError();
   const implementer = v.task !== undefined;
-  if (implementer && tool !== 'antigravity') return refuse('hrun.implementer_manual', { harness: v.harness, tool });
+  // Claude Code marks its own shell. When it conducts, its builder is a subagent, and a Codex write
+  // call waits for the person's permission rule (configure.md, "Execution rules"): neither goes here.
+  if (implementer && tool !== 'antigravity' && env.CLAUDECODE === '1') return refuse('hrun.implementer_manual', { harness: v.harness, tool });
   if (implementer && v.folder) return usageError();
   const entry = ctx.config.harnesses?.[v.harness] ?? {};
   if (implementer && entry.implementers !== true) return refuse('hrun.implementers_off', { harness: v.harness });
+  const sandboxOf = () => (Object.hasOwn(CODEX_SANDBOX, entry.sandbox) ? entry.sandbox : 'rede');
 
   const folder = implementer ? resolve(ctx.cwd, v.task) : resolve(ctx.cwd, v.folder ?? '.');
   if (!existsSync(folder)) return refuse('hrun.no_folder', { folder });
+  // Codex loads anything in the task's .codex/: only BACO's rules, as the template has them.
+  if (implementer && tool === 'codex' && !codexFolderOk(folder)) return refuse('hrun.codex_folder', { folder: join(folder, '.codex'), template: CODEX_RULES });
   // A prompt that asks for a command or a read the call's rules deny: refused for every tool (the
   // same brief may go to the role's reserve), before anything is picked or prepared.
   const problems = promptProblems(v.prompt, { mode: implementer ? 'implementer' : 'reader', folder, home: env.HOME ?? null, allow: [BACO] });
@@ -200,8 +236,8 @@ async function startOne(c, ctx, root) {
   if (picked.code !== 0) return refuse('account.no_login', { harness: v.harness, account: '?' });
 
   let callArgs = null;
-  let sandbox = null;
-  if (implementer) {
+  let sandbox = implementer ? sandboxOf() : null;
+  if (implementer && tool === 'antigravity') {
     sandbox = entry.sandbox ?? 'rede';
     const prep = await antigravityTask({ _: [folder], flags: { sandbox, model: v.model, harness: v.harness } }, ctx);
     if (prep.code !== 0) return { code: prep.code, messages: prep.messages };
@@ -367,7 +403,7 @@ async function settle(st, ctx, de) {
   const chat = chatOf(conversation);
   if (chat) links.push(linkOf(chat, de));
   let cleaned = null;
-  if (st.mode === 'implementer') {
+  if (st.mode === 'implementer' && st.tool === 'antigravity') {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
   }
