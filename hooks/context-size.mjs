@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PostToolUse hook (Antigravity: PreInvocation, since its PostToolUse cannot add context): in a BACO project, measures the conversation's context from the transcript Claude
-// Code hands to the hook and, past `context.handoff_at` (default 290000 tokens, or 30000 tokens before
+// Code hands to the hook and, past `context.handoff_at` (default 180000 tokens, or 30000 tokens before
 // Claude Code's own summary, at about its `autoCompactWindow` setting minus 33000, when that is smaller),
 // tells the conductor, in any phase, to switch to a new conversation without asking. It also reminds the conductor, at most
 // once per 30 minutes per session, to update `## Retomada` when a task branch is open and the delivery's
@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { loadConfig, DEFAULTS } from '../skills/baco-sdd/scripts/lib/config.mjs';
 import { localBranches, isAncestor } from '../skills/baco-sdd/scripts/lib/git.mjs';
 import { deliveryDir } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
+import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/lib/events.mjs';
 import {
   effectiveLimit, readAutoCompactWindow, retomadaReminderDue, openTaskDeliveries, RETOMADA_STALE_MS,
   hookStateDir, sessionStateFile, readPluginVersion, newestPluginVersion, compareVersions,
@@ -179,12 +180,12 @@ function retomadaReminder(root, session, nowMs) {
   for (const ent of open) {
     const progress = join(deliveryDir(root, config, ent), 'progresso.md');
     if (!existsSync(progress)) continue;
-    if (retomadaReminderDue({ progressMtimeMs: statSync(progress).mtimeMs, nowMs, hasOpenTaskBranch: true, lastReminderMs: last.at ?? null })) {
+    if (retomadaReminderDue({ progressMtimeMs: statSync(progress).mtimeMs, nowMs, hasOpenTaskBranch: true, lastReminderMs: last.at ?? null, eventsMtimeMs: eventLogMtimeMs(root, ent) })) {
       const minutes = Math.round((nowMs - statSync(progress).mtimeMs) / 60000);
       return {
-        text: `BACO-SDD: ${ent} has a task branch not yet merged, but its progresso.md was last changed ${minutes} minutes ago. `
+        text: `BACO-SDD: ${ent} has a task branch not yet merged, but its progresso.md was last changed ${minutes} minutes ago and the engine logged nothing for 30 minutes. `
           + 'Update the `## Retomada` section now (`Atualizado em`, what is running, and the `Tarefas em andamento` table: one row per task started and not merged), '
-          + 'as implementation.md, section 4 and section 10, ask; a stale Retomada misleads the next conversation after a summary or a switch.',
+          + 'in the same response as your next step, as implementation.md, section 10, asks; a stale Retomada misleads the next conversation after a summary or a switch.',
         save: () => save({ at: nowMs, checkedAt: nowMs }),
       };
     }

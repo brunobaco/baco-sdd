@@ -6,15 +6,28 @@ import { readFileSync } from 'node:fs';
 // a `command(regex:...)` rule against the whole command line; these cases were also run against the
 // real CLI (1.5.10) before the template was written, with the same results.
 const settings = JSON.parse(readFileSync(new URL('../skills/baco-sdd/templates/antigravity/leitura.json', import.meta.url), 'utf8'));
-const allow = settings.permissions.allow.map((r) => {
+// The file tools' rule (`read_file(...)`) is the one allow rule that is not a command.
+const commandRules = settings.permissions.allow.filter((r) => !r.startsWith('read_file('));
+const allow = commandRules.map((r) => {
   const m = /^command\(regex:(.*)\)$/s.exec(r);
-  assert.ok(m, `every allow rule is a command regex: ${r}`);
+  assert.ok(m, `every other allow rule is a command regex: ${r}`);
   return new RegExp(m[1], 's');
 });
 const allowed = (cmd) => allow.some((re) => re.test(cmd));
 
+// The prompt tells the reviewer to read with its file tools; without an allow rule for them, the
+// first read was denied and ended the call (a `read_file` denial, display name `ReadFile`). The CLI
+// resolves a relative path in a `read_file` rule against the workspace roots (changelog of CLI
+// 1.5.22), and the workspace is the folder the call runs in: `.` lets the file tools read there and
+// nowhere else, so a read outside the project is still denied. Never `read_file(/)` or `(*)`.
+test('antigravity read rules: the file tools read only in the folder the call runs in', () => {
+  const files = settings.permissions.allow.filter((r) => r.startsWith('read_file('));
+  assert.deepEqual(files, ['read_file(.)']);
+  for (const r of settings.permissions.allow) assert.ok(!/^(?:write_file|read_url|execute_url|download_url)\(/.test(r), `never allowed: ${r}`);
+});
+
 test('antigravity read rules: every allow rule is anchored and starts with a literal program name', () => {
-  for (const r of settings.permissions.allow) {
+  for (const r of commandRules) {
     // The CLI ignored deny regexes that began with `^.*`; a literal program after `^` is the form that worked.
     assert.match(r, /^command\(regex:\^[a-z]/, r);
     assert.ok(r.endsWith('$)'), r);

@@ -207,7 +207,7 @@ test('battery: the target moved (local or origin) is not ok', async () => {
   assert.equal((await check(env, [], { target: 'nope' })).cond('battery').ok, false);
 });
 
-test('battery: a failed test is flaky only when a later re-run shows that same test name passing', async () => {
+test('battery: a failed test is flaky only when two later re-runs show that same test name passing and none shows it failing', async () => {
   const env = await setup();
   const LOGIN = '[CT-001] login';
   const SAIR = '[CT-002] saída';
@@ -217,22 +217,32 @@ test('battery: a failed test is flaky only when a later re-run shows that same t
   let r = await check(env);
   assert.equal(r.cond('battery').ok, false);
   assert.match(r.cond('battery').detail, /\[CT-001\] login/);
-  env.stamp({ ...failed, reruns: [rerun([LOGIN], []), rerun([], [SAIR])] });
+  // One passing re-run is not enough: a flaky test fails once, then passes twice.
+  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], [])] });
   r = await check(env);
-  assert.equal(r.cond('battery').ok, false, 'a re-run where the test failed again does not count');
+  assert.equal(r.cond('battery').ok, false, 'one passing re-run does not prove a flaky test');
+  assert.match(r.cond('battery').detail, /duas novas execuções/);
+  // Failing again in any re-run is a real failure, even after passing in others.
+  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], []), rerun([LOGIN], [SAIR]), rerun([LOGIN, SAIR], [])] });
+  r = await check(env);
+  assert.equal(r.cond('battery').ok, false, 'a re-run where the test failed again makes it a real failure');
+  assert.match(r.cond('battery').detail, /falhou de novo/);
   assert.match(r.cond('battery').detail, /saída/);
   assert.doesNotMatch(r.cond('battery').detail, /login/);
-  // Both names passed (in one re-run or in two): flaky, listed as pending items.
-  env.stamp({ ...failed, reruns: [rerun([LOGIN], []), rerun([SAIR, '[CT-009] outro'], [])] });
+  assert.equal(r.data.flaky.length, 0);
+  // Both names passed in two re-runs (together or apart) and failed in none: flaky, listed as pending items.
+  env.stamp({ ...failed, reruns: [rerun([LOGIN], []), rerun([SAIR, '[CT-009] outro'], []), rerun([LOGIN, SAIR], [])] });
   r = await check(env);
   assert.equal(r.cond('battery').ok, true, r.cond('battery').detail);
   assert.match(r.cond('battery').detail, /falha instável/);
   assert.deepEqual(r.data.flaky.map((f) => f.name), [LOGIN, SAIR]);
-  // The same name passing and failing in one re-run (two browsers) is not proof.
-  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], [SAIR])] });
-  assert.match((await check(env)).cond('battery').detail, /saída/);
+  // The same name passing and failing in one re-run (two browsers) is a failure again.
+  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], []), rerun([LOGIN, SAIR], [SAIR])] });
+  r = await check(env);
+  assert.equal(r.cond('battery').ok, false);
+  assert.match(r.cond('battery').detail, /falhou de novo.*saída/);
   // A re-run of another layer, one that selected no test, or one recorded before the names (args only).
-  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], [], { layer: 'unit' })] });
+  env.stamp({ ...failed, reruns: [rerun([LOGIN, SAIR], [], { layer: 'unit' }), rerun([LOGIN, SAIR], [], { layer: 'unit' })] });
   assert.equal((await check(env)).cond('battery').ok, false, 'a re-run of another layer does not count');
   env.stamp({ ...failed, reruns: [rerun([], [])] });
   assert.equal((await check(env)).cond('battery').ok, false, 'a re-run that selected no test counts for nothing');

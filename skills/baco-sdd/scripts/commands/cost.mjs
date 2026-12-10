@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { tables, fold } from '../lib/markdown.mjs';
+import { formatLocal, personZone, wallTime } from '../lib/events.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 
-export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> [--harness <h>] [--turns n] [--tokens n] [--seconds n] [--note s] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity>] [--write [--label <etapa>]] [--json] | baco cost history [--json] [--cwd <dir>]';
+export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity>] [--write [--label <etapa>]] [--json] | baco cost history [--json] [--cwd <dir>]';
 
 const DASH = '—';
 const HARNESS_NAME = { 'claude-code': 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -259,14 +260,16 @@ const validParts = (y, mo, d, h = 0, mi = 0, s = 0) =>
   mo >= 1 && mo <= 12 && d >= 1 && d <= new Date(Date.UTC(y, mo, 0)).getUTCDate() && h <= 23 && mi <= 59 && s <= 59;
 
 // `AAAA-MM-DD`, `AAAA-MM-DD HH:MM[:SS]` (local time, as `date` prints it) or ISO with a zone.
-export function parseTime(s) {
+// A time without offset is read in `zone` (the person's, from `TZ` of `.baco/local.env`: the zone
+// the plan's `Início` was written in), else in the process zone; one with an offset or Z keeps it.
+export function parseTime(s, zone = null) {
   if (typeof s !== 'string') return null;
   const v = s.trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/.exec(v);
   if (m) {
     const p = m.slice(1, 7).map((x) => +(x ?? 0));
     if (!validParts(...p)) return null;
-    const t = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5]).getTime();
+    const t = wallTime(zone, ...p);
     return Number.isNaN(t) ? null : t;
   }
   m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):?(\d{2}))$/.exec(v);
@@ -282,7 +285,7 @@ function deliveryStart(ctx, dir) {
   const plan = join(dir, 'plano.md');
   if (existsSync(plan)) {
     const m = /^\*\*In[ií]cio:\*\*\s*`?([0-9][0-9T: -]+[0-9])`?\s*$/im.exec(readFileSync(plan, 'utf8'));
-    const t = m ? parseTime(m[1]) : null;
+    const t = m ? parseTime(m[1], personZone(ctx.root)) : null;
     if (t !== null) return t;
   }
   const first = git(['log', '--reverse', '--format=%cI', '--', relative(ctx.root, dir)], ctx.root).split('\n')[0];
@@ -336,9 +339,10 @@ async function measure(args, ctx) {
   if (pos.length > 1 || (ent !== undefined && !ENT_ID.test(ent))) return bad('cli.usage', { usage });
   const dir = ent ? deliveryDir(ctx.root, ctx.config, ent) : null;
   const time = {};
+  const zone = personZone(ctx.root);
   for (const k of ['since', 'until']) {
     if (f[k] === undefined) { time[k] = null; continue; }
-    time[k] = parseTime(f[k]);
+    time[k] = parseTime(f[k], zone);
     if (time[k] === null) return bad('cost.bad_time', { flag: k, value: String(f[k]) });
   }
   const sessions = list(f.session);
@@ -384,7 +388,7 @@ async function measure(args, ctx) {
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
-  const window = sessions.length && time.since === null ? `${sessions.length} sessão(ões) escolhida(s)` : `${formatTimestamp(new Date(time.since))} a ${formatTimestamp(new Date(until))}`;
+  const window = sessions.length && time.since === null ? `${sessions.length} sessão(ões) escolhida(s)` : `${formatLocal(new Date(time.since), zone).stamp} a ${formatLocal(new Date(until), zone).stamp}`;
   const messages = [...warnings, { key: 'cost.measure_title', params: { window } },
     { key: 'cost.measure_sources', params: { conductor: result.sources.claude.conductorFiles, subagents: result.sources.claude.subagentFiles, codex: result.sources.codex.sessions } },
     {
@@ -464,6 +468,8 @@ export async function run(args, ctx) {
     if (!v.phase || !v.agent || !v.model || !v.effort) return bad('cli.usage', { usage });
     const harness = f.harness === undefined ? null : str(f.harness);
     if (f.harness !== undefined && !harness) return bad('cli.usage', { usage });
+    const note = str(f.note);
+    if (!note) return bad('cost.note_required', {});
     const n = {};
     for (const k of ['turns', 'tokens', 'seconds']) {
       const raw = f[k];
@@ -473,7 +479,6 @@ export async function run(args, ctx) {
     }
     const path = resolveFile(ctx, ent);
     const md = existsSync(path) ? readFileSync(path, 'utf8') : null;
-    const note = typeof f.note === 'string' ? f.note : '';
     const now = ctx.now ? ctx.now() : new Date();
     writeFileSync(path, appendCost(md, { ent, timestamp: formatTimestamp(now), ...v, ...n, note, harness }));
     const created = md === null;

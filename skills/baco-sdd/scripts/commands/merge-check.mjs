@@ -104,10 +104,14 @@ export function exit3Decided(md, verdictFile) {
 // Names a re-run entry recorded as passed: only when that same name did not also fail in it (two
 // browsers). An entry without the lists (recorded before them) or with both empty (a re-run that
 // selected no test) proves nothing.
-function rerunPassed(r) {
+// A flaky test fails once and then passes in FLAKY_PASSES re-runs of only what failed; failing in
+// any re-run makes it a real failure, so re-running more often never turns a failure into a pass.
+export const FLAKY_PASSES = 2;
+
+function rerunNames(r) {
   const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
   const failed = new Set(names(r.failed));
-  return new Set(names(r.passed).filter((n) => !failed.has(n)));
+  return { passed: new Set(names(r.passed).filter((n) => !failed.has(n))), failed };
 }
 
 // With an `origin` remote, brings `origin/<target>` up to date before it is compared (a push to the
@@ -151,19 +155,24 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   const reruns = (Array.isArray(s.reruns) ? s.reruns : []).filter((r) => r && typeof r === 'object');
   const flaky = [];
   const unproven = [];
+  const again = [];
   for (const l of s.layers) {
     if (l.exit === 0) continue;
     const failures = (Array.isArray(l.failures) ? l.failures : []).filter((f) => f && typeof f === 'object');
     // A failed layer that listed no failing test cannot be proven by a re-run of some tests.
     if (!failures.length) { unproven.push(l.layer); continue; }
-    const own = reruns.filter((r) => r.layer === l.layer).map(rerunPassed);
+    const own = reruns.filter((r) => r.layer === l.layer).map(rerunNames);
     for (const f of failures) {
-      // Flaky only when a re-run of the layer shows that same test name passing.
-      const covered = typeof f.name === 'string' && f.name !== '' && own.some((passed) => passed.has(f.name));
-      if (covered) flaky.push({ layer: l.layer, name: String(f.name ?? '-'), file: f.file });
-      else unproven.push(`${f.name ?? '-'} (${f.file ?? l.layer})`);
+      const label = `${f.name ?? '-'} (${f.file ?? l.layer})`;
+      const named = typeof f.name === 'string' && f.name !== '';
+      // Flaky only when FLAKY_PASSES re-runs of the layer show that same test name passing and none
+      // shows it failing; failing again is a real failure.
+      if (named && own.some((r) => r.failed.has(f.name))) again.push(label);
+      else if (named && own.filter((r) => r.passed.has(f.name)).length >= FLAKY_PASSES) flaky.push({ layer: l.layer, name: f.name, file: f.file });
+      else unproven.push(label);
     }
   }
+  if (again.length) return { reason: 'failed_again', params: { tests: again.join(', ') } };
   if (unproven.length) return { reason: 'failed', params: { tests: unproven.join(', ') } };
   if (flaky.length) return { ok: true, reason: 'ok_flaky', params: { head, tests: flaky.map((f) => `${f.name} (${f.file})`).join(', ') }, flaky };
   return { ok: true, reason: 'ok', params: { head, seconds: typeof s.seconds === 'number' ? s.seconds : '-' } };

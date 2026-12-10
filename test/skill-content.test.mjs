@@ -576,7 +576,7 @@ test('ambientes.md: level table matches every role header, translations and warn
 
 test('SKILL.md: startup ignore check, plain-words communication, autonomy, waiver and edit-tool rules', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  for (const p of ['`.worktrees/`', '`.baco/local.env`', '`.gitignore`', '.git/info/exclude', 'Never ask a non-developer to run a technical command', 'a guard doing its job', 'from the clock (`date`)', 'Autonomous from phase 6', '`baco waive-review`', 'internal independent review is never waived', 'never by shell redirection', 'project scripts that carry their own guard']) {
+  for (const p of ['`.worktrees/`', '`.baco/local.env`', '`.gitignore`', '.git/info/exclude', 'Never ask a non-developer to run a technical command', 'a guard doing its job', 'Times are never estimated', '`baco progress` prints `Agora:`', '`TZ=<zona> date -Iminutes` batched with other work', 'Autonomous from phase 6', '`baco waive-review`', 'internal independent review is never waived', 'never by shell redirection', 'project scripts that carry their own guard']) {
     assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
   }
   assert.ok(/\| 2 \|[^\n]*simplifier/.test(skill) && /\| 7 \|[^\n]*simplifier/.test(skill), 'SKILL.md: simplifier in phases 2 and 7');
@@ -672,9 +672,27 @@ test('language: a phase is always named to the person by number and plain name',
   for (const p of ['0 Configuração', '1 Início do projeto', '2 Especificação', '3 Arquitetura', '4 Planejamento', '5 Publicação das tarefas', '6 Construção', '7 Revisão', '8 Entrega', '9 Reconciliação']) assert.ok(skill.includes(p), `SKILL.md: phase name "${p}" missing`);
 });
 
+// A real delivery: the conductor switched while two test runs it had started in the host's background
+// were still running; their end woke it after it concluded, and it read the results and wrote a report.
+test('end of a run: the stop Situação is the last record, and the host memory is never written', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['The stop `Situação` (any value other than `rodando`) is the last record of the run', 'Never write to the host\'s own memory', '`## Lições aprendidas` in phase 9', 'Antigravity and Codex have this rule only',
+    'it lives outside the project', 'and the next conductors never read it']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  assert.ok(!impl.includes('becomes a permission card'), 'implementation.md: the memory reason is no longer the permission card');
+});
+
+test('conversation size: nothing left running in the background at a switch, and a woken previous conversation does no work', () => {
+  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
+  for (const p of ['with nothing left running in the background, open the next conversation', 'A previous conversation woken by anything does no work: it concludes again and ends.']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  const dispatch = ref('dispatch.md');
+  for (const p of ['**Woken after the switch.**', 'whatever woke it', 'the end of a command it left running in the background', 'a subagent\'s result', 'no report of what arrived', '`concluir`, without `link`', 'Only the person writing to it directly gets an answer', '**Nothing left running in the background.**', 'Before `abrir`', '`run_in_background`', 'went asynchronous', '`TaskStop`', 'stretches of up to 9 minutes', 'Never start a run detached from the host', 'Let every command and subagent this conversation left running in the background end']) assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
+  const impl = ref('implementation.md');
+  for (const p of ['leave no command or subagent running in the host\'s background', '"Nothing left running in the background"', '"Woken after the switch"']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+});
+
 test('conversation size: never asks in any phase, state where the phase keeps it, title sequence, no message back', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 290000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 180000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
   // Asking before a switch is gone everywhere, and so is the key that used to allow it.
   for (const p of ['ask whether to continue in a new conversation', '`context.auto_handoff` is true', '**Person present**', 'even below the threshold', '**Autonomous run** (phases 6, 7 and 8']) assert.ok(!skill.includes(p), `SKILL.md: old "${p}" still there`);
   const dispatch = ref('dispatch.md');
@@ -688,7 +706,7 @@ test('conversation size: never asks in any phase, state where the phase keeps it
   assert.ok(hook.includes('Conversation size') && !/and stop\b/.test(hook), 'hook note points to the rule, without "stop"');
   assert.ok(hook.includes('in any phase: never ask whether to switch') && !hook.includes('phases 6 to 8'), 'hook note: the same message in every phase');
   const conf = configureAll();
-  for (const p of ['**8. Conversation size**', 'a partir de 290 mil tokens de contexto, troco para uma conversa nova sem perguntar','There is no second question: the switch never asks, in any phase', 'em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar', 'Never write `auto_handoff`', 'A `context.auto_handoff` line written by an older version is no longer read']) assert.ok(conf.includes(p), `configure: "${p}" missing`);
+  for (const p of ['**8. Conversation size**', 'a partir de 180 mil tokens de contexto, troco para uma conversa nova sem perguntar','There is no second question: the switch never asks, in any phase', 'em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar', 'Never write `auto_handoff`', 'A `context.auto_handoff` line written by an older version is no longer read']) assert.ok(conf.includes(p), `configure: "${p}" missing`);
   for (const p of ['posso trocar para uma conversa nova sem te perguntar', '(a) perguntar antes de cada troca', 'Yes to the second -> `auto_handoff: on`']) assert.ok(!conf.includes(p), `configure: old "${p}" still there`);
   assert.ok(!read(join(TEMPLATES, 'config.yaml')).includes('auto_handoff'), 'config.yaml template: no auto_handoff');
   const prog = read(join(TEMPLATES, 'progresso.md'));
@@ -783,7 +801,7 @@ test('the plan decides harness, model and effort per task and role; the conducto
   const amb = ref('ambientes.md');
   assert.ok(!/codex exec [^`]*--ephemeral/.test(amb),'ambientes.md: a Codex call must keep its session, or cost measure cannot read it');
   assert.ok(amb.includes('No `--ephemeral`'), 'ambientes.md: says why the Codex session is kept');
-  for (const p of ['## 5. Harnesses of the project', 'decided in the plan, never at run time', 'only read-only roles', '`implementers: on`', 'codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -s read-only', '-o <answer file>', 'opencode run -m <provider/model>', '--harness', '## 8. Running a role in a fresh session', 'The pr-reviewer never runs in this conversation']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  for (const p of ['## 5. Harnesses of the project', 'decided in the plan, never at run time', 'only read-only roles', '`implementers: on`', 'codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only', '-o <answer file>', 'opencode run -m <provider/model>', '--harness', '## 8. Running a role in a fresh session', 'The pr-reviewer never runs in this conversation']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
   assert.ok(skill.includes('the pr-reviewer never runs inline'), 'SKILL.md: the pr-reviewer never runs inline');
   assert.ok(ref('dispatch.md').includes('git status --porcelain --ignored --untracked-files=all -- .baco .worktrees'), 'dispatch.md: ignored paths in the check');
@@ -1009,7 +1027,7 @@ test('1.10.0 review fixes: specialist kinds, Antigravity npm/npx limit, conversa
   const tools = ref('configure-questions-tools.md');
   assert.ok(tools.includes('o BACO recusa publicar pacotes e baixar pacotes novos pelo `npx`, mas o `node` ainda pode rodar qualquer programa'), 'sandbox question: honest limit');
   // Conversation size: no more 80% example numbers.
-  assert.ok(tools.includes('about 367 mil') && tools.includes('290 mil') && !tools.includes('320 mil'), 'configure-questions-tools.md: 367 mil / 290 mil example');
+  assert.ok(tools.includes('about 367 mil') && tools.includes('180 mil') && !tools.includes('320 mil') && !tools.includes('290 mil'), 'configure-questions-tools.md: 367 mil / 180 mil example');
   // merge-check conditions where they are listed.
   const del = ref('delivery.md');
   for (const p of ['`acceptance`', '`review.pr.reviewer: ambos`', 'fetching the destination from `origin`', 'the PR open and into that destination', 'not ok under `delivery.integration_merge: auto`']) assert.ok(del.includes(p), `delivery.md: "${p}" missing`);
@@ -1187,4 +1205,96 @@ test('handoff request prompts explicitly instruct the new conversation to set Si
   const phrase = 'Grave o link desta conversa em "Conversa condutora" e mude "Situação" para "rodando" antes do primeiro passo.';
   assert.ok(ref('dispatch.md').includes(phrase), 'dispatch.md: handoff prompt must set Situação to rodando');
   assert.ok(ref('implementation.md').includes(phrase), 'implementation.md: handoff prompt must set Situação to rodando');
+});
+
+test('lean start of the conversation: question 8B per host, written only with the person\'s ok, never the host server', () => {
+  // 8B lives in configure.md (the questions file is at its size cap); question 8 points to it.
+  assert.ok(ref('configure-questions-tools.md').includes('Question 8B, the lean start of the conversation, comes right after this one'), 'question 8 points to 8B');
+  const conf = ref('configure.md');
+  const i = conf.indexOf('**8B. Lean start of the conversation**');
+  assert.ok(i > conf.indexOf('## Question 8B') && i < conf.indexOf('## Write the file'), 'question 8B has its own section before "Write the file"');
+  const q = conf.slice(i, conf.indexOf('## Write the file'));
+  // Claude Code: project-scoped keys, verified in the docs and measured.
+  for (const p of ['`.claude/settings.local.json`', '`disableClaudeAiConnectors: true`', '`deniedMcpServers`', '`{"serverName": "<name>"}`', '`enabledPlugins`', 'from the next conversation']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  // What is never switched off, and why skills and instruction files stay.
+  for (const p of ['the host\'s own server', '`ratoeira`', 'never `baco`', 'managed by the organization', '`skillListingBudgetFraction`', '`claudeMdExcludes`', '`--bare`']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  // Scope said to the person: this project only, every conversation in it.
+  assert.ok(q.includes('só neste projeto') && q.includes('as outras pastas e as suas configurações não mudam'), '8B: scope in pt-BR');
+  // The other hosts, each with its reason.
+  for (const p of ['Antigravity', '`.agents/mcp_config.json` only adds servers', 'Codex', 'skills.max_context_tokens=2500', '`.codex/config.toml`', 'pending host request']) assert.ok(q.includes(p), `8B: "${p}" missing`);
+  assert.ok(!/[–—]/.test(q), '8B: no em or en dash');
+  // Written with the execution rules, after the ok, and named in the summary.
+  assert.ok(conf.includes('| 8, 8B |'), 'configure.md index: 8B');
+  assert.ok(conf.includes('the lean-start keys of question 8B'), 'configure.md: 8B written in step 7');
+  assert.ok(conf.includes('Começo da conversa:'), 'configure.md: 8B in the final summary');
+  // Codex calls carry the smaller skill catalog, scoped to the call.
+  const amb = ref('ambientes.md');
+  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only'), 'ambientes.md: Codex read-only call with the skill cap');
+  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<effort> -c skills.max_context_tokens=2500 <sandbox flags>'), 'ambientes.md: Codex implementer call with the skill cap');
+});
+
+test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape, Ratoeira window, auto-push note', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['**Resume reads by section.**', 'then only the rows or section of the task in hand', 'paid again on every later response']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  for (const p of ['**Tasks that need an MCP tool.**', 'never to the conductor itself', 'When no subagent or harness can reach that MCP', 'keeps only a short result in `progresso.md`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  for (const p of ['**Shape of the message.**', '`O que foi entregue`', '`Onde está`', '`O que espera por você`', '`O que decidi e você pode querer mudar`', '`Pendências`', '`Custo`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  assert.ok(ref('delivery.md').includes('"Shape of the message"'), 'delivery.md: closeout points to the fixed shape');
+  const tools = ref('configure-questions-tools.md');
+  for (const p of ['leave `autoCompactWindow` unset', 'Do not propose 400000 there', 'and the environment is not the Ratoeira']) {
+    assert.ok(tools.includes(p), `configure-questions-tools.md: "${p}" missing`);
+  }
+  for (const p of ['**A run that restarts by itself.**', 'check for an automatic push by the environment before treating it as a failure']) {
+    assert.ok(ref('delivery.md').includes(p), `delivery.md: "${p}" missing`);
+  }
+});
+
+test('waiting is one blocking call per wait, never a polling loop, in every host', () => {
+  assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, no polling loop'), 'SKILL.md: waiting rule');
+  const dispatch = ref('dispatch.md');
+  for (const p of ['### Waiting without polling', 'never with a loop of check, sleep and check again in separate responses',
+    'never with a watch you leave in the background', 'section 5, step 3 says (the one CI rule)', '`baco harness-run wait`',
+    'Not `gh run watch` or `gh pr checks --watch`', 'make one new blocking call of the same kind',
+    'never read the output file of a command the host moved to the background',
+    'Claude Code: the Bash tool accepts a `timeout` of up to 600000 ms', 'Do not start a wait with `run_in_background`',
+    'Antigravity CLI and Codex: no notice when a background command ends', 'pass `--max` below it']) {
+    assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
+  }
+  assert.ok(!/[–—]/.test(dispatch), 'dispatch.md: no em or en dash');
+  for (const name of ['delivery.md', 'implementation.md', 'ambientes.md']) {
+    assert.ok(ref(name).includes('"Waiting without polling"'), `${name}: points to the waiting rule`);
+  }
+  // One CI rule, in delivery.md step 3: foreground ci-wait stretches of up to 9 minutes, never a background watch.
+  const delivery = ref('delivery.md');
+  for (const p of ['one `baco ci-wait --pr <number>` call of up to 9 minutes', 'repeated while it exits 2', 'Never a background watch',
+    'where `gh pr checks --watch` prints the whole table again on every refresh outside a terminal']) {
+    assert.ok(delivery.includes(p), `delivery.md: "${p}" missing`);
+  }
+  assert.ok(ref('review.md').includes('section 5, step 3 says (`baco ci-wait --pr <number>` in the foreground'), 'review.md: points to the one CI rule');
+  for (const name of ['delivery.md', 'review.md']) {
+    assert.ok(!/one `gh pr checks <number> --watch` call|start one background wait or check once/.test(ref(name)), `${name}: old CI wait advice left`);
+  }
+});
+
+test('a flaky test is defined by at most two re-runs, and a second flaky blocks the merge', () => {
+  const impl = ref('implementation.md');
+  for (const p of ['**Unstable (flaky) failure.**', 'Re-run only the failed tests on the same code, at most twice',
+    'Fails again in a re-run: a real failure', 'never merge it', 'Fails once, then passes in both re-runs: flaky',
+    'the failure signature', 'the run links or log paths of the failure and of both re-runs', 'name it in the end summary',
+    'The same test flaky a second time in the same delivery', 'it blocks the merge until it is fixed or the person accepts it explicitly',
+    '`baco ci-wait --run <run-id>`', '`failed_again`']) {
+    assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
+  }
+  const delivery = ref('delivery.md');
+  assert.ok(delivery.includes('at most twice: `gh run rerun <run-id> --failed`, then `baco ci-wait --run <run-id>`'), 'delivery.md: CI re-runs counted');
+  assert.ok(delivery.includes('at most two re-runs of only those tests'), 'delivery.md: battery re-runs counted');
+  const triage = ref('roles/ci-triage.md');
+  assert.ok(triage.includes('at most two re-runs of only what failed'), 'ci-triage: re-run count');
+  assert.ok(triage.includes('a test that failed again in a re-run is never `instável`'), 'ci-triage: failing again is real');
+  for (const text of [impl, delivery, triage]) assert.ok(!/"Unstable failure"/.test(text), 'old section name left');
 });

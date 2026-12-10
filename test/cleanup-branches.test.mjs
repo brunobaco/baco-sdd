@@ -32,11 +32,34 @@ test('planCleanup: main, current and non-baco branches are never candidates', ()
   assert.deepEqual(r, []);
 });
 
-test('planCleanup: delivery needs integration; task falls back only to delivery', () => {
-  const noInt = planCleanup({ ...base, integration: null, branches: ['main', 'baco/ENT-001', 'baco/ENT-001-T01'], worktrees: [], isMergedInto: () => true });
-  assert.deepEqual(noInt.map((c) => c.branch), ['baco/ENT-001-T01']);
+test('planCleanup: a delivery merged into integration, or by a normal merge straight into main, is a candidate; a task falls back to delivery, integration, main', () => {
+  const noInt = planCleanup({ ...base, integration: null, mainBranch: 'main', branches: ['main', 'baco/ENT-001', 'baco/ENT-001-T01'], worktrees: [],
+    isMergedInto: () => true, tipOf: (b) => `sha-${b}` });
+  assert.deepEqual(noInt.map((c) => [c.branch, c.target]), [['baco/ENT-001-T01', 'baco/ENT-001'], ['baco/ENT-001', 'main']]);
   const noDelivery = planCleanup({ ...base, branches: ['main', 'develop', 'baco/ENT-001-T01'], worktrees: [], isMergedInto: () => true });
   assert.equal(noDelivery[0].target, 'develop');
+  // Merged into main only (no integration merge): main is the target.
+  const onlyMain = planCleanup({ ...base, mainBranch: 'main', branches: ['main', 'develop', 'baco/ENT-003', 'baco/ENT-004-T01'], worktrees: [],
+    isMergedInto: merged(new Set(['baco/ENT-003>main', 'baco/ENT-004-T01>main'])), tipOf: (b) => `sha-${b}` });
+  assert.deepEqual(onlyMain.map((c) => [c.branch, c.reason, c.target]), [['baco/ENT-004-T01', 'task_merged', 'main'], ['baco/ENT-003', 'delivery_merged', 'main']]);
+  // Not merged anywhere (a squash merge looks like this to git): kept.
+  assert.deepEqual(planCleanup({ ...base, mainBranch: 'main', branches: ['main', 'develop', 'baco/ENT-005'], worktrees: [], isMergedInto: () => false }), []);
+  // A delivery branch at the very tip of main (nothing of its own) cannot be told from a new empty branch: kept.
+  assert.deepEqual(planCleanup({ ...base, integration: null, mainBranch: 'main', branches: ['main', 'baco/ENT-006'], worktrees: [],
+    isMergedInto: () => true, tipOf: () => 'same' }), []);
+});
+
+test('a delivery merged straight into main by a merge commit is deleted by --apply and tagged on that merge', async () => {
+  const dir = await deliveryFixture();
+  g(dir, 'checkout', '-q', 'main');
+  g(dir, 'merge', '-q', '--no-ff', '-m', 'merge ent into main', 'baco/ENT-002');
+  const mergeCommit = g(dir, 'rev-parse', 'main');
+  const dry = JSON.parse((await run(['cleanup-branches', '--json', '--cwd', dir])).out.stdout);
+  assert.deepEqual(dry.candidates.map((c) => [c.branch, c.target]), [['baco/ENT-002', 'main']]);
+  const res = await run(['cleanup-branches', '--apply', '--json', '--cwd', dir]);
+  assert.equal(res.code, 0, res.out.stderr);
+  assert.ok(!branchesOf(dir).includes('baco/ENT-002'));
+  assert.equal(g(dir, 'rev-parse', 'entrega/ENT-002^{commit}'), mergeCommit);
 });
 
 test('planCleanup: normalizes refs/heads names and skips branch checked out in the main worktree', () => {

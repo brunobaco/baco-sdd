@@ -31,4 +31,4 @@ When the conductor asks for the business test script ([delivery.md](../delivery.
 - Do not invent benefits, dates or numbers.
 
 ## Output contract
-Edit the slot in `aceite.md` and return a two-line note to the conductor: what you wrote and any point you left out because the evidence did not support it. The conductor commits the file and records the run with `baco cost add ENT-NNN --phase 8 --agent writer --model <m> --effort <e>`.
+Edit the slot in `aceite.md` and return a two-line note to the conductor: what you wrote and any point you left out because the evidence did not support it. The conductor commits the file and records the run with `baco cost add ENT-NNN --phase 8 --agent writer --model <m> --effort <e> --note "redator do aceite"`.

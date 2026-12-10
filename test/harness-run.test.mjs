@@ -1,0 +1,563 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { main } from '../skills/baco-sdd/scripts/baco.mjs';
+import { makeRepo } from './helpers/tmprepo.mjs';
+import { SKILL_ROOT } from './helpers/content.mjs';
+import { withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
+
+// `baco harness-run start|wait`: one call to another AI tool costs the conductor two responses. The
+// engine picks the account, prepares the task folder, checks the read rules, starts the tool in the
+// background and, in `wait`, reads the answer, resumes a denial, switches a spent account, cleans
+// the task folder, records the cost and lists the Ratoeira conversations to conclude. The tools
+// here are fakes on the PATH: no real AI call is ever made.
+
+const temps = [];
+const tmp = (p = 'baco-hrun-') => { const d = mkdtempSync(join(tmpdir(), p)); temps.push(d); return d; };
+after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
+
+const READ_TEMPLATE = readFileSync(join(SKILL_ROOT, 'templates', 'antigravity', 'leitura.json'), 'utf8');
+const FAKE = tmp('baco-hrun-bin-');
+const CALLS = join(FAKE, 'calls.jsonl');
+const SESSION = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+
+// Each fake logs its arguments, folder, HOME and entrypoint, then answers by the words in its prompt:
+// DEMORA (answers after 1.5 s), LENTA (after 5 s), NEGA (one denial), NEGA_SEMPRE (denies every resume too),
+// COTA_A1 (out of quota only on account a1), COTA (out of quota).
+const header = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null }) + '\\n');
+const at = (f) => (args.indexOf(f) === -1 ? null : args[args.indexOf(f) + 1]);
+const p = at('-p') || args[args.length - 1] || '';
+const late = (f) => setTimeout(f, /LENTA/.test(p) ? 5000 : /DEMORA/.test(p) ? 1500 : 50);
+`;
+const AGY = `${header}
+const resumed = at('--conversation');
+const conv = resumed || (/NEGA_SEMPRE/.test(p) ? 'negasempre-' : 'conv-') + Math.random().toString(16).slice(2, 10);
+const out = (o) => process.stdout.write(JSON.stringify({ conversation_id: conv, status: 'SUCCESS', response: '', duration_seconds: 3, num_turns: 1,
+  usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 }, ...o }));
+process.stderr.write('a log line of the tool\\n');
+late(() => {
+  if ((resumed && resumed.startsWith('negasempre')) || (!resumed && /NEGA/.test(p))) return out({ denied_actions: [{ action: 'command' }] });
+  if (/COTA_A1/.test(p) && String(process.env.HOME).includes('antigravity-a1')) return out({ status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' });
+  out({ response: 'RESPOSTA ' + p });
+});
+`;
+const CODEX = `${header}
+process.stderr.write('OpenAI Codex\\n--------\\nsession id: ${SESSION}\\n--------\\n');
+late(() => {
+  if (/COTA/.test(p)) { process.stderr.write("ERROR: You've hit your usage limit.\\n"); process.exit(1); }
+  fs.writeFileSync(at('-o'), 'RESPOSTA CODEX ' + p);
+});
+`;
+const CLAUDE = `${header}
+late(() => {
+  if (/COTA/.test(p)) { process.stderr.write('Claude AI usage limit reached\\n'); process.exit(1); }
+  process.stdout.write('RESPOSTA CLAUDE ' + p);
+});
+`;
+
+before(() => {
+  for (const [name, body] of [['agy', AGY], ['codex', CODEX], ['claude', CLAUDE]]) {
+    writeFileSync(join(FAKE, name), body);
+    chmodSync(join(FAKE, name), 0o755);
+  }
+  process.env.PATH = `${FAKE}${delimiter}${process.env.PATH}`;
+  process.env.BACO_HOME = tmp('baco-hrun-home-');
+  process.env.BACO_RATOEIRA = '0';
+  // The suite may itself run inside Claude Code, which marks its shell: the conductor is set per test.
+  delete process.env.CLAUDECODE;
+});
+
+const calls = () => (existsSync(CALLS) ? readFileSync(CALLS, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const resetCalls = () => rmSync(CALLS, { force: true });
+
+const capture = () => {
+  const out = { stdout: '', stderr: '' };
+  return { out, io: { stdout: { write: (s) => { out.stdout += s; } }, stderr: { write: (s) => { out.stderr += s; } } } };
+};
+const baco = async (dir, args, { json = true } = {}) => {
+  const c = capture();
+  const code = await main([...args, ...(json ? ['--json'] : []), '--cwd', dir], c.io);
+  return { code, data: json && c.out.stdout ? JSON.parse(c.out.stdout) : null, text: c.out.stdout + c.out.stderr };
+};
+
+const CONFIG = [
+  'language: pt-BR',
+  'harnesses:',
+  '  antigravity:',
+  '    models: { forte: gemini-x-high }',
+  '  codex:',
+  '    models: { forte: modelo-codex }',
+  '  claude-code:',
+  '    models: { forte: opus }',
+  '  opencode:',
+  '    models: { forte: algum/modelo }',
+  '',
+].join('\n');
+
+const project = (files = {}) => makeRepo({
+  '.gitignore': '.baco/logs/\n.baco/local.env\n.worktrees/\n',
+  '.baco/config.yaml': CONFIG,
+  '.baco/antigravity/leitura.json': READ_TEMPLATE,
+  'docs/entregas/ENT-001-exemplo/progresso.md': '# Progresso\n',
+  ...files,
+});
+
+// `over` may hold its own `--prompt`, which then replaces the default one.
+const reader = (over = []) => ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'task-reviewer', '--model', 'gemini-x-high',
+  ...(over.includes('--prompt') ? [] : ['--prompt', 'Leia o pedido']), '--answer', '.baco/logs/resposta.md', ...over];
+const wait = (dir, extra = []) => baco(dir, ['harness-run', 'wait', '--max', '20', ...extra]);
+
+test('harness-run start: an Antigravity reviewer starts in the background with the prescribed arguments and returns at once', async () => {
+  resetCalls();
+  const dir = await project();
+  const t0 = Date.now();
+  const r = await baco(dir, reader(['--prompt', 'Leia LENTA']));
+  assert.equal(r.code, 0, r.text);
+  assert.ok(Date.now() - t0 < 4500, 'start does not wait for the tool');
+  assert.equal(r.data.runs.length, 1);
+  const run = r.data.runs[0];
+  assert.match(run.id, /^[A-Za-z0-9._-]+$/);
+  assert.equal(run.account, 'padrao');
+  const state = JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'harness-run', `${run.id}.json`), 'utf8'));
+  assert.equal(state.status, 'running');
+  const w = await wait(dir);
+  assert.equal(w.code, 0, w.text);
+  const [call] = calls();
+  // The engine puts the read rules line before the conductor's prompt (Antigravity only).
+  assert.deepEqual(call.args, ['-p', withRules('reader', 'Leia LENTA'), '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--output-format', 'json']);
+  assert.ok(call.args[1].startsWith('Você só lê: use suas ferramentas de ler e buscar arquivos'));
+  assert.equal(call.cwd, dir);
+  assert.equal(w.data.finished.length, 1);
+  const f = w.data.finished[0];
+  assert.equal(f.outcome, 'written');
+  assert.equal(f.answer, join(dir, '.baco', 'logs', 'resposta.md'));
+  assert.equal(readFileSync(f.answer, 'utf8'), `RESPOSTA ${withRules('reader', 'Leia LENTA')}`);
+  assert.equal(f.tokens, 15);
+  assert.deepEqual(w.data.running, []);
+  assert.deepEqual(w.data.conclude, []);
+  // The usage is in the ledger of harness-answer, for baco cost measure.
+  const ledger = readFileSync(join(dir, '.baco', 'logs', 'uso-ferramentas.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(ledger[0].agent, 'task-reviewer');
+  assert.equal(ledger[0].account, 'padrao');
+  // Nothing left: a second wait says so at once.
+  const again = await wait(dir);
+  assert.equal(again.code, 0);
+  assert.deepEqual(again.data.finished, []);
+  assert.match((await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false })).text, /nenhuma chamada/i);
+});
+
+test('harness-run start: refuses a read-rules file that differs from the template, and starts nothing', async () => {
+  resetCalls();
+  const dir = await project({ '.baco/antigravity/leitura.json': '{"permissions":{"allow":["command(*)"]}}\n' });
+  const r = await baco(dir, reader());
+  assert.equal(r.code, 1);
+  assert.match(r.text, /leitura\.json/);
+  const missing = await project({ '.baco/antigravity/leitura.json': null });
+  assert.equal((await baco(missing, reader())).code, 1);
+  assert.deepEqual(calls(), []);
+  assert.ok(!existsSync(join(dir, '.baco', 'logs', 'harness-run')) || readdirSync(join(dir, '.baco', 'logs', 'harness-run')).length === 0);
+});
+
+// A command the call's rules deny ends an Antigravity call with no answer, and the same brief may go
+// to the role's reserve on another tool: start refuses, for every tool, a prompt that asks for sed,
+// for npx (a reader runs none; an implementer only npx --no) or for a path outside the call's folder.
+test('harness-run start: refuses a prompt that asks for a denied command or a path outside the folder, on every tool, and calls nothing', async () => {
+  resetCalls();
+  const dir = await project();
+  const cases = [
+    [reader(['--prompt', "Rode sed -n '1,40p' src/a.js e revise"]), 'hrun.prompt_sed'],
+    [reader(['--prompt', 'Leia /etc/outro/AGENTS.md antes de revisar']), 'hrun.prompt_outside'],
+    [reader(['--prompt', 'Leia ../AGENTS.md antes de revisar']), 'hrun.prompt_outside'],
+    [reader(['--prompt', 'Rode npx vitest run e revise']), 'hrun.prompt_npx'],
+    [['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto',
+      '--prompt', "Rode sed -n '1,40p' a.js", '--answer', '.baco/logs/pr.md'], 'hrun.prompt_sed'],
+    [['harness-run', 'start', '--harness', 'claude-code', '--agent', 'pr-reviewer', '--model', 'sonnet', '--effort', 'medio',
+      '--prompt', 'Leia ~/notas/AGENTS.md', '--answer', '.baco/logs/rev.md'], 'hrun.prompt_outside'],
+  ];
+  for (const [args, key] of cases) {
+    const r = await baco(dir, args);
+    assert.equal(r.code, 1, `${args.join(' ')}: ${r.text}`);
+    assert.deepEqual(r.data.refused.map((x) => x.key), [key]);
+    assert.deepEqual(r.data.runs, []);
+  }
+  const text = (await baco(dir, reader(['--prompt', 'Leia /etc/outro/AGENTS.md']), { json: false })).text;
+  assert.match(text, /\/etc\/outro\/AGENTS\.md/);
+  assert.match(text, /nada foi chamado/);
+  assert.deepEqual(calls(), [], 'nothing was called');
+  // A path inside the folder goes through.
+  const ok = await baco(dir, reader(['--prompt', `Leia ${join(dir, '.baco', 'logs', 'pedido.md')} e siga`]));
+  assert.equal(ok.code, 0, ok.text);
+  await wait(dir);
+});
+
+test('harness-run: refuses when .baco/logs/ is not git-ignored, an unknown tool, and an implementer on Codex or Claude Code with Claude Code conducting', async () => {
+  const notIgnored = await project({ '.gitignore': '.worktrees/\n' });
+  const a = await baco(notIgnored, reader());
+  assert.equal(a.code, 1);
+  assert.equal(a.data.refused[0].key, 'hrun.not_ignored');
+  assert.match((await baco(notIgnored, reader(), { json: false })).text, /gitignore/);
+  const dir = await project();
+  const open = await baco(dir, ['harness-run', 'start', '--harness', 'opencode', '--agent', 'pr-reviewer', '--model', 'algum/modelo', '--prompt', 'x', '--answer', '.baco/logs/r.md']);
+  assert.equal(open.code, 1);
+  assert.match(open.text, /opencode/);
+  // With Claude Code conducting, its own builder is a subagent and a Codex write call waits for the
+  // person's permission rule: both stay out of harness-run.
+  const on = await project({ '.baco/config.yaml': CONFIG.replace('    models: { forte: modelo-codex }', '    models: { forte: modelo-codex }\n    implementers: true')
+    .replace('    models: { forte: opus }', '    models: { forte: opus }\n    implementers: true') });
+  process.env.CLAUDECODE = '1';
+  try {
+    for (const [harness, model] of [['codex', 'modelo-codex'], ['claude-code', 'opus']]) {
+      const r = await baco(on, ['harness-run', 'start', '--harness', harness, '--agent', 'implementer-standard', '--model', model, '--effort', 'medio',
+        '--prompt', 'x', '--answer', '.baco/logs/r.md', '--task', on]);
+      assert.equal(r.code, 1, harness);
+      assert.equal(r.data.refused[0].key, 'hrun.implementer_manual', harness);
+    }
+  } finally {
+    delete process.env.CLAUDECODE;
+  }
+  for (const bad of [
+    ['harness-run'], ['harness-run', 'go'], ['harness-run', 'start'],
+    ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'x', '--model', 'm', '--answer', '.baco/logs/r.md'],
+    ['harness-run', 'wait', '--max', 'muito'],
+    ['harness-run', 'start', '--harness', 'codex', '--agent', 'x', '--model', 'm', '--prompt', 'p', '--answer', '.baco/logs/r.md'],
+  ]) assert.equal((await baco(dir, bad)).code, 64, bad.join(' '));
+});
+
+test('harness-run wait: a denial is resumed by the engine with the resume message, and the final answer is written', async () => {
+  resetCalls();
+  const dir = await project();
+  assert.equal((await baco(dir, reader(['--prompt', 'Leia NEGA']))).code, 0);
+  const w = await wait(dir);
+  assert.equal(w.code, 0, w.text);
+  const [first, second] = calls();
+  assert.ok(!first.args.includes('--conversation'));
+  const conv = second.args[second.args.indexOf('--conversation') + 1];
+  assert.match(conv, /^conv-/);
+  assert.equal(second.args[1], 'Esse comando foi negado e não será liberado: aqui você só lê. Siga a instrução original sem ele.');
+  assert.deepEqual(second.args.slice(2), ['--conversation', conv, '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--output-format', 'json']);
+  assert.equal(w.data.finished[0].outcome, 'written');
+  assert.equal(w.data.finished[0].resumes, 1);
+});
+
+test('harness-run wait in the Ratoeira: after two resumes a third denial fails, and its one conversation is listed to conclude', async () => {
+  resetCalls();
+  const dir = await project();
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    assert.equal((await baco(dir, reader(['--prompt', 'Leia NEGA_SEMPRE']))).code, 0);
+    const w = await wait(dir, ['--de', 'pessoa%40example.com']);
+    assert.equal(calls().length, 3);
+    const f = w.data.finished[0];
+    assert.equal(f.outcome, 'denied');
+    assert.equal(f.resumes, 2);
+    assert.equal(w.data.conclude.length, 1);
+    assert.match(w.data.conclude[0], /^\/portal\/\?chat=antigravity%3Anegasempre-[0-9a-f]+&de=pessoa%40example\.com$/);
+    const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
+    assert.doesNotMatch(text.text, /concluir/);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
+test('harness-run wait: a spent account is marked and the same call repeats on the next account; both conversations are concluded', async () => {
+  resetCalls();
+  const accounts = tmp('baco-hrun-acc-');
+  for (const id of ['a1', 'a2']) {
+    mkdirSync(join(accounts, id, 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(accounts, id, 'antigravity-cli', 'antigravity-oauth-token'), id);
+  }
+  const dir = await project({ '.baco/local.env': `BACO_ACCOUNTS_ANTIGRAVITY=${join(accounts, 'a1')}:${join(accounts, 'a2')}\n` });
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, reader(['--prompt', 'Leia COTA_A1']));
+    assert.equal(s.data.runs[0].account, 'a1');
+    const w = await wait(dir);
+    const f = w.data.finished[0];
+    assert.equal(f.outcome, 'written', w.text);
+    assert.equal(f.account, 'a2');
+    const [one, two] = calls();
+    assert.ok(one.home.includes('antigravity-a1'));
+    assert.ok(two.home.includes('antigravity-a2'));
+    assert.equal(two.args[1], withRules('reader', 'Leia COTA_A1'), 'the brief is unchanged');
+    assert.ok(!two.args.includes('--conversation'));
+    const spent = JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'contas.json'), 'utf8'));
+    assert.ok(spent.antigravity.a1);
+    assert.equal(w.data.conclude.length, 2);
+    const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
+    assert.equal(text.code, 0);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
+test('harness-run: an Antigravity implementer gets its task folder prepared, the implementer arguments, and the folder cleaned at the end', async () => {
+  resetCalls();
+  const dir = await project({ '.baco/config.yaml': CONFIG.replace('    models: { forte: gemini-x-high }', '    models: { forte: gemini-x-high }\n    implementers: true\n    sandbox: rede') });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', join(dir, '.worktrees', 'T-001')], { cwd: dir });
+  const task = join(dir, '.worktrees', 'T-001');
+  const s = await baco(dir, ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'implementer-standard', '--model', 'gemini-x-high',
+    '--prompt', 'Construa DEMORA', '--answer', '.baco/logs/T-001.md', '--task', task]);
+  assert.equal(s.code, 0, s.text);
+  assert.ok(existsSync(join(task, '.agents', 'baco-construcao.json')), 'prepared while it runs');
+  assert.ok(existsSync(join(task, '.agents', 'hooks.json')), 'rede keeps the write hook');
+  const w = await wait(dir);
+  assert.equal(w.data.finished[0].outcome, 'written', w.text);
+  const [call] = calls();
+  assert.equal(call.cwd, task);
+  assert.deepEqual(call.args, ['-p', withRules('implementer', 'Construa DEMORA'), '--settings', '.agents/baco-construcao.json', '--model', 'gemini-x-high', '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json']);
+  assert.ok(!existsSync(join(task, '.agents')), 'cleaned at the end');
+  assert.equal(w.data.finished[0].cleaned, true);
+  // Only with implementers on in the config.
+  const off = await project();
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-002', join(off, '.worktrees', 'T-002')], { cwd: off });
+  const refused = await baco(off, ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'implementer-standard', '--model', 'gemini-x-high',
+    '--prompt', 'x', '--answer', '.baco/logs/T-002.md', '--task', join(off, '.worktrees', 'T-002')]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.text, /implementers/);
+  assert.ok(!existsSync(join(off, '.worktrees', 'T-002', '.agents')));
+});
+
+test('harness-run: a Codex reviewer runs read-only with -o into the engine\'s file; the session id gives the Ratoeira link', async () => {
+  resetCalls();
+  const dir = await project();
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto',
+      '--prompt', 'Leia o pedido', '--answer', '.baco/logs/pr.md']);
+    assert.equal(s.code, 0, s.text);
+    const w = await wait(dir);
+    const [call] = calls();
+    assert.equal(call.bin, 'codex');
+    const o = call.args[call.args.indexOf('-o') + 1];
+    assert.deepEqual(call.args, ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=high', '-c', 'skills.max_context_tokens=2500', '-s', 'read-only', '-C', dir, '-o', o, 'Leia o pedido']);
+    assert.equal(w.data.finished[0].outcome, 'written');
+    assert.equal(readFileSync(join(dir, '.baco', 'logs', 'pr.md'), 'utf8'), 'RESPOSTA CODEX Leia o pedido');
+    assert.deepEqual(w.data.conclude, [`/portal/?chat=codex%3A${SESSION}&de=`]);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
+test('harness-run: a Claude Code reviewer runs with the read-only tools, its own session id and a non-sdk entrypoint', async () => {
+  resetCalls();
+  const dir = await project();
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'task-reviewer', '--model', 'sonnet', '--effort', 'medio',
+      '--prompt', 'Leia o pedido', '--answer', '.baco/logs/rev.md']);
+    assert.equal(s.code, 0, s.text);
+    const w = await wait(dir);
+    const [call] = calls();
+    assert.equal(call.bin, 'claude');
+    assert.equal(call.entry, 'baco-sdd');
+    const sid = call.args[call.args.indexOf('--session-id') + 1];
+    assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    assert.deepEqual(call.args.slice(0, 11), ['-p', 'Leia o pedido', '--model', 'sonnet', '--effort', 'medium', '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep,Bash', '--allowedTools']);
+    assert.ok(!call.args.includes('--no-session-persistence'));
+    assert.equal(readFileSync(join(dir, '.baco', 'logs', 'rev.md'), 'utf8'), 'RESPOSTA CLAUDE Leia o pedido');
+    assert.deepEqual(w.data.conclude, [`/portal/?chat=claude%3A${sid}&de=`]);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
+const withBuilder = (harness, sandbox) => CONFIG.replace(
+  harness === 'codex' ? '    models: { forte: modelo-codex }' : '    models: { forte: opus }',
+  (m) => `${m}\n    implementers: true\n    sandbox: ${sandbox}`,
+);
+const taskOf = (dir, id) => {
+  const task = join(dir, '.worktrees', id);
+  execFileSync('git', ['worktree', 'add', '-q', '-b', `baco/ENT-001-${id}`, task], { cwd: dir });
+  return task;
+};
+
+test('harness-run: a Claude Code implementer (another tool conducting) runs in its task folder with acceptEdits, the build tools and its own session; the call is listed to conclude', async () => {
+  resetCalls();
+  const dir = await project({ '.baco/config.yaml': withBuilder('claude-code', 'rede') });
+  const task = taskOf(dir, 'T-001');
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'implementer-risky', '--model', 'opus', '--effort', 'alto',
+      '--prompt', 'Leia .baco/pedido-T-001.md e siga.', '--answer', '.baco/logs/resposta-T-001.md', '--task', task, '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 rodada 1']);
+    assert.equal(s.code, 0, s.text);
+    assert.equal(s.data.runs[0].mode, 'implementer');
+    const w = await wait(dir);
+    assert.equal(w.data.finished[0].outcome, 'written', w.text);
+    const [call] = calls();
+    assert.equal(call.bin, 'claude');
+    assert.equal(call.cwd, task);
+    assert.equal(call.entry, 'baco-sdd');
+    const sid = call.args[call.args.indexOf('--session-id') + 1];
+    assert.deepEqual(call.args.slice(0, 9), ['-p', 'Leia .baco/pedido-T-001.md e siga.', '--model', 'opus', '--effort', 'high', '--permission-mode', 'acceptEdits', '--allowedTools']);
+    const allowed = call.args[9].split(',');
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node *)', 'Bash(npm ci*)', 'Bash(npx --no *)', 'Bash(git diff*)']) assert.ok(allowed.includes(t), t);
+    for (const t of allowed) assert.doesNotMatch(t, /git (commit|push|reset)|sudo|rm /, t);
+    assert.ok(!call.args.includes('--dangerously-skip-permissions'));
+    assert.equal(w.data.finished[0].cleaned, null, 'no Antigravity rules to clean');
+    assert.deepEqual(w.data.conclude, [`/portal/?chat=claude%3A${sid}&de=`]);
+    assert.match(readFileSync(join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md'), 'utf8'), /implementer-risky \| opus \| high .*T-001 rodada 1 \| claude-code/);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+  // protegida: no install and no package runner.
+  resetCalls();
+  const closed = await project({ '.baco/config.yaml': withBuilder('claude-code', 'protegida') });
+  const t2 = taskOf(closed, 'T-002');
+  assert.equal((await baco(closed, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'implementer-standard', '--model', 'opus', '--effort', 'medio',
+    '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', t2])).code, 0);
+  await wait(closed);
+  const allowed = calls()[0].args[calls()[0].args.indexOf('--allowedTools') + 1].split(',');
+  assert.ok(!allowed.some((t) => /npm|npx/.test(t)), allowed.join(','));
+  assert.ok(allowed.includes('Bash(node *)'), 'the test command runs through node');
+});
+
+test('harness-run: a Codex implementer runs in its task folder with the flags of its sandbox, and only with the template rules in its .codex/', async () => {
+  resetCalls();
+  const rules = readFileSync(join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'), 'utf8');
+  const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), '.codex/rules/baco.rules': rules });
+  const task = taskOf(dir, 'T-001');
+  const s = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
+    '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);
+  assert.equal(s.code, 0, s.text);
+  const w = await wait(dir);
+  assert.equal(w.data.finished[0].outcome, 'written', w.text);
+  const [call] = calls();
+  assert.equal(call.cwd, task);
+  const o = call.args[call.args.indexOf('-o') + 1];
+  assert.deepEqual(call.args, ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=medium', '-c', 'skills.max_context_tokens=2500',
+    '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'shell_environment_policy.set={npm_config_cache="/tmp/baco-npm-cache"}',
+    '-C', task, '-o', o, 'Construa']);
+  // Anything else in the task's .codex/, or rules that differ from the template: nothing is called.
+  for (const [name, body] of [['config.toml', 'x = 1\n'], ['rules/baco.rules', `${rules}\n# extra\n`]]) {
+    resetCalls();
+    const bad = await project({ '.baco/config.yaml': withBuilder('codex', 'protegida'), '.codex/rules/baco.rules': rules, [`.codex/${name}`]: body });
+    const t = taskOf(bad, 'T-009');
+    const r = await baco(bad, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
+      '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', t]);
+    assert.equal(r.code, 1, name);
+    assert.equal(r.data.refused[0].key, 'hrun.codex_folder', name);
+    assert.equal(calls().length, 0, name);
+  }
+});
+
+test('harness-run: a Codex quota failure with one account is final, marks it, and points to the reserve', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto',
+    '--prompt', 'COTA', '--answer', '.baco/logs/pr.md']);
+  const w = await wait(dir);
+  const f = w.data.finished[0];
+  assert.equal(f.outcome, 'failed');
+  assert.equal(f.quota, true);
+  assert.equal(f.allSpent, true);
+  assert.ok(!existsSync(join(dir, '.baco', 'logs', 'pr.md')));
+  assert.match((await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false })).text, /nenhuma/i);
+});
+
+test('harness-run: several calls start from one file; wait returns when the first ends and the next wait takes the other', async () => {
+  resetCalls();
+  const dir = await project();
+  const list = join(dir, '.baco', 'logs', 'chamadas.json');
+  mkdirSync(join(dir, '.baco', 'logs'), { recursive: true });
+  writeFileSync(list, JSON.stringify([
+    { harness: 'antigravity', agent: 'task-reviewer', model: 'gemini-x-high', prompt: 'Rapida', answer: '.baco/logs/a.md' },
+    { harness: 'antigravity', agent: 'task-reviewer', model: 'gemini-x-high', prompt: 'Lenta LENTA', answer: '.baco/logs/b.md' },
+  ]));
+  const s = await baco(dir, ['harness-run', 'start', '--calls', list]);
+  assert.equal(s.code, 0, s.text);
+  assert.equal(s.data.runs.length, 2);
+  const first = await wait(dir);
+  assert.deepEqual(first.data.finished.map((f) => f.answer), [join(dir, '.baco', 'logs', 'a.md')]);
+  assert.equal(first.data.running.length, 1);
+  const short = await baco(dir, ['harness-run', 'wait', '--max', '0']);
+  assert.ok(short.code === 2 || short.data.finished.length === 1);
+  const second = short.code === 2 ? await wait(dir) : short;
+  assert.deepEqual(second.data.finished.map((f) => f.answer), [join(dir, '.baco', 'logs', 'b.md')]);
+});
+
+test('harness-run wait: time up with the call still running exits 2 in one line; a lost runner is a failure', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, reader(['--prompt', 'Leia LENTA']));
+  const r = await baco(dir, ['harness-run', 'wait', '--max', '0'], { json: false });
+  assert.equal(r.code, 2);
+  assert.equal(r.text.trim().split('\n').length, 1, r.text);
+  assert.equal((await wait(dir)).data.finished[0].outcome, 'written');
+  // A runner that ended without its exit file (a reboot): reported as failed, not waited on forever.
+  const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+  const runs = join(dir, '.baco', 'logs', 'harness-run');
+  writeFileSync(join(runs, 'perdida.json'), JSON.stringify({
+    id: 'perdida', status: 'running', pid: dead, harness: 'antigravity', tool: 'antigravity', mode: 'reader', agent: 'task-reviewer', model: 'm',
+    prompt: 'x', folder: dir, answer: join(dir, '.baco', 'logs', 'p.md'), account: 'padrao', accountEnv: {}, attempt: 1, resumes: 0,
+    raw: join(runs, 'perdida-1.json'), log: join(runs, 'perdida-1.log'), exit: join(runs, 'perdida-1.exit.json'),
+  }));
+  const lost = await wait(dir);
+  assert.equal(lost.data.finished[0].outcome, 'failed');
+  assert.equal(lost.data.finished[0].lost, true);
+});
+
+test('harness-run: the cost row is recorded when the call names its delivery', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1']));
+  await wait(dir);
+  const custo = readFileSync(join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md'), 'utf8');
+  assert.match(custo, /task-reviewer/);
+  assert.match(custo, /gemini-x-high/);
+  assert.match(custo, /T-001 rodada 1/);
+  assert.match(custo, /\| 15 \|/);
+  assert.equal((await baco(dir, reader(['--ent', 'ENT-001']))).code, 64, '--ent needs --phase and --effort');
+  // The cost row needs its short description, as `baco cost add --note`.
+  const noNote = await baco(dir, reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto']), { json: false });
+  assert.equal(noNote.code, 64, '--ent needs --note');
+  assert.match(noNote.text, /--note/);
+  // The finished call is also an engine event, so baco progress shows it without a hand-written line.
+  const events = readFileSync(join(dir, '.baco', 'logs', 'eventos-ENT-001.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const ev = events.find((e) => e.kind === 'harness-answer');
+  assert.ok(ev, 'harness-run wait records the finished call as an event');
+  assert.equal(ev.task, 'T-001');
+  assert.equal(ev.detail.outcome, 'written');
+  assert.equal(ev.detail.agent, 'task-reviewer');
+});
+
+test('harness-run: a call started before --note was required still gets a described cost row', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, reader());
+  await wait(dir);
+  const runs = join(dir, '.baco', 'logs', 'harness-run');
+  const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+  const costFile = join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md');
+  writeFileSync(join(runs, 'antiga.json'), JSON.stringify({
+    id: 'antiga', status: 'running', pid: dead, harness: 'antigravity', tool: 'antigravity', mode: 'reader', agent: 'task-reviewer', model: 'm', effort: 'alto',
+    prompt: 'x', folder: dir, answer: join(dir, '.baco', 'logs', 'a.md'), account: 'padrao', accountEnv: {}, attempt: 1, resumes: 0,
+    raw: join(runs, 'antiga-1.json'), log: join(runs, 'antiga-1.log'), exit: join(runs, 'antiga-1.exit.json'),
+    ent: 'ENT-001', phase: '6', note: null, costFile, usage: { tokens: null, turns: null, seconds: null },
+  }));
+  await wait(dir);
+  const row = readFileSync(costFile, 'utf8').trim().split('\n').at(-1);
+  assert.match(row, /\| task-reviewer \| m \|/);
+  assert.match(row, /task-reviewer em antigravity/);
+});
+
+// The references send the conductor through harness-run on every host, conclude in batch, and keep
+// the commands by hand as the fallback.
+test('references: harness-run is the default way, per host, with batch concluding and the sandbox exception', () => {
+  const ref = (f) => readFileSync(join(SKILL_ROOT, 'references', f), 'utf8');
+  const amb = ref('ambientes.md');
+  for (const p of ['**The default way: `baco harness-run`, two responses per call.**', 'baco harness-run start --harness <harness entry> --agent <role>',
+    '`start --calls <file.json>`', 'baco harness-run wait [--max <seconds>]', 'no `sleep`, `until` or `pgrep` loops', 'Read its output whole',
+    'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex: no hooks',
+    'with Claude Code conducting, a Codex implementer', 'reviewer and implementer (an implementer on Codex or Claude Code only when another tool conducts',
+    'An implementer\'s brief goes into its task folder first', '`node *baco.mjs harness-run start *`', 'ONE `conversa` call, action `concluir`, `links: [...]`',
+    'never in a response of its own', 'For another harness, that stretch is `baco harness-run wait`']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+  assert.ok(ref('configure.md').includes('`node *baco.mjs harness-run start *`'), 'configure.md: sandbox exception');
+  assert.ok(ref('implementation.md').includes('gets this row from `baco harness-run wait`'), 'implementation.md: cost row from wait');
+  assert.ok(readFileSync(join(SKILL_ROOT, 'SKILL.md'), 'utf8').includes('`baco harness-run`'), 'SKILL.md points to harness-run');
+});

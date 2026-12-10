@@ -21,6 +21,16 @@ export function evaluateCleanup({ branches, worktrees: wts = [], current, protec
   const byBranch = new Map();
   for (const w of wts) if (short(w.branch)) byBranch.set(short(w.branch), w);
   const integrationOk = integration && set.has(integration);
+  const mainOk = mainBranch && set.has(mainBranch);
+  // The first of integration and main the branch is merged into by git's own test (a normal merge;
+  // a squash or rebase merge is not provable and leaves the branch out). Main must not hold the
+  // branch's tip as its own tip: an empty new branch cannot be told from a fast-forward merge.
+  const mergedTarget = (branch) => {
+    if (integrationOk && isMergedInto(branch, integration)) return integration;
+    const tip = tipOf(branch);
+    if (mainOk && isMergedInto(branch, mainBranch) && !(tip && tip === tipOf(mainBranch))) return mainBranch;
+    return null;
+  };
   const candidates = [];
   const skipped = [];
   for (const branch of branches) {
@@ -38,11 +48,10 @@ export function evaluateCleanup({ branches, worktrees: wts = [], current, protec
       target = [integration, mainBranch].find((tg) => tg && tg !== branch && set.has(tg) && isMergedInto(branch, tg) && !(tip && tip === tipOf(tg))) ?? null;
     } else if ((m = TASK.exec(branch))) {
       const delivery = `baco/${m[1]}`;
-      target = set.has(delivery) ? delivery : null;
-      if (!target && integrationOk) target = integration;
+      target = set.has(delivery) ? delivery : mergedTarget(branch);
       reason = 'task_merged';
     } else if (DELIVERY.test(branch)) {
-      if (integrationOk) target = integration;
+      target = mergedTarget(branch);
       reason = 'delivery_merged';
     }
     if (!target || !isMergedInto(branch, target)) continue;

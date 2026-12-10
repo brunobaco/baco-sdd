@@ -265,7 +265,7 @@ test('measure ENT --write: window from the plan start, section replaced on a new
   assert.match(md, /\| entrega \| 2026-03-10 00:00 a \d{4}-\d{2}-\d{2} \d{2}:\d{2} \| claude-code \| modelo-forte \| condutor \| 3 \| 13 \| 3400 \| 150 \| 34 \| 3597 \| 2052 \|/);
   assert.ok(!/s1|s2|msg-|texto qualquer|sessao-ficticia/.test(md), 'no transcript content or ids in the file');
   // A cost row added later goes into the ledger table, above the measured section.
-  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'impl', '--model', 'm', '--effort', 'e', '--harness', 'codex')).code, 0);
+  assert.equal((await call(dir, 'cost', 'add', 'ENT-001', '--phase', '6', '--agent', 'impl', '--model', 'm', '--effort', 'e', '--harness', 'codex', '--note', 'T-001')).code, 0);
   md = readFileSync(file, 'utf8');
   assert.ok(md.indexOf('| 6 | impl |') < md.indexOf('## Medido'), 'ledger row above the measured section');
   // Measuring again replaces the rows of the same stage.
@@ -455,6 +455,49 @@ test('parseTime: rejects dates and times that do not exist', () => {
   assert.equal(parseTime('2026-03-10T23:59:59Z'), Date.parse('2026-03-10T23:59:59Z'));
   assert.equal(parseTime('2026-03-10T12:00-03:00'), Date.parse('2026-03-10T15:00:00Z'));
   assert.equal(parseTime('2028-02-29 23:59'), new Date(2028, 1, 29, 23, 59).getTime());
+});
+
+test('parseTime: a time without offset is read in the person zone; one with offset or Z keeps its own', () => {
+  const zone = 'America/Sao_Paulo';
+  assert.equal(parseTime('2026-03-10 09:15', zone), Date.parse('2026-03-10T12:15:00Z'));
+  assert.equal(parseTime('2026-03-10T09:15:30', zone), Date.parse('2026-03-10T12:15:30Z'));
+  assert.equal(parseTime('2026-03-10', zone), Date.parse('2026-03-10T03:00:00Z'));
+  assert.equal(parseTime('2026-03-10T09:15Z', zone), Date.parse('2026-03-10T09:15:00Z'));
+  assert.equal(parseTime('2026-03-10T09:15+01:00', zone), Date.parse('2026-03-10T08:15:00Z'));
+  assert.equal(parseTime('2026-03-10 09:15', 'Asia/Tokyo'), Date.parse('2026-03-10T00:15:00Z'));
+  // A zone with summer time: the offset of that date, not of today.
+  assert.equal(parseTime('2026-07-01 12:00', 'Europe/Lisbon'), Date.parse('2026-07-01T11:00:00Z'));
+  assert.equal(parseTime('2026-01-01 12:00', 'Europe/Lisbon'), Date.parse('2026-01-01T12:00:00Z'));
+  // No zone (or an unknown one): the process zone, as before.
+  assert.equal(parseTime('2026-03-10 09:15', null), new Date(2026, 2, 10, 9, 15).getTime());
+  assert.equal(parseTime('2026-03-10 09:15', 'Nada/Disso'), new Date(2026, 2, 10, 9, 15).getTime());
+});
+
+test('measure ENT: the plan start is read in the person zone (TZ of .baco/local.env), not as UTC', async (t) => {
+  const base = tmp(t);
+  const dir = await makeRepo({
+    '.gitignore': '.baco/logs/\n.baco/local.env\n',
+    [`${ENT}/plano.md`]: '# Plano\n\n**Specs:** docs/specs/s.md@1.0\n**Base:** abc1234\n**Início:** 2026-03-10 09:15\n',
+  });
+  mkdirSync(join(dir, '.baco'), { recursive: true });
+  writeFileSync(join(dir, '.baco', 'local.env'), 'TZ=America/Sao_Paulo\n');
+  const proj = join(base, 'claude');
+  // 10:00Z is 07:00 in Brasília, before the start (09:15 = 12:15Z): another delivery's usage.
+  put(join(proj, 's1.jsonl'), [
+    claudeLine({ id: 'msg-antes', input: 900, ts: '2026-03-10T10:00:00.000Z' }),
+    claudeLine({ id: 'msg-depois', input: 7, ts: '2026-03-10T13:00:00.000Z' }),
+  ]);
+  const r = await call(dir, 'cost', 'measure', 'ENT-001', '--until', '2026-03-11T00:00:00Z', '--claude-dir', proj, '--no-codex', '--json');
+  assert.equal(r.code, 0, r.stderr);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.since, '2026-03-10T12:15:00.000Z');
+  assert.equal(d.total.input, 7);
+  // --since without offset follows the same rule.
+  const s = JSON.parse((await call(dir, 'cost', 'measure', '--since', '2026-03-10 09:15', '--until', '2026-03-11T00:00:00Z', '--claude-dir', proj, '--no-codex', '--json')).stdout);
+  assert.equal(s.since, '2026-03-10T12:15:00.000Z');
+  // The window shown is in the same zone, so it reads like the plan's line.
+  const text = await call(dir, 'cost', 'measure', 'ENT-001', '--until', '2026-03-11T00:00:00Z', '--claude-dir', proj, '--no-codex');
+  assert.match(text.stdout + text.stderr, /2026-03-10 09:15 a 2026-03-10 21:00/);
 });
 
 test('measure: transcripts of removed worktrees are still found (recorded folders and .worktrees/<TASK>)', async (t) => {

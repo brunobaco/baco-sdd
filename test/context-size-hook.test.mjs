@@ -56,22 +56,22 @@ test('hooks.json registers the context-size and board-sync hooks on PostToolUse'
 
 test('below the threshold: silent', async () => {
   const repo = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' });
-  const t = transcript(tmp(), [userLine, assistant(1000, 280000, 2000)]);
+  const t = transcript(tmp(), [userLine, assistant(1000, 170000, 2000)]);
   const r = run(input(repo, t), tmp());
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '');
 });
 
-test('above the default threshold (290000): warns once with the measured size, as PostToolUse context', async () => {
+test('above the default threshold (180000): warns once with the measured size, as PostToolUse context', async () => {
   const repo = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' });
   const state = tmp();
-  const t = transcript(tmp(), [userLine, assistant(1200, 300000, 3000)]);
+  const t = transcript(tmp(), [userLine, assistant(1200, 190000, 3000)]);
   const r = run(input(repo, t), state);
   assert.equal(r.status, 0, r.stderr);
   const out = context(r);
   assert.equal(out.hookEventName, 'PostToolUse');
-  assert.match(out.additionalContext, /304200/);
-  assert.match(out.additionalContext, /290000/);
+  assert.match(out.additionalContext, /194200/);
+  assert.match(out.additionalContext, /180000/);
   assert.match(out.additionalContext, /baco-sdd/);
   assert.match(out.additionalContext, /Conversation size/);
   assert.match(out.additionalContext, /session sess-1/, 'names this conversation for the new one');
@@ -90,13 +90,13 @@ test('warns again every further 100000 tokens, and again after dropping below an
   const state = tmp();
   const dir = tmp();
   const at = (n) => run(input(repo, transcript(dir, [assistant(0, n, 0)])), state);
-  assert.ok(context(at(300000)), 'first crossing');
-  assert.equal(at(380000).stdout, '', 'still the first step');
-  assert.match(context(at(395000)).additionalContext, /395000/, 'second step');
-  assert.equal(at(450000).stdout, '');
+  assert.ok(context(at(190000)), 'first crossing');
+  assert.equal(at(270000).stdout, '', 'still the first step');
+  assert.match(context(at(285000)).additionalContext, /285000/, 'second step');
+  assert.equal(at(340000).stdout, '');
   assert.equal(at(120000).stdout, '', 'below again (after a compaction): silent, and the count resets');
-  assert.ok(context(at(291000)), 'crossing again warns again');
-  const other = run(input(repo, transcript(dir, [assistant(0, 291000, 0)]), 'sess-2'), state);
+  assert.ok(context(at(181000)), 'crossing again warns again');
+  const other = run(input(repo, transcript(dir, [assistant(0, 181000, 0)]), 'sess-2'), state);
   assert.ok(context(other), 'another session has its own count');
 });
 
@@ -190,7 +190,8 @@ test('effectiveLimit: the smaller of handoff_at and (autoCompactWindow - 33000) 
   const at400 = effectiveLimit(400000, 400000);
   assert.deepEqual(at400, { limit: 337000, source: 'autoCompactWindow', autoCompactAt: 367000 });
   assert.ok(at400.autoCompactAt >= 366000 && at400.autoCompactAt <= 375000, 'inside the measured range');
-  // The new default handoff_at (290000) comes first with a 400000 window.
+  // The default handoff_at (180000) comes first with a 400000 window, and with a 200000 one.
+  assert.deepEqual(effectiveLimit(180000, 400000), { limit: 180000, source: 'config' });
   assert.deepEqual(effectiveLimit(290000, 400000), { limit: 290000, source: 'config' });
   assert.deepEqual(effectiveLimit(400000, 1000000), { limit: 400000, source: 'config' });
   assert.deepEqual(effectiveLimit(400000, null), { limit: 400000, source: 'config' });

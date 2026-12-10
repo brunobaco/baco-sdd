@@ -39,13 +39,14 @@ const clean = (s) => String(s ?? '').replace(/`/g, '').trim();
 const isPlaceholder = (s) => !s || s.startsWith('<') || /^nao\s+informad[oa]$/i.test(fold(s));
 
 // Extracts Retomada fields from progresso.md: status, autonomous flag, conductor conversation
-// address/link, and next step.
+// address/link, next step, and the switches to a new conversation (`Trocas de conversa`, with the
+// lines below it, as written).
 export function parseRetomada(md) {
   const text = String(md ?? '').replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
   const hs = headings(text);
   const idx = hs.findIndex((h) => fold(h.title).trim().startsWith('retomada'));
-  if (idx < 0) return { status: null, autonomous: false, conductor: null, nextStep: null };
+  if (idx < 0) return { status: null, autonomous: false, conductor: null, nextStep: null, handovers: null };
   const start = hs[idx].line;
   const end = hs.slice(idx + 1).find((h) => h.level <= hs[idx].level)?.line ?? lines.length + 1;
 
@@ -53,13 +54,23 @@ export function parseRetomada(md) {
   let autonomous = false;
   let conductor = null;
   let nextStep = null;
+  let handovers = null;
+  let inHandovers = false;
 
   for (let i = start; i < end - 1; i++) {
     const m = /^\s*[-*]\s*\*\*\s*([^*:]+?)\s*:?\s*\*\*\s*:?\s*(.*)$/.exec(lines[i]);
-    if (!m) continue;
+    if (!m) {
+      // `Trocas de conversa` holds one line per switch: the lines below it, up to the next field.
+      if (inHandovers && lines[i].trim() && !/^#/.test(lines[i].trim())) handovers += `\n${clean(lines[i])}`;
+      else if (inHandovers && /^#/.test(lines[i].trim())) inHandovers = false;
+      continue;
+    }
     const label = fold(m[1]).replace(/:$/, '').trim();
     const val = clean(m[2]);
-    if (label === 'situacao') {
+    inHandovers = label === 'trocas de conversa';
+    if (inHandovers) {
+      handovers = val;
+    } else if (label === 'situacao') {
       status = isPlaceholder(val) ? null : fold(val);
     } else if (label === 'execucao autonoma' || label === 'autonomous') {
       autonomous = /^(sim|yes|true|on)\b/.test(fold(val));
@@ -69,7 +80,7 @@ export function parseRetomada(md) {
       nextStep = isPlaceholder(val) ? null : val;
     }
   }
-  return { status, autonomous, conductor, nextStep };
+  return { status, autonomous, conductor, nextStep, handovers };
 }
 
 function listDeliveryDirs(root, config, entId) {

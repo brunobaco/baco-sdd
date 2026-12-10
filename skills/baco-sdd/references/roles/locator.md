@@ -22,4 +22,4 @@ Purpose: find where information is, when reading for it would be large (several 
 - Your answer never replaces a spec, a criterion, a test or code in a review or an acceptance: the conductor reads the original excerpt at the path you gave.
 
 ## Output contract
-Return only a list, one item per place: `path:start-end`, then the literal excerpt in a fenced block. End with one line `Procurei em:` naming the files or folders searched. Nothing else. The conductor records the run with `baco cost add ENT-NNN --phase <n> --agent locator --model <m> --effort <e> --harness <h>` when it runs inside a delivery.
+Return only a list, one item per place: `path:start-end`, then the literal excerpt in a fenced block. End with one line `Procurei em:` naming the files or folders searched. Nothing else. The conductor records the run with `baco cost add ENT-NNN --phase <n> --agent locator --model <m> --effort <e> --harness <h> --note "<o que procurou>"` when it runs inside a delivery.

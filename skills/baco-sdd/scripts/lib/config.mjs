@@ -74,7 +74,7 @@ export const DEFAULTS = {
   provenance: { ignore: [] },
   // Conversation size (input + cache tokens of the last answer) from which the conductor switches to
   // a new conversation, in any phase, without asking. `auto_handoff` (up to 1.14) is dropped on load.
-  context: { handoff_at: 290000 },
+  context: { handoff_at: 180000 },
   // github.project: the GitHub Project board that mirrors the delivery's tasks (owner, number,
   // field, status). Unset by default; used only with `github` in `tracker`. See githubProject().
   github: {},

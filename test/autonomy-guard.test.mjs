@@ -461,6 +461,36 @@ test('Claude Code autonomous run: editing .claude/ is denied before Claude Code 
   assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
 });
 
+test('Claude Code conductor: the host memory is denied while running and after the run ended, other conversations left alone', async () => {
+  const repo = await repoWith('rodando');
+  const state = tmp();
+  const memory = join(state, '.claude', 'projects', '-x-proj', 'memory', 'licao.md');
+  const index = join(state, '.claude', 'projects', '-x-proj', 'memory', 'MEMORY.md');
+  const running = json(run(editFile(repo, memory), state))?.hookSpecificOutput;
+  assert.equal(running?.permissionDecision, 'deny');
+  assert.match(running.permissionDecisionReason, /memória/);
+  // The conductor wrote the final Situação and kept writing records: the memory stays closed to it.
+  writeFileSync(join(repo, PROGRESS), progress('juntada na develop; pronta para testar'));
+  const ended = json(run(editFile(repo, index), state))?.hookSpecificOutput;
+  assert.equal(ended?.permissionDecision, 'deny');
+  assert.match(ended.permissionDecisionReason, /Lições aprendidas/);
+  // The true motive: outside the project, seen only by this tool and account, never read by the
+  // other tools or by the next conductors. Not a confirmation card (the Ratoeira allows the write).
+  for (const r of [running.permissionDecisionReason, ended.permissionDecisionReason]) {
+    assert.match(r, /fora do projeto/);
+    assert.match(r, /só esta ferramenta, nesta conta/);
+    assert.match(r, /Antigravity, Codex/);
+    assert.match(r, /próximos condutores/);
+    assert.match(r, /## Pendências/);
+    assert.match(r, /proposta no resumo do fim/);
+    assert.doesNotMatch(r, /confirmação/);
+    assert.doesNotMatch(r, /[–—]/);
+  }
+  // Once ended, other paths are the person's business again, and other conversations are never touched.
+  assert.equal(run(editFile(repo, join(repo, '.claude', 'settings.local.json')), state).stdout, '');
+  assert.equal(run(editFile(repo, memory, OTHER), state).stdout, '');
+});
+
 test('Claude Code autonomous stage: permissions.ask and .claude/ edits are also blocked while stage runs', async () => {
   const repo = await stageRepo('rodando');
   mkdirSync(join(repo, '.claude'), { recursive: true });
@@ -549,6 +579,28 @@ test('harness-answer with its output filtered or redirected is denied; plain, wi
   assert.deepEqual(json(runAgy(runCmd(allowed[0]), tmp())), { decision: 'allow' });
 });
 
+// `baco harness-run wait` prints the same kind of next steps (the conversations to conclude, an
+// account switched, a resume), and `start` starts an AI call: wait is never filtered, start runs alone.
+test('harness-run: wait with its output filtered is denied; start chained with anything is denied; both alone are allowed', async () => {
+  const repo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' }));
+  const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
+  for (const cmd of [`${B} harness-run wait | tail -5`, `${B} harness-run wait --max 540 2>&1 | grep concluir`, `$B harness-run wait > .baco/logs/w.txt`]) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /harness-run wait/);
+  }
+  for (const cmd of [`${B} harness-run start --calls .baco/logs/c.json && ${B} harness-run wait`, `${B} harness-run start --harness antigravity --prompt "x" ; echo ok`]) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /sozinha/);
+  }
+  for (const cmd of [
+    `${B} harness-run wait`, `${B} harness-run wait --max 540 --de pessoa%40example.com 2>&1`, `${B} harness-run wait --json`,
+    `${B} harness-run start --harness antigravity --agent task-reviewer --model m --prompt "a | b && c" --answer .baco/logs/r.md`,
+    `${B} harness-run start --calls .baco/logs/c.json`, `ls .baco/logs/harness-run | head -3`,
+  ]) assert.equal(run(bash(repo, cmd, OTHER), tmp()).stdout, '', cmd);
+});
+
 // A conversation opened by another one in the Ratoeira starts in auto mode, not in the bypass of the
 // conversation that opened it. In one real overnight run an `ssh ... sudo` on a staging server became
 // a permission card and the delivery waited 2h13 for it; a loop with `rm "$W/$f"` tripped Claude
@@ -605,4 +657,198 @@ test('Claude Code autonomous run: rm with a variable in its target is denied in 
     assert.equal(run(bash(repo, cmd, CONDUCTOR, { permission_mode: 'auto' }), state).stdout, '', cmd);
   }
   assert.equal(run(bash(repo, 'rm "$TARGET"', OTHER, { permission_mode: 'auto' }), state).stdout, '');
+});
+
+// A conductor that handed its run over at a switch (Ratoeira: abrir, soltar, concluir) and is woken
+// afterwards by the end of its own background command, a subagent's result or another conversation's
+// message does no work: it concludes itself again and ends. In a real delivery a woken previous
+// conductor read the test results, wrote a report and stayed open in the Ratoeira's list.
+const OLD_LINK = `/portal/?chat=claude%3A${CONDUCTOR}&de=pessoa%40example.com`;
+const NEW_LINK = `/portal/?chat=claude%3A${OTHER}&de=pessoa%40example.com`;
+const handedOver = (status = 'rodando', { conductor = NEW_LINK, trocas = `2026-12-08 03:10, conversa anterior ${OLD_LINK}, conversa nova "Construção 05"` } = {}) => progress(status, { conductor })
+  .replace('- **Próximo passo:**', `- **Trocas de conversa:** ${trocas}\n- **Próximo passo:**`);
+const handedOverRepo = async (status, opts) => track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n', [PROGRESS]: handedOver(status, opts) }));
+const runIn = (env) => (input, stateDir) => spawnSync(process.execPath, [HOOK], {
+  input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, TMPDIR: stateDir, HOME: stateDir, ...env },
+});
+const inRat = runIn({ BACO_RATOEIRA: '1' });
+const outsideRat = runIn({ BACO_RATOEIRA: '0' });
+
+// Claude Code transcript lines: a turn starts with a user line that carries `turnOrigin` (`human`,
+// `task_notification`, `peer` for a subagent's hand-back, `scheduled`); tool results carry none.
+const ccTranscript = (...entries) => {
+  const file = join(tmp(), 'conversa.jsonl');
+  writeFileSync(file, `${entries.map((e) => JSON.stringify(e)).join('\n')}\n`);
+  return file;
+};
+const ccTurn = (origin, content, uuid = `turno-${origin}`) => ({ type: 'user', uuid, isSidechain: false, turnOrigin: origin, message: { role: 'user', content } });
+const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+const ccCall = (name, input) => ({ type: 'assistant', isSidechain: false, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name, input }] } });
+const ccResult = { type: 'user', isSidechain: false, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] } };
+const CONCLUDE = ccCall('mcp__ratoeira__conversa', { acao: 'concluir' });
+// The switch turn: the person's request, then abrir, soltar and concluir; then a notification wakes it.
+const switchTurn = () => [ccTurn('human', 'continuar'), ccCall('mcp__ratoeira__conversa', { acao: 'abrir', titulo: 'Construção 05' }), ccResult, CONCLUDE, ccResult];
+const woken = (...rest) => ccTranscript(...switchTurn(), ccTurn('task_notification', NOTICE), ...rest);
+
+test('Ratoeira: a previous conductor woken by a background command is told, once, to conclude itself and end', async () => {
+  const repo = await handedOverRepo('rodando');
+  const transcript = woken(ccCall('Bash', { command: 'tail -1 .baco/logs/x.out' }), ccResult);
+  const state = tmp();
+  const out = json(inRat(stop(repo, CONDUCTOR, { transcript_path: transcript }), state));
+  assert.equal(out?.decision, 'block');
+  assert.match(out.reason, /ENT-004/);
+  assert.match(out.reason, /concluir/);
+  assert.match(out.reason, /sem "link"/);
+  assert.match(out.reason, /não leia arquivo, não rode comando/);
+  // The second Stop of the same wake-up passes: the hook cannot see whether the model obeyed.
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: transcript, stop_hook_active: true }), state).stdout, '');
+  // The new conductor is still the conductor: its Stop keeps the run going.
+  assert.match(json(inRat(stop(repo, OTHER), tmp())).reason, /Situação: rodando/);
+});
+
+test('Ratoeira: a woken previous conductor that already concluded itself in this turn ends freely', async () => {
+  const repo = await handedOverRepo('rodando');
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: woken(CONCLUDE, ccResult) }), tmp()).stdout, '');
+  // A conclude with a link closes another conversation, not this one.
+  const other = woken(ccCall('mcp__ratoeira__conversa', { acao: 'concluir', link: '/portal/?chat=codex%3Aabc&de=x' }), ccResult);
+  assert.equal(json(inRat(stop(repo, CONDUCTOR, { transcript_path: other }), tmp())).decision, 'block');
+  // The switch turn itself: it concluded before ending, so its Stop passes even once the new conversation took over.
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: ccTranscript(...switchTurn()) }), tmp()).stdout, '');
+});
+
+test('Ratoeira: a subagent hand-back, a scheduled wake-up or another conversation\'s message also count; the person writing does not', async () => {
+  const repo = await handedOverRepo('rodando');
+  for (const [origin, content] of [['peer', 'relatório do subagente'], ['scheduled', 'conferir'], ['human', '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>']]) {
+    const t = ccTranscript(...switchTurn(), ccTurn(origin, content));
+    assert.equal(json(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), tmp()))?.decision, 'block', origin);
+  }
+  const person = ccTranscript(...switchTurn(), ccTurn('human', 'o que falta?'));
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: person }), tmp()).stdout, '', 'the person asked something here');
+});
+
+test('Ratoeira: another conversation\'s message is recognized after notice or delegation blocks and a [Name]: prefix, never when buried in the person\'s text', async () => {
+  const repo = await handedOverRepo('rodando');
+  const MSG = '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>';
+  const fromRatoeira = [
+    `<ratoeira-avisos>\n- lembrete: revisar o PR\n</ratoeira-avisos>\n${MSG}`,
+    `<ratoeira-delegou de="RAIZ - Organização">pedido repassado</ratoeira-delegou>\n\n${MSG}`,
+    `<ratoeira-avisos>aviso 1</ratoeira-avisos><ratoeira-delegou>x</ratoeira-delegou> ${MSG}`,
+    `[Construção 05]: ${MSG}`,
+    `  [Ana]: <ratoeira-avisos>aviso</ratoeira-avisos>\n${MSG}`,
+  ];
+  for (const content of fromRatoeira) {
+    for (const shape of [content, [{ type: 'text', text: content }]]) {
+      const t = ccTranscript(...switchTurn(), ccTurn('human', shape));
+      assert.equal(json(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), tmp()))?.decision, 'block', content);
+    }
+  }
+  const byPerson = [
+    `olha o que chegou: ${MSG}`,
+    `[Ana]: veja isto ${MSG}`,
+    `<ratoeira-avisos>aviso</ratoeira-avisos>\no que falta? ${MSG}`,
+    `<ratoeira-avisos>aviso sem fim\n${MSG}`,
+    '<ratoeira-avisos>aviso</ratoeira-avisos>\no que falta?',
+  ];
+  for (const content of byPerson) {
+    const t = ccTranscript(...switchTurn(), ccTurn('human', content));
+    assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), tmp()).stdout, '', content);
+  }
+});
+
+test('a previous conductor is found through "Trocas de conversa" or "(antes: ...)", in any situation, also for a stage', async () => {
+  const t = () => woken();
+  const viaTrocas = await handedOverRepo('fim');
+  assert.equal(json(inRat(stop(viaTrocas, CONDUCTOR, { transcript_path: t() }), tmp())).decision, 'block');
+  const viaAntes = await handedOverRepo('parado por pergunta', { conductor: `${NEW_LINK} (antes: ${OLD_LINK})`, trocas: 'nenhuma' });
+  assert.equal(json(inRat(stop(viaAntes, CONDUCTOR, { transcript_path: t() }), tmp())).decision, 'block');
+  const stageFile = stage('rodando', { conductor: NEW_LINK }).replace('- **Próximo passo:**', `- **Trocas de conversa:** 2026-12-08 03:10, conversa anterior ${OLD_LINK}\n- **Próximo passo:**`);
+  const sRepo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n', [STAGE]: stageFile }));
+  assert.match(json(inRat(stop(sRepo, CONDUCTOR, { transcript_path: t() }), tmp())).reason, /spec-pedidos/);
+  // A conversation never named in the run, and a run whose conductor is still this conversation, are left alone.
+  assert.equal(inRat(stop(viaTrocas, '0f0e0d0c-0b0a-4909-8807-060504030201', { transcript_path: t() }), tmp()).stdout, '');
+  const own = await handedOverRepo('parado para conversa nova', { conductor: OLD_LINK, trocas: `2026-12-08 03:10, conversa anterior ${OLD_LINK}` });
+  assert.equal(inRat(stop(own, CONDUCTOR, { transcript_path: t() }), tmp()).stdout, '', 'the switch is still under way');
+});
+
+test('a previous conductor: outside the Ratoeira, without a readable transcript, or in a subagent, nothing is blocked', async () => {
+  const repo = await handedOverRepo('rodando');
+  assert.equal(outsideRat(stop(repo, CONDUCTOR, { transcript_path: woken() }), tmp()).stdout, '');
+  assert.equal(inRat(stop(repo, CONDUCTOR), tmp()).stdout, '');
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: join(tmp(), 'nao-existe.jsonl') }), tmp()).stdout, '');
+  assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: woken(), agent_id: 'a1' }), tmp()).stdout, '');
+  assert.equal(inRat(bash(repo, 'tail -1 .baco/logs/x.out', CONDUCTOR, { transcript_path: woken(), agent_id: 'a1' }), tmp()).stdout, '');
+});
+
+test('Ratoeira: each wake-up gets its own single block, within the hourly limit', async () => {
+  const repo = await handedOverRepo('rodando');
+  const state = tmp();
+  for (let i = 0; i < 3; i++) {
+    const t = ccTranscript(...switchTurn(), ccTurn('task_notification', NOTICE, `aviso-${i}`));
+    assert.equal(json(inRat(stop(repo, CONDUCTOR, { transcript_path: t }), state)).decision, 'block', `wake-up ${i}`);
+    assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: t, stop_hook_active: true }), state).stdout, '');
+  }
+});
+
+test('Claude Code, Ratoeira: a woken previous conductor may not run a command or edit a file', async () => {
+  const repo = await handedOverRepo('rodando');
+  const state = tmp();
+  const t = woken();
+  for (const input of [bash(repo, 'tail -1 .baco/logs/x.out', CONDUCTOR, { transcript_path: t }), editFile(repo, join(repo, 'relatorio.md'), CONDUCTOR, { transcript_path: t })]) {
+    const out = json(inRat(input, state))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', input.tool_name);
+    assert.match(out.permissionDecisionReason, /concluir/);
+    assert.match(out.permissionDecisionReason, /ENT-004/);
+  }
+  // The person writing to it, outside the Ratoeira, and the new conductor are left alone.
+  const person = ccTranscript(...switchTurn(), ccTurn('human', 'o que falta?'));
+  assert.equal(inRat(bash(repo, 'git log -1', CONDUCTOR, { transcript_path: person }), state).stdout, '');
+  assert.equal(outsideRat(bash(repo, 'git log -1', CONDUCTOR, { transcript_path: t }), state).stdout, '');
+  assert.equal(inRat(bash(repo, 'git log -1', OTHER, { transcript_path: t }), state).stdout, '');
+});
+
+// Antigravity: a background command's end comes back as a system message `[Message] ... Task id
+// "<id>/task-N" finished with result`; a tool call is a PLANNER_RESPONSE with `tool_calls`, whose
+// arguments are JSON-encoded strings.
+const agyLines = (...entries) => {
+  const file = join(tmp(), 'transcript_full.jsonl');
+  writeFileSync(file, `${entries.map((e, i) => JSON.stringify({ step_index: i, status: 'DONE', ...e })).join('\n')}\n`);
+  return file;
+};
+const AGY_OLD = `/portal/?chat=antigravity%3A${CONDUCTOR}&de=pessoa%40example.com`;
+const AGY_NEW = `/portal/?chat=antigravity%3A${OTHER}&de=pessoa%40example.com`;
+const agyRequest = (text) => ({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+const agyConclude = { source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'mcp_ratoeira_conversa', args: { acao: '"concluir"' } }] };
+const agyTaskDone = { source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-08T03:20:00Z sender=${CONDUCTOR}/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id "${CONDUCTOR}/task-7" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` };
+const agyRunAt = (env) => (input, stateDir) => spawnSync(process.execPath, [HOOK, '--host', 'antigravity'], {
+  input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, TMPDIR: stateDir, HOME: stateDir, ...env },
+});
+
+test('antigravity, Ratoeira: a previous conductor woken by a finished background command is told once to conclude itself', async () => {
+  const repo = await handedOverRepo('rodando', { conductor: AGY_NEW, trocas: `2026-12-08 03:10, conversa anterior ${AGY_OLD}` });
+  const agy = agyRunAt({ BACO_RATOEIRA: '1' });
+  const wokenT = agyLines(agyRequest('continuar'), agyConclude, agyTaskDone);
+  const out = json(agy(agyStop(repo, CONDUCTOR, {}, wokenT), tmp()));
+  assert.equal(out.decision, 'continue');
+  assert.match(out.reason, /concluir/);
+  assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, { continuationActive: true }, wokenT), tmp())), {}, 'second Stop passes');
+  assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, {}, agyLines(agyRequest('continuar'), agyTaskDone, agyConclude)), tmp())), {}, 'already concluded');
+  assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, {}, agyLines(agyRequest('continuar'), agyConclude, agyRequest('o que falta?'))), tmp())), {}, 'the person wrote');
+  assert.deepEqual(json(agyRunAt({ BACO_RATOEIRA: '0' })(agyStop(repo, CONDUCTOR, {}, wokenT), tmp())), {}, 'outside the Ratoeira');
+  // The command guard stays in Claude Code, where the turn's origin is a field of the transcript.
+  const cmd = { hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, transcriptPath: wokenT, toolCall: { id: 'c1', name: 'run_command', args: { CommandLine: 'tail -1 x.out' } } };
+  assert.deepEqual(json(agy(cmd, tmp())), { decision: 'allow' });
+});
+
+test('antigravity, Ratoeira: another conversation\'s message is recognized with leading notice blocks or a [Name]: prefix, not when buried in the person\'s text', async () => {
+  const repo = await handedOverRepo('rodando', { conductor: AGY_NEW, trocas: `2026-12-08 03:10, conversa anterior ${AGY_OLD}` });
+  const agy = agyRunAt({ BACO_RATOEIRA: '1' });
+  const MSG = '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>';
+  for (const text of [MSG, `<ratoeira-avisos>aviso</ratoeira-avisos>\n${MSG}`, `<ratoeira-delegou>x</ratoeira-delegou>\n${MSG}`, `[Construção 05]: ${MSG}`]) {
+    const t = agyLines(agyRequest('continuar'), agyConclude, agyRequest(text));
+    assert.equal(json(agy(agyStop(repo, CONDUCTOR, {}, t), tmp())).decision, 'continue', text);
+  }
+  for (const text of [`olha o que chegou: ${MSG}`, `[Ana]: veja isto ${MSG}`]) {
+    const t = agyLines(agyRequest('continuar'), agyConclude, agyRequest(text));
+    assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, {}, t), tmp())), {}, text);
+  }
 });
