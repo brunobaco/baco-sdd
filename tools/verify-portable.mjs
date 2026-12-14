@@ -35,7 +35,7 @@ try {
     for (const name of ['autonomy-guard', 'baco-context', 'board-sync', 'branch-guard', 'context-size', 'write-guard']) {
       assert.ok(hooks.includes(name + '.mjs') && existsSync(join(root, 'hooks', name + '.mjs')), name);
     }
-    assert.ok(readFileSync(join(root, skillPath, 'SKILL.md')).length < 24 * 1024);
+    assert.ok(readFileSync(join(root, skillPath, 'SKILL.md')).length < 24_000);
   }
   assert.equal(readdirSync(join(codex.dest, 'agents')).length, agy.agents);
   assert.equal(readdirSync(join(codex.plugin, 'skills')).length, agy.commands + 1);

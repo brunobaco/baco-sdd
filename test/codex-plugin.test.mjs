@@ -46,15 +46,30 @@ test('a local install preserves independent agents and refuses conflicting names
   assert.equal(read(join(dir, 'baco-writer.toml')), 'mine');
 });
 
-test('installed Codex discovers profiles, plugin skills and hooks without granting trust', t => {
+test('Codex upgrades a local plugin and rediscovers its profiles, skills and hooks without granting trust', t => {
   if (spawnSync('codex', ['--version']).error?.code === 'ENOENT') return t.skip('Codex CLI unavailable');
   const home = makeTempDirSync('baco-codex-home-', t);
   const install = fileURLToPath(new URL('../tools/install-codex.mjs', import.meta.url));
+  const env = { ...process.env, HOME: home, CODEX_HOME: home };
+  const { dest, plugin, version } = buildCodexPlugin({ dest: join(home, 'baco-sdd-local') });
+  const manifest = join(plugin, '.codex-plugin/plugin.json');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(read(manifest)), version: '0.0.1' }));
+  const cli = (...args) => {
+    const result = spawnSync('codex', ['plugin', ...args], { cwd: home, env, encoding: 'utf8', timeout: 60000 });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    return result.stdout;
+  };
+  cli('marketplace', 'add', dest);
+  cli('add', 'baco@baco-sdd-local');
+  const installed = () => JSON.parse(cli('list', '-m', 'baco-sdd-local', '--json')).installed
+    .find(p => p.pluginId === 'baco@baco-sdd-local')?.version;
+  assert.equal(installed(), '0.0.1');
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = spawnSync(process.execPath, [install], {
-      cwd: home, env: { ...process.env, HOME: home, CODEX_HOME: home }, encoding: 'utf8', timeout: 60000,
+      cwd: home, env, encoding: 'utf8', timeout: 60000,
     });
     assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+    assert.equal(installed(), version);
     assert.match(result.stdout, /18 agentes, 14 skills, 8 registros/);
     assert.match(result.stderr, /\/hooks.*8 registros pendentes/);
   }
