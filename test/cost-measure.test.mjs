@@ -617,6 +617,24 @@ test('measure: a ledger alias and its native transcript count once, same ids on 
   assert.equal(d.byHarness.codex.total, 330);
 });
 
+test('usage: an Antigravity CLI total that includes thinking matches its transcript even on retry', (t) => {
+  const base = tmp(t);
+  const dir = antigravityFixture(base, '/proj');
+  const ledger = join(base, 'uso-ferramentas.jsonl');
+  const opts = { claudeDirs: [], codexDir: null, antigravityDir: dir, since: SINCE, until: UNTIL,
+    sessions: ['agy-cli-call'], roots: ['/proj'], conductorHarness: 'codex' };
+  const native = measureUsage(opts);
+  assert.equal(native.total.total, 825);
+  const first = toolRow('2026-03-10T12:39:00Z', 'agy-cli-call', 500, 10, { thinking: 9 });
+  const last = toolRow('2026-03-10T12:40:00Z', 'agy-cli-call', 700, 25, { thinking: 18, cacheRead: 100 });
+  put(ledger, [first, last, last]);
+  const measured = measureUsage({ ...opts, toolLedger: ledger });
+  assert.equal(measured.total.total, native.total.total);
+  assert.equal(measured.total.output, 25);
+  assert.equal(measured.rows.length, 1);
+  assert.equal(measured.rows[0].who, 'task-reviewer');
+});
+
 test('usage: tool ledger counts what each call added, inside the window, per harness entry', (t) => {
   const base = tmp(t);
   const ledger = join(base, 'uso-ferramentas.jsonl');

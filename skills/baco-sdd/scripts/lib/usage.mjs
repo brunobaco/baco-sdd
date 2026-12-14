@@ -373,7 +373,12 @@ function readToolLedger(file, ledger, opts, stats, codexIds) {
     opts.recorded.add(k);
     if (opts.sessions && !(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
     if (!calls.has(k)) calls.set(k, []);
-    calls.get(k).push(o);
+    // Antigravity 1.5.25 reports thinking as a subset of output. Its transcript
+    // and CLI agree on output_tokens. Keep separate counts on older envelopes
+    // where the published total or the thinking count rules out this breakdown.
+    const included = tool === 'antigravity' && o.total === n(o.input) + n(o.output)
+      && n(o.thinking) <= n(o.output);
+    calls.get(k).push(included ? { ...o, thinking: 0 } : o);
   }
   const f = (o, k) => n(o[k]);
   for (const list of calls.values()) {
