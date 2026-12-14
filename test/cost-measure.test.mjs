@@ -161,6 +161,71 @@ test('measure: a Codex main session counts as the conductor only when Codex is t
   assert.equal(d.groups.find((x) => x.kind === 'subagents').total, 4120);
 });
 
+test('measure: an explicitly named headless Codex conductor is not an external role', async t => {
+  const dir = await makeRepo({}, t);
+  const codex = codexFixture(tmp(t), dir);
+  const r = await call(dir, 'cost', 'measure', '--session', 'aaaa', '--codex-dir', codex,
+    '--conductor-session', 'codex:aaaa', '--no-opencode', '--no-antigravity', '--json');
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).conductor.total, 4120);
+});
+
+test('measure: --session follows Codex thread parents across folders, isolates siblings and separates guardians', async (t) => {
+  const dir = await makeRepo({}, t);
+  const base = tmp(t);
+  const codex = codexFixture(base, dir);
+  const child = (id, parent, role, model, input) => {
+    const subagent = role ? { thread_spawn: { parent_thread_id: parent, agent_role: role } } : { other: 'guardian' };
+    put(join(codex, `rollout-${id}.jsonl`), [
+      { type: 'session_meta', payload: { id, session_id: 'bbbb', parent_thread_id: parent, source: { subagent }, cwd: base } },
+      { type: 'turn_context', payload: { model: 'fallback' } },
+      { type: 'token_usage_record', payload: { thread_id: id, response_id: 'resp-' + id, model,
+        usage: { ...usage(input, 4, 6), reasoning_output_tokens: 2 } } },
+    ]);
+  };
+  child('a1', 'z1', null, 'guard', 10);
+  child('z1', 'bbbb', 'baco-task-reviewer', 'review', 40);
+  child('z2', 'bbbb', 'baco-planner', 'plan', 20);
+  child('other', 'aaaa', 'baco-locator', 'locator', 1000);
+  const read = async (id) => {
+    const r = await call(dir, 'cost', 'measure', '--session', id, '--codex-dir', codex, '--conductor-harness', 'codex',
+      '--no-antigravity', '--no-opencode', '--json');
+    assert.equal(r.code, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const d = await read('bbbb');
+  assert.equal(d.total.total, 418);
+  assert.equal(d.conductor.total, 330);
+  assert.equal(d.sources.codex.sessions, 4);
+  assert.deepEqual(d.rows.filter((r) => r.who !== 'condutor').map((r) => [r.who, r.model, r.input, r.cacheRead, r.output]), [
+    ['baco-planner', 'plan', 16, 4, 6], ['baco-task-reviewer', 'review', 36, 4, 6], ['guardian', 'guard', 6, 4, 6],
+  ]);
+  assert.equal((await read('z1')).total.total, 62);
+  put(join(dir, '.baco/logs/uso-ferramentas.jsonl'), [
+    toolRow('2026-03-10T12:00:00.000Z', 'a1', 6, 6, { harness: 'codex', agent: 'guardian', cacheRead: 4 }),
+    toolRow('2026-03-10T12:00:00.000Z', 'a1', 60, 60, { harness: 'antigravity' }),
+  ]);
+  const withChildLedger = await read('z1');
+  assert.equal(withChildLedger.total.total, 62);
+  assert.equal(withChildLedger.sources.tools.calls, 1);
+});
+
+test('measure: repeated --codex-dir joins account histories, counting copied threads only once', async (t) => {
+  const dir = await makeRepo({}, t);
+  const first = codexFixture(tmp(t), dir);
+  const second = codexFixture(tmp(t), dir);
+  put(join(second, 'child.jsonl'), [
+    { type: 'session_meta', payload: { id: 'new', source: { subagent: { thread_spawn: { parent_thread_id: 'bbbb' } } } } },
+    { type: 'token_usage_record', payload: { response_id: 'child-cost', usage: usage(100, 0, 20) } },
+  ]);
+  const read = (other) => call(dir, 'cost', 'measure', '--session', 'bbbb', '--codex-dir', first,
+    '--codex-dir', other, '--no-antigravity', '--no-opencode', '--json');
+  assert.equal((await read(join(second, 'missing'))).code, 65);
+  const d = JSON.parse((await read(second)).stdout);
+  assert.equal(d.total.total, 450);
+  assert.equal(d.sources.codex.sessions, 2);
+});
+
 // A conductor conversation that hands off to a new one: both overlap at the start of the window.
 test('measure: the largest context of the window comes from the conversation that owns the window, per session', async (t) => {
   const base = tmp(t);
@@ -528,6 +593,30 @@ test('measure: transcripts of removed worktrees are still found (recorded folder
 const toolRow = (at, conversation, input, output, { harness = 'antigravity', model = 'gemini-4-neon-high', agent = 'task-reviewer', cacheRead = 0, thinking = 0 } = {}) =>
   ({ at, harness, model, agent, conversation, input, output, thinking, cacheRead, total: input + output });
 
+test('measure: a ledger alias and its native transcript count once, same ids on distinct tools remain separate', async (t) => {
+  const base = tmp(t);
+  const dir = await makeRepo({ '.baco/config.yaml': 'harnesses:\n  audit:\n    tool: codex\n  build:\n    tool: claude-code\n' }, t);
+  const codex = codexFixture(base, dir);
+  const claude = join(base, 'claude');
+  put(join(claude, 'aaaa.jsonl'), [claudeLine({ id: 'one', input: 80 })]);
+  put(join(claude, 'bbbb.jsonl'), [claudeLine({ id: 'two', input: 47 })]);
+  const at = '2026-03-10T12:00:00.000Z';
+  put(join(dir, '.baco/logs/uso-ferramentas.jsonl'), [
+    toolRow(at, 'aaaa', 4000, 120, { harness: 'audit' }),
+    toolRow(at, 'aaaa', 4000, 120, { harness: 'codex' }),
+    toolRow(at, 'bbbb', 47, 0, { harness: 'build' }),
+  ]);
+  const r = await call(dir, 'cost', 'measure', ...WINDOW, '--claude-dir', claude, '--codex-dir', codex,
+    '--conductor-harness', 'codex', '--no-antigravity', '--no-opencode', '--json');
+  assert.equal(r.code, 0, r.stderr);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.total.total, 4577);
+  assert.equal(d.byHarness.audit.total, 4120);
+  assert.equal(d.byHarness.build.total, 47);
+  assert.equal(d.byHarness['claude-code'].total, 80);
+  assert.equal(d.byHarness.codex.total, 330);
+});
+
 test('usage: tool ledger counts what each call added, inside the window, per harness entry', (t) => {
   const base = tmp(t);
   const ledger = join(base, 'uso-ferramentas.jsonl');
@@ -682,7 +771,7 @@ test('cost measure: one mixed window, exact main session ids, no loose calls or 
   assert.equal(history.total.tokens.conductor, d.conductor.total);
   assert.equal(history.total.work.conductorResponses, 6);
   assert.equal(history.total.work.meanContext, Math.round((1110 + 2052 + 300 + 1000 + 1400) / 6));
-  for (const id of ['codex:bbb', 'codex:aaaa', 'antigravity:agy-rev', 'claude-code:missing']) {
+  for (const id of ['codex:bbb', 'codex:cccc', 'antigravity:agy-rev', 'claude-code:missing']) {
     assert.equal((await run('--conductor-session', id)).code, 1, id);
   }
   assert.equal((await run('--conductor-session', 's1')).code, 64);

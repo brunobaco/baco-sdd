@@ -12,7 +12,7 @@ import { harnessFileChecks, harnessFileProblems } from '../skills/baco-sdd/scrip
 // Session-start check of the files each harness needs in the project: Codex's command rules and
 // Antigravity's read rules must exist and equal the skill's templates.
 const REPO = join(SKILL_ROOT, '..', '..');
-const CODEX = join(SKILL_ROOT, 'templates', 'codex', 'baco.rules');
+const CODEX = join(SKILL_ROOT, 'templates', 'codex', 'conductor.rules');
 const AGY = join(SKILL_ROOT, 'templates', 'antigravity', 'leitura.json');
 const temps = [];
 after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
@@ -37,6 +37,8 @@ test('harnessFileChecks: a codex harness needs .codex/rules/baco.rules equal to 
   const repo = await project('  codex:\n    models: { forte: a }\n  claude-code:\n    models: { forte: b }\n');
   const missing = harnessFileChecks(repo, loadConfig(repo));
   assert.deepEqual(missing, [{ file: '.codex/rules/baco.rules', template: CODEX, harnesses: ['codex'], status: 'missing' }]);
+  place(repo, '.codex/rules/baco.rules', join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'));
+  assert.equal(harnessFileProblems(repo, loadConfig(repo))[0].status, 'different');
   place(repo, '.codex/rules/baco.rules', CODEX);
   assert.equal(harnessFileChecks(repo, loadConfig(repo))[0].status, 'ok');
   assert.deepEqual(harnessFileProblems(repo, loadConfig(repo)), []);
@@ -85,6 +87,17 @@ test('baco-context: a missing or different harness file adds a note to offer cop
   place(repo, '.baco/antigravity/leitura.json', AGY);
   const ok = note(runStart({ hook_event_name: 'SessionStart', source: 'startup', cwd: repo }));
   assert.ok(ok.includes('baco-sdd') && !ok.includes('.codex/rules/baco.rules'), 'files in place: only the usual note');
+});
+
+test('baco-context: opening a linked task never suggests replacing its strict Codex rules with conductor rules', async () => {
+  const repo = await project('  codex:\n    models: { forte: a }\n');
+  const task = join(repo, '.worktrees', 'T-001');
+  const created = spawnSync('git', ['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', task], { cwd: repo });
+  assert.equal(created.status, 0);
+  place(task, '.codex/rules/baco.rules', join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'));
+  const message = note(runStart({ hook_event_name: 'SessionStart', source: 'startup', cwd: task }));
+  assert.match(message, /baco-sdd/);
+  assert.doesNotMatch(message, /conductor\.rules/);
 });
 
 test('baco-context: an unreadable config still gives the usual note', async () => {
