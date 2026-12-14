@@ -8,6 +8,7 @@ COMO USAR ESTE MODELO (apague este bloco ao criar a spec real)
 - Preserve a convenção de IDs do projeto (com sigla, como RF-EMP-001, ou sem sigla, como RF-001). Os IDs deste modelo usam a sigla XYZ só como exemplo.
 - Nunca reutilize nem renumere um ID já publicado. A spec descreve só o estado atual: item que sai do contrato sai do documento, e o texto anterior fica no Git. O número de um ID novo vem da linha `Próximos números livres`, que avança na mesma edição.
 - Recomendação não é aprovação.
+- Se uma tela ganhar protótipo aprovado depois da spec, cite a ficha correspondente no controle documental, seguindo a governança do projeto. Mudança no contrato volta à aprovação da spec.
 -->
 
 ## Porta de entrada

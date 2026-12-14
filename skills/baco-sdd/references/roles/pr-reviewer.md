@@ -14,6 +14,8 @@ Purpose: review the delivery's pull request (PR) as the external look, after the
 - Not given, and not to be sought: anything under `docs/entregas/` (progress log, implementer reports, earlier reviews), the rest of `.baco/logs/` (earlier rounds included), the PR on GitHub, and the conversation that built the delivery.
 
 ## Do
+
+- For changed screens, compare the UX sources named in the brief with the code and evidence. Apply the real integration checks in [review-protocol.md](../review-protocol.md). Report when a needed UX reference or check is unavailable.
 - Read `pedido.md` in full and follow it: it is the whole review contract, the same one an outside reviewer gets.
 - Read the change only from `mudancas.diff`; read the specs, QA scenarios and ADRs it lists, and the code around each change, in the project itself. When the brief scopes this PR review to one part (back-end or front-end, because no third model family exists for the whole delivery), review only the files and criteria of that part.
 - When a finding is about an architecture decision (an ADR that no longer matches the code), ask for a new ADR that supersedes the old one, never for an edit of an accepted ADR: an accepted decision is not rewritten; the old one only gets its status changed to superseded, with a link to the new one. Flag architectural materiality when the PR crosses 2+ layers or 3+ core modules, introduces an async job, queue or state machine, changes schema/FK/index or a public contract, or adds a module dependency outside the boundaries declared in `docs/arquitetura/README.md`.

@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { tables, fold } from '../lib/markdown.mjs';
 import { formatLocal, personZone, wallTime } from '../lib/events.mjs';
+import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../lib/metrics.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 
-export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity>] [--write [--label <etapa>]] [--json] | baco cost history [--json] [--cwd <dir>]';
+export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity> | --conductor-session <harness:id>...] [--write [--label <etapa>]] [--json] | baco cost history [--json] | baco cost review <ENT-NNN> --task <id> --round <n> --implementer <harness:model:effort> --reviewer <harness:model:effort> --accepted <n> --rejected <n> [--code <n>] [--tests <n>] [--both <n>] [--risk mecanica|padrao|arriscada] [--complexity low|medium|high] | baco cost environment <ENT-NNN> --kind quota|login|network|sandbox|dependency|timeout|other [--task <id>] | baco cost snapshot <ENT-NNN> [--cwd <dir>]';
 
 const DASH = '—';
 const HARNESS_NAME = { 'claude-code': 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -137,28 +138,46 @@ export function costGroupOf(who) {
   return 'others';
 }
 
-// Counts from the delivery folder: product tasks (`tarefas/T-*`), INT, FIX and CI tasks (distinct
-// names, extension dropped), task reviews (`revisao/<TASK-ID>-revisao-NN.md`), final review rounds
-// (distinct NN of `revisao/revisao-final-NN[-part].md`) and PR rounds (`revisao/veredito-NN.md`).
-export function deliveryCounts(dir) {
-  const names = (sub) => { try { return readdirSync(join(dir, sub)); } catch { return []; } };
-  const tasks = [...new Set(names('tarefas').map((n) => n.replace(/\.md$/i, '')))];
+// Reports and explicit outcome events share the same key, regardless of round padding.
+export function deliveryCounts(dir, rounds = new Set()) {
+  const names = (sub) => {
+    try { return readdirSync(join(dir, sub), { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name); }
+    catch { return []; }
+  };
+  const tasks = [...new Set(names('tarefas').map((n) => n.replace(/\.md$/i, '')).filter((id) => taskId.test(id)))];
   const count = (prefix) => tasks.filter((n) => n.startsWith(`${prefix}-`)).length;
   const reviews = names('revisao');
+  for (const file of reviews) {
+    const name = fold(file);
+    const match = /^([a-z]+-\d+)-(?:revisao|rev|review)-?(\d+)\.md$/.exec(name)
+      ?? /^(?:revisao|rev|review)-([a-z]+-\d+)-(\d+)\.md$/.exec(name);
+    if (!match) continue;
+    const id = match[1].toUpperCase(), round = Number(match[2]);
+    if (taskId.test(id) && Number.isSafeInteger(round) && round > 0) rounds.add(`${id}:${round}`);
+  }
   const finals = new Set(reviews.map((n) => /^revisao-final-(\d+)(?:-[^.]+)?\.md$/i.exec(n)?.[1]).filter(Boolean).map(Number));
   return {
     tasks: count('T'), int: count('INT'), fix: count('FIX'), ci: count('CI'),
-    taskReviews: reviews.filter((n) => /^.+-revisao-\d+\.md$/i.test(n)).length,
+    taskReviews: rounds.size,
     finalRounds: finals.size,
     prRounds: reviews.filter((n) => /^veredito-\d+\.md$/i.test(n)).length,
   };
 }
 
 const ratio = (a, b) => (b > 0 ? Math.round(a / b) : null);
-function historyEntry(tokens, counts) {
+function historyEntry(tokens, counts, base, rounds, environment) {
   const allTasks = counts.tasks + counts.int + counts.fix + counts.ci;
+  const average = (n) => counts.tasks ? Math.round(100 * n / counts.tasks) / 100 : null;
   return {
     tokens, counts,
+    work: {
+      ...base, originalTasks: counts.tasks, reworkTasks: allTasks - counts.tasks,
+      reworkReviews: counts.taskReviews - base.originalReviews,
+      reviewsPerOriginal: average(base.originalReviews), responsesPerOriginal: average(base.conductorResponses),
+      tokensPerOriginal: ratio(tokens.total, counts.tasks), conductorPerOriginal: ratio(tokens.conductor, counts.tasks),
+      meanContext: ratio(base.conductorContext, base.conductorResponses),
+    },
+    pairs: pairMetrics(rounds), environment,
     ratios: {
       conductorPerTask: ratio(tokens.conductor, allTasks),
       builderPerReview: ratio(tokens.implementers, counts.taskReviews),
@@ -172,6 +191,7 @@ function history(ctx) {
   let folders = [];
   try { folders = readdirSync(join(docs, 'entregas'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* none */ }
   const deliveries = [];
+  const outcomes = [], incidents = {};
   for (const folder of folders) {
     const ent = /^(ENT-\d+)/.exec(folder)?.[1];
     const dir = join(docs, 'entregas', folder);
@@ -181,11 +201,23 @@ function history(ctx) {
     if (!rows || !rows.length) continue;
     const tokens = { total: 0, conductor: 0, implementers: 0, reviewers: 0, others: 0 };
     for (const r of rows) { tokens.total += r.total; tokens[costGroupOf(r.who)] += r.total; }
-    deliveries.push({ ent, folder, ...historyEntry(tokens, deliveryCounts(dir)) });
+    const { rounds, environment } = deliveryMetrics(ctx.root, ent, dir);
+    const allRounds = new Set(rounds.keys());
+    const counts = deliveryCounts(dir, allRounds);
+    const conductor = totals(rows).conductor;
+    const base = {
+      originalReviews: [...allRounds].filter((key) => key.startsWith('T-')).length,
+      conductorResponses: conductor.responses,
+      conductorContext: conductor.input + conductor.cacheRead + conductor.cacheWrite,
+    };
+    outcomes.push(...rounds.values());
+    for (const [k, n] of Object.entries(environment)) incidents[k] = (incidents[k] ?? 0) + n;
+    deliveries.push({ ent, folder, ...historyEntry(tokens, counts, base, rounds.values(), environment) });
   }
   if (!deliveries.length) return { code: 1, data: { deliveries: [], total: null }, messages: [{ key: 'cost.history_none' }] };
   const sum = (part) => Object.fromEntries(Object.keys(deliveries[0][part]).map((k) => [k, deliveries.reduce((a, d) => a + d[part][k], 0)]));
-  const total = historyEntry(sum('tokens'), sum('counts'));
+  const { originalReviews, conductorResponses, conductorContext } = sum('work');
+  const total = historyEntry(sum('tokens'), sum('counts'), { originalReviews, conductorResponses, conductorContext }, outcomes, incidents);
   const dash = (v) => (v === null ? DASH : v);
   const params = (label, e) => ({
     ent: label, ...e.tokens, tasks: `${e.counts.tasks}/${e.counts.int}/${e.counts.fix}/${e.counts.ci}`,
@@ -194,6 +226,14 @@ function history(ctx) {
   });
   const messages = [{ key: 'cost.history_title' }, ...deliveries.map((d) => ({ key: 'cost.history_row', params: params(d.ent, d) }))];
   if (deliveries.length > 1) messages.push({ key: 'cost.history_total', params: params(null, total) });
+  for (const d of deliveries) {
+    messages.push({ key: 'cost.history_work', params: { ent: d.ent, ...d.work, reviewsPerOriginal: dash(d.work.reviewsPerOriginal), tokensPerOriginal: dash(d.work.tokensPerOriginal) } });
+    for (const p of d.pairs) {
+      const name = (a) => [a.harness, a.model, a.effort].join('/');
+      messages.push({ key: 'cost.history_pair', params: { ...p, implementer: name(p.implementer), reviewer: name(p.reviewer) } });
+    }
+    for (const [kind, n] of Object.entries(d.environment)) messages.push({ key: 'cost.history_environment', params: { kind, n } });
+  }
   return { code: 0, data: { deliveries, total }, messages };
 }
 
@@ -345,7 +385,13 @@ async function measure(args, ctx) {
     time[k] = parseTime(f[k], zone);
     if (time[k] === null) return bad('cost.bad_time', { flag: k, value: String(f[k]) });
   }
-  const sessions = list(f.session);
+  const sessions = [...new Set(list(f.session))];
+  const selected = [].concat(f['conductor-session'] ?? []);
+  if (selected.some((key) => typeof key !== 'string' || !/^(claude-code|codex|antigravity):[A-Za-z0-9_-]+$/.test(key))
+      || (selected.length && f['conductor-harness'] !== undefined)
+      || (f['conductor-harness'] !== undefined && !['claude-code', 'codex', 'antigravity'].includes(f['conductor-harness']))) {
+    return bad('cli.usage', { usage });
+  }
   if (time.since === null && dir && !sessions.length) time.since = deliveryStart(ctx, dir);
   if (time.since === null && !sessions.length) return bad('cost.measure_need_window', {});
   const write = f.write === true;
@@ -384,7 +430,8 @@ async function measure(args, ctx) {
   // A window with a start ends now unless --until says otherwise; chosen sessions alone have no window.
   const until = time.until ?? (time.since === null ? null : (ctx.now ? ctx.now() : new Date()).getTime());
   const conductorHarness = typeof f['conductor-harness'] === 'string' && f['conductor-harness'].trim() ? f['conductor-harness'].trim() : 'claude-code';
-  const result = measureUsage({ claudeDirs, codexDir, antigravityDir, toolLedger, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness });
+  const result = measureUsage({ claudeDirs, codexDir, antigravityDir, toolLedger, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness,
+    conductorSessions: selected.length ? new Set(selected) : null });
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
@@ -403,6 +450,8 @@ async function measure(args, ctx) {
   if (result.sources.antigravity.unreadable) messages.push({ key: 'cost.measure_antigravity_unreadable', params: { path: join(antigravityDir, 'conversation_summaries.db') } });
   if (result.sources.opencode.unreadable) messages.push({ key: 'cost.measure_opencode_unreadable', params: { path: opencodeDb } });
   if (result.skippedLines) messages.push({ key: 'cost.measure_bad_lines', params: { n: result.skippedLines } });
+  if (result.missingConductorSessions) return { code: 1, data,
+    messages: [...messages, { key: 'cost.measure_missing_sessions', params: { n: result.missingConductorSessions } }] };
   if (!result.rows.length) {
     const dirs = [...claudeDirs, ...(codexDir ? [codexDir] : []), ...(antigravityDir ? [antigravityDir] : []), toolLedger, ...(opencodeDb ? [opencodeDb] : [])].join(', ') || '—';
     return { code: 1, data, messages: [...messages, { key: 'cost.measure_none', params: { dirs } }] };
@@ -441,16 +490,23 @@ const pct = (share) => (Math.round(share * 1000) / 10).toString().replace('.', '
 // `others` (" Codex: N tokens."). The JSON keeps `subagents.total` as the sum of both.
 const totalsParams = (s) => {
   const name = (h) => HARNESS_NAME[h] ?? h;
-  const mine = s.groups?.find((g) => g.kind === 'subagents');
+  const mine = (s.groups ?? []).filter((g) => g.kind === 'subagents');
   const others = (s.groups ?? []).filter((g) => g.kind === 'harness').map((g) => ` ${name(g.harness)}: ${g.total} tokens.`).join('');
   return {
     total: s.total.total, responses: s.total.responses, conductor: s.conductor.total, share: pct(s.conductorShare), maxContext: s.conductor.maxContext,
-    subagents: mine ? mine.total : 0, harness: name(s.conductorHarness ?? 'claude-code'), others,
+    subagents: mine.reduce((a, g) => a + g.total, 0),
+    harness: s.conductorHarness === 'mixed' ? s.groups.filter((g) => g.kind === 'conductor').map((g) => name(g.harness)).join(', ') : name(s.conductorHarness ?? 'claude-code'), others,
   };
 };
 
 export async function run(args, ctx) {
   const [sub, ent] = args._;
+  if (['review', 'environment', 'snapshot'].includes(sub)) {
+    if (args._.length !== 2 || !ENT_ID.test(ent)) return bad('cli.usage', { usage });
+    const dir = deliveryDir(ctx.root, ctx.config, ent);
+    if (sub === 'snapshot') return snapshot(ctx.root, ent, dir);
+    return addMetric(ctx, ent, sub, args.flags) ?? bad('cli.usage', { usage });
+  }
   if (sub === 'measure') return measure(args, ctx);
   if (sub === 'history') return ent === undefined ? history(ctx) : bad('cli.usage', { usage });
   if (sub === 'summary' && args.flags.project === true && ent === undefined) {

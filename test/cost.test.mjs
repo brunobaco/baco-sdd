@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { appendCost, agentRuns, writeMeasured, usage as costUsage } from '../skills/baco-sdd/scripts/commands/cost.mjs';
@@ -193,4 +193,81 @@ test('add says so when it creates custo.md, and only then', async () => {
 
 test('usage: cost measure names --json, like cost history', () => {
   assert.match(costUsage, /\[--write \[--label <etapa>\]\] \[--json\] \| baco cost history \[--json\]/);
+});
+
+test('cost history counts a task round once across aliases, and separates product tasks from rework', async () => {
+  const dir = await makeRepo({
+    [`${ENT}/custo.md`]: measuredMd('ENT-001', [['entrega', [mrow('codex', 'condutor', 150)]]]),
+    ...Object.fromEntries(['T-001', 'T-002', 'INT-01', 'FIX-01', 'CI-01', 'T-notes'].map((f) => [`${ENT}/tarefas/${f}.md`, 'x'])),
+    ...Object.fromEntries(['T-001-revisao-01', 'T-001-rev1', 'revisao-T-001-01', 'T-001-rev02',
+      'revisao-T-002-01', 'INT-01-rev-01', 'FIX-01-revisao-1', 'CI-01-rev01', 'revisao-final-01',
+      'final-revisao-02', 'T-001-revisao-final-03', 'T-001-rev00', 'veredito-01'].map((f) => [`${ENT}/revisao/${f}.md`, 'x'])),
+    'docs/entregas/ENT-002-b/custo.md': measuredMd('ENT-002', [['entrega', [mrow('codex', 'condutor', 90)]]]),
+    'docs/entregas/ENT-002-b/tarefas/T-001.md': 'x',
+  });
+  const { deliveries: [first], total } = JSON.parse((await call(dir, 'cost', 'history', '--json')).stdout);
+  assert.equal(first.counts.taskReviews, 6);
+  assert.equal(first.work.originalTasks, 2);
+  assert.equal(first.work.reworkTasks, 3);
+  assert.equal(first.work.originalReviews, 3);
+  assert.equal(first.work.reworkReviews, 3);
+  assert.equal(first.work.reviewsPerOriginal, 1.5);
+  assert.equal(first.work.conductorPerOriginal, 75);
+  assert.equal(total.work.reviewsPerOriginal, 1);
+  assert.equal(total.work.tokensPerOriginal, 80);
+});
+
+test('review outcomes and environment incidents survive cleanup without free text or duplicate events', async () => {
+  const dir = await makeRepo({
+    '.gitignore': '.baco/logs/\n',
+    [`${ENT}/custo.md`]: measuredMd('ENT-001', [['entrega', [mrow('codex', 'condutor', 100)]]]),
+    [`${ENT}/tarefas/T-001.md`]: 'x', [`${ENT}/revisao/T-001-rev01.md`]: 'x',
+  });
+  const run = (sub, ...args) => call(dir, 'cost', sub, 'ENT-001', ...args);
+  const pair = ['--implementer', 'claude-code:m1:medium', '--reviewer', 'codex:m2:high'];
+  const review = (...args) => run('review', '--task', 'T-001', '--risk', 'mecanica', ...args);
+  const accepted = ['--round', '1', '--accepted', '3', '--rejected', '1'];
+  assert.equal((await review(...pair, ...accepted, '--code', '4')).code, 64);
+  assert.equal((await review(...pair, ...accepted, '--tests', '-1')).code, 64);
+  assert.equal((await review(...pair, ...accepted, '--complexity', 'invalid')).code, 64);
+  assert.equal((await review(...pair, ...accepted)).code, 0);
+  assert.equal((await review(...pair, ...accepted, '--code', '1', '--tests', '1', '--both', '1')).code, 0);
+  assert.equal((await review(...pair, '--round', '2', '--accepted', '1', '--rejected', '0')).code, 0);
+  assert.equal((await review('--implementer', 'claude-code:m1:high', '--reviewer', 'antigravity:m3:low',
+    '--round', '3', '--accepted', '0', '--rejected', '0')).code, 0);
+  assert.equal((await review(...pair, '--round', '4', '--accepted', '1', '--rejected', '0',
+    '--complexity', 'high', '--tests', '1')).code, 0);
+  assert.equal((await run('environment', '--kind', 'free text')).code, 64);
+  assert.equal((await run('environment', '--kind', 'sandbox', '--task', 'CI-01')).code, 0);
+  assert.equal((await run('add', '--phase', '6', ...base, '--model', 'm', '--note', 'CI-01 private note')).code, 0);
+  const history = async () => JSON.parse((await call(dir, 'cost', 'history', '--json')).stdout);
+  const before = await history();
+  assert.equal(before.total.counts.taskReviews, 4);
+  assert.deepEqual(before.total.environment, { sandbox: 1 });
+  const { pairs } = before.total;
+  assert.equal(pairs.length, 3);
+  const high = pairs.find((item) => item.complexity === 'high');
+  assert.deepEqual([high.reviewer.harness, high.reviews, high.tests], ['codex', 1, 1]);
+  const p = pairs.find((item) => item.reviewer.harness === 'codex' && item.complexity === 'unknown');
+  assert.deepEqual(p.implementer, { harness: 'claude-code', model: 'm1', effort: 'medium' });
+  assert.deepEqual([p.risk, p.reviews, p.accepted, p.rejected, p.code, p.tests, p.both, p.unclassified],
+    ['mecanica', 2, 4, 1, 1, 1, 1, 1]);
+  assert.equal((await run('snapshot')).code, 0);
+  const file = join(dir, ENT, 'eventos.jsonl');
+  const snapshot = readFileSync(file, 'utf8');
+  assert.doesNotMatch(snapshot, /private|note|local/);
+  assert.match(snapshot, /"kind":"cost"/);
+  assert.equal((await run('snapshot')).code, 0);
+  assert.equal(readFileSync(file, 'utf8'), snapshot);
+  assert.deepEqual(await history(), before);
+  renameSync(join(dir, '.baco/logs'), join(dir, '.baco/removed'));
+  assert.deepEqual(await history(), before);
+  assert.equal((await run('snapshot')).code, 0);
+  assert.equal(readFileSync(file, 'utf8'), snapshot);
+});
+
+test('explicit events fail visibly if the log is not ignored', async () => {
+  const dir = await makeRepo({ [`${ENT}/plano.md`]: 'x' });
+  assert.equal((await call(dir, 'cost', 'environment', 'ENT-001', '--kind', 'timeout')).code, 1);
+  assert.equal(existsSync(join(dir, '.baco/logs/eventos-ENT-001.jsonl')), false);
 });

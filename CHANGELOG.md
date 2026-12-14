@@ -1,5 +1,15 @@
 # Histórico de mudanças
 
+## 1.19.0 (2026-12-14)
+
+- **Recuperação de cotas, créditos e falhas:** `classifyFailure` e `quotaUntil` em `accounts.mjs` identificam falta de créditos, erro de login, modelo ou esforço inválido e tempo relativo de espera (`resets in ...`), com rotação por família de modelo dentro da mesma entrada de `harnesses` em `harness-run`, `harness-answer` e `baco account`.
+- **Autonomia e vigia:** `autonomy-guard` lê chamadas ativas do `harness-run` (`activeCalls`) e a marca de encerramento local (`localFinish`) para evitar paradas falsas após a junção e orientar a espera de chamadas em andamento; `last_round_importante: seguir` permite ao agente resolver decisões técnicas reversíveis dentro do escopo durante a execução autônoma.
+- **Métricas de consumo, revisão e ambiente:** novos subcomandos `baco cost review`, `baco cost environment` e `baco cost snapshot` (gravados em `metrics.mjs` e `eventos.jsonl`), e `baco cost history` ampliado com contexto médio por resposta, taxa por tarefa original, desempenho por par implementador/revisor (risco, complexidade, escopo, achados aceitos e rejeitados) e incidentes de ambiente.
+- **Planejamento com risco, complexidade, UX e caminho crítico:** classificação independente de risco e complexidade (`Por que este esforço` quando o esforço difere do padrão da classe), avaliação de risco nas telas mesmo sem mudança no servidor, exigência de família de modelo independente nas reservas dos revisores, seção `## Caminho crítico` no `plano.md` e ficha de UX opcional (`references/ux.md`, `templates/pt-BR/ux.md`) para specs com protótipo aprovado fora do BACO, acompanhada do eval `ux-planejamento`.
+- **Qualidade dos testes e banco compartilhado:** `tests.database` na fila de testes para serializar camadas que usam o mesmo banco local, e reforço de provas de integração real em `qa.mjs` e `cenarios-qa.md`.
+- **Contexto por ferramenta e CI:** `context.by_tool` para limiar de troca por ferramenta (`claude-code`, `antigravity`, `codex`); `ci.paths_ignore` para o `baco ci-wait` reconhecer PRs que só alteram caminhos ignorados pela CI; modelo `ci-github-actions.yml` com lista opcional de arquivos gerados para caminho leve de verificação.
+- **Empacotamento portátil:** `tools/verify-portable.mjs` e `test/portable-package.test.mjs` conferem offline o pacote da skill nos formatos de Claude Code, Antigravity e Codex; `SKILL.md` mantido abaixo de 24 KB no corpo.
+
 ## 1.18.0 (2026-12-10)
 
 Em onze entregas reais medidas, o condutor ficou com quase metade de todos os tokens e, na mais recente, com cerca de dois terços do gasto no Claude. O custo dele é o número de respostas vezes o contexto que cada uma relê: nessa entrega foram 1402 respostas, relendo em média 206 mil tokens cada, e toda conversa já começava em 76 mil. O progresso escrito à mão ocupou 323 respostas, cada chamada a outra ferramenta de IA custava de 4 a 8 respostas e anotações pequenas (custo, horário) ocupavam uma resposta só para elas. Esta versão corta o número de respostas e o tamanho do contexto.

@@ -29,6 +29,13 @@ test('readQa reads every backticked path of the Automação line', () => {
   assert.deepEqual(by['CT-003'].testRefs, []);
 });
 
+test('a list of specialist kinds is exempt only when every label is known', () => {
+  const file = tmpFile('### CT-001 | mixed\n- **Contratos:** CA-001\n- **Automação:** manual, especialista: UX, audio, ux\n');
+  const read = specialist => readQa(file, { specialist }).scenarios[0];
+  assert.equal(read(['UX', 'Áudio']).specialistKind, 'UX, Áudio');
+  assert.equal(read(['UX']).specialist, false);
+});
+
 test('readQa marks a specialist scenario: `manual, especialista` with an optional kind', () => {
   const md = [
     '# QA', '',

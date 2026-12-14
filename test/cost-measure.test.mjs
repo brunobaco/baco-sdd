@@ -654,6 +654,42 @@ function antigravityFixture(base, root) {
   return dir;
 }
 
+test('cost measure: one mixed window, exact main session ids, no loose calls or duplicate responses in the conductor total', async (t) => {
+  const base = tmp(t);
+  const root = await makeRepo({ [`${ENT}/plano.md`]: '# p\n' });
+  const claude = claudeFixture(base), codex = codexFixture(base, root), agy = antigravityFixture(base, root);
+  const day = join(codex, '2026', '03', '10');
+  const legacy = readFileSync(join(day, 'rollout-2026-03-10T12-30-00-bbbb.jsonl'), 'utf8');
+  put(join(day, 'rollout-copy-bbbb.jsonl'), [legacy]);
+  const run = (...more) => call(root, 'cost', 'measure', 'ENT-001', ...WINDOW, '--claude-dir', claude,
+    '--codex-dir', codex, '--antigravity-dir', agy, '--no-opencode', '--json', '--write', ...more);
+  const r = await run('--conductor-session', 'claude-code:s1', '--conductor-session', 'codex:bbbb',
+    '--conductor-session', 'antigravity:agy-main', '--conductor-session', 'codex:bbbb');
+  assert.equal(r.code, 0, r.stdout);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.conductorHarness, 'mixed');
+  assert.equal(d.sources.codex.sessions, 2);
+  assert.equal(d.conductor.total, 1115 + 2072 + 330 + 1050 + 1430);
+  assert.equal(d.conductor.responses, 6);
+  assert.equal(d.conductorSessions.filter((s) => s.who === 'condutor').length, 3);
+  assert.equal(d.rows.find((x) => x.harness === 'claude-code' && x.who === 'avulsa').total, 410);
+  assert.equal(d.rows.find((x) => x.who === 'exec').total, 4120);
+  assert.equal(d.groups.reduce((n, g) => n + g.total, 0), d.total.total);
+  const file = join(root, ENT, 'custo.md');
+  const md = readFileSync(file, 'utf8');
+  assert.doesNotMatch(md, /s1|bbbb|agy-main/);
+  const history = JSON.parse((await call(root, 'cost', 'history', '--json')).stdout);
+  assert.equal(history.total.tokens.conductor, d.conductor.total);
+  assert.equal(history.total.work.conductorResponses, 6);
+  assert.equal(history.total.work.meanContext, Math.round((1110 + 2052 + 300 + 1000 + 1400) / 6));
+  for (const id of ['codex:bbb', 'codex:aaaa', 'antigravity:agy-rev', 'claude-code:missing']) {
+    assert.equal((await run('--conductor-session', id)).code, 1, id);
+  }
+  assert.equal((await run('--conductor-session', 's1')).code, 64);
+  assert.equal((await run('--conductor-session', 'claude-code:s1', '--conductor-harness', 'codex')).code, 64);
+  assert.equal(readFileSync(file, 'utf8'), md);
+});
+
 test('usage: Antigravity as conductor reads transcripts and subagents, avoids double counting tool ledger calls', (t) => {
   const base = tmp(t);
   const agy = antigravityFixture(base, '/proj');

@@ -264,6 +264,14 @@ Ou à mão, descompactando o zip (ou copiando `skills/baco-sdd/` do repositório
 
 Confira que existe `.../baco-sdd/SKILL.md`. Os papéis pedem um nível de modelo (forte, médio, leve) e um esforço; no primeiro uso o BACO traduz para os modelos da ferramenta e diz qual usou.
 
+Na raiz do projeto, rode o motor extraído com Node 22 ou mais novo. Para uma skill local do Codex ou do Antigravity e uma spec em `docs/specs/spec-exemplo.md`, use este comando.
+
+```sh
+node .agents/skills/baco-sdd/scripts/baco.mjs validate-spec docs/specs/spec-exemplo.md
+```
+
+Para a skill local do Claude Code, use `.claude/skills` no mesmo comando. O motor consegue validar uma spec local sem internet. Em uma conversa nova, peça à ferramenta para usar o BACO-SDD. O zip portátil traz as fases e o motor de verificação. Agentes próprios, comandos de barra e travas automáticas vêm dos plugins para Claude Code e Antigravity. As diferenças por ferramenta estão em [Onde funciona](#onde-funciona).
+
 ## Limites conhecidos
 
 1. A trava de gravação fora do projeto e o isolamento do revisor do PR no modo `pr` evitam engano, não ataque: um agente determinado consegue contorná-los.
@@ -283,6 +291,7 @@ A lista completa está no [contrato do motor](skills/baco-sdd/scripts/README.md#
 - Referência do motor e dos formatos de arquivo: [skills/baco-sdd/scripts/README.md](skills/baco-sdd/scripts/README.md).
 - Casos de avaliação do comportamento: [evals/README.md](evals/README.md).
 - Pacote da skill: `node tools/package.mjs`.
+- Para verificar a skill portátil no checkout, rode `node tools/verify-portable.mjs` com Git e `unzip`. O comando reúne os arquivos atuais da skill num zip temporário, extrai o pacote em três pastas de projeto vazias e executa o motor local em cada uma. A descoberta da skill e o comportamento dos plugins são testados separadamente.
 - Histórico de versões: [CHANGELOG.md](CHANGELOG.md).
 
 ## Licença

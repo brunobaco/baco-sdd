@@ -9,6 +9,7 @@ import { eventLogOn, eventLogRel, formatLocal, personZone, readEvents } from '..
 import { gitMergedTasks, readProgress } from './board.mjs';
 import { waitingState } from './merge-check.mjs';
 import { openItems } from './acceptance-report.mjs';
+import { activeCalls, localFinish } from '../lib/activity.mjs';
 
 export const usage = 'baco progress <ENT-NNN> [--events <n>] [--json] [--cwd <dir>]';
 
@@ -113,7 +114,8 @@ export async function run(args, ctx) {
   const now = formatLocal(ctx.now ? ctx.now() : new Date(), personZone(root)).text;
   const data = {
     delivery: entId,
-    situation: fields.situacao ?? null,
+    situation: localFinish(root, entId, progressPath) ? 'fim' : fields.situacao ?? null,
+    activeCalls: activeCalls(root, entId),
     updatedAt: fields['atualizado em'] ?? null,
     nextStep: fields['proximo passo'] ?? null,
     owner: fields['dono da execucao'] ?? null,

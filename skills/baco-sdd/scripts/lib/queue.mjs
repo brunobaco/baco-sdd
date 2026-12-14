@@ -26,6 +26,11 @@ export function resolveQueueBase({ env = process.env, platform = process.platfor
 const defaultBase = () => resolveQueueBase({ env: {} });
 const queueBase = () => resolveQueueBase();
 export const queueLockDir = () => join(queueBase(), 'baco-test-queue.lock');
+export const validDatabase = name => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name);
+export function databaseLock(name) {
+  if (!validDatabase(name)) throw new TypeError('Invalid database lock name');
+  return join(queueBase(), 'db-' + name, 'baco-test-queue.lock');
+}
 // Runs waiting for the lock, one `<pid>-<token>.json` each ({pid, root, layer, since}), next to it.
 export const queueWaitingDir = (lockDir = queueLockDir()) => join(dirname(lockDir), 'waiting');
 const OWNER = 'owner.json';

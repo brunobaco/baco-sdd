@@ -18,7 +18,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { loadConfig, DEFAULTS } from '../skills/baco-sdd/scripts/lib/config.mjs';
+import { loadConfig, DEFAULTS, handoffThreshold } from '../skills/baco-sdd/scripts/lib/config.mjs';
 import { localBranches, isAncestor } from '../skills/baco-sdd/scripts/lib/git.mjs';
 import { deliveryDir } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
 import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/lib/events.mjs';
@@ -39,9 +39,9 @@ function bacoRoot(cwd) {
   return top !== '' && hasConfig(top) ? top : null;
 }
 
-function threshold(root) {
+function threshold(root, host) {
   try {
-    const n = loadConfig(root).context?.handoff_at;
+    const n = handoffThreshold(loadConfig(root), host === 'claude' ? 'claude-code' : host);
     if (Number.isInteger(n) && n > 0) return n;
   } catch { /* unreadable config: the default */ }
   return DEFAULTS.context.handoff_at;
@@ -207,7 +207,7 @@ try {
       const notes = [];
       const saves = [];
       try {
-        const handoffAt = threshold(root);
+        const handoffAt = threshold(root, hook.host);
         // autoCompactWindow is a Claude Code setting; Antigravity has none BACO can read.
         const { limit, source, autoCompactAt } = effectiveLimit(handoffAt, hook.host === 'claude' ? readAutoCompactWindow(root, homedir()) : null);
         const size = lastContextSize(transcript);

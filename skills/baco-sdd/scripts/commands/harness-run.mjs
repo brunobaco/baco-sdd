@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
 import { harnessTool } from '../lib/config.mjs';
-import { accountTool, looksLikeLoginError, looksLikeQuota, markSpent, pickAccount } from '../lib/accounts.mjs';
+import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil } from '../lib/accounts.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
@@ -62,7 +62,7 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SESSION_LINE = /session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 // Messages of harness-answer that still make sense after `wait`; the others say to run a command
 // that `wait` already ran (account pick, resume, cost add, conclude one by one).
-const KEPT_NOTES = new Set(['answer.denied_warning', 'answer.ledger_not_ignored', 'account.ledger_not_ignored']);
+const KEPT_NOTES = new Set(['answer.denied_warning', 'answer.ledger_not_ignored', 'account.ledger_not_ignored', 'account.ledger_failed']);
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -184,7 +184,7 @@ async function startOne(c, ctx, root) {
   const v = Object.fromEntries(CALL_KEYS.map((k) => [k, c[k] === undefined ? undefined : str(c[k])]));
   for (const k of CALL_KEYS) if (c[k] !== undefined && v[k] === null) return usageError();
   if (!v.harness || !NAME.test(v.harness) || !v.agent || !NAME.test(v.agent) || !v.model || !v.prompt || !v.answer) return usageError();
-  if (v.effort && !Object.hasOwn(EFFORT, v.effort)) return usageError();
+  if (v.effort && !Object.hasOwn(EFFORT, v.effort)) return { code: 64, messages: [{ key: 'account.invalid_effort', params: { harness: v.harness } }] };
   if (v.ent && (!ENT_ID.test(v.ent) || !v.phase || !v.effort)) return usageError();
   if (!v.ent && (v.phase || v.note)) return usageError();
   // The call writes a cost row: it needs its short description, as `baco cost add --note`.
@@ -224,11 +224,12 @@ async function startOne(c, ctx, root) {
 
   let picked;
   try {
-    picked = pickAccount({ config: ctx.config, harness: v.harness, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date() });
+    picked = pickAccount({ config: ctx.config, harness: v.harness, model: v.model, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date() });
   } catch (e) {
     return refuse('account.mirror_failed', { harness: v.harness, message: e?.message ?? String(e) });
   }
   if (picked.code === 2) {
+    if (picked.noLogin.length) return refuse('account.unavailable', { harness: v.harness, ids: picked.noLogin.join(', ') });
     return picked.earliest
       ? refuse('account.all_spent_until', { harness: v.harness, until: picked.earliest })
       : refuse('account.all_spent', { harness: v.harness });
@@ -324,8 +325,8 @@ async function settle(st, ctx, de) {
   const notes = [];
   let outcome;
   let conversation = null;
-  let quota = false;
-  let login = false;
+  let failure = null;
+  let diagnostic = '';
   let error = null;
   let denied = [];
   let lost = false;
@@ -340,15 +341,12 @@ async function settle(st, ctx, de) {
     if (!r || r.code === 65) {
       // No answer envelope: the tool died before printing one (its reason is in the log).
       outcome = 'failed';
-      error = logTail(st) || exit.error || null;
-      quota = looksLikeQuota(error);
-      login = !quota && looksLikeLoginError(error);
-      if ((quota || login) && st.account) markSpent(ctx.root, { harness: st.harness, account: st.account, until: null, now });
+      error = logTail(st) || exit.error || readText(st.raw).trim().slice(-300) || null;
+      diagnostic = `${error ?? ''}\n${readText(st.raw).slice(-1000)}`;
     } else {
       outcome = r.data.outcome;
       conversation = r.data.conversation;
-      quota = r.data.quota;
-      login = r.data.login;
+      failure = r.data.failure;
       error = r.data.error ?? null;
       denied = r.data.denied ?? [];
       addUsage(st, { tokens: r.data.tokens, turns: r.data.turns, seconds: r.data.seconds });
@@ -361,14 +359,23 @@ async function settle(st, ctx, de) {
       outcome = 'written';
     } else {
       outcome = exit.code === 0 ? 'empty' : 'failed';
-      error = logTail(st) || exit.error || null;
-      const said = `${error ?? ''} ${answer.slice(-300)}`;
-      quota = looksLikeQuota(said);
-      login = !quota && looksLikeLoginError(said);
-      if ((quota || login) && st.account) markSpent(ctx.root, { harness: st.harness, account: st.account, until: null, now });
+      error = logTail(st) || exit.error || answer.trim().slice(-300) || null;
+      diagnostic = `${error ?? ''}\n${answer.slice(-1000)}`;
     }
     conversation = st.tool === 'codex' ? (SESSION_LINE.exec(readText(st.log))?.[1] ?? null) : st.sessionId;
   }
+
+  // An Antigravity envelope already went through harness-answer. Only mark raw failures here.
+  if (diagnostic) {
+    failure = classifyFailure(diagnostic);
+    if ((failure === 'quota' || failure === 'login') && st.account) {
+      const mark = markSpent(ctx.root, { harness: st.harness, account: st.account, model: st.model, login: failure === 'login',
+        until: failure === 'quota' ? quotaUntil(diagnostic, now) : null, now });
+      if (mark.warning) notes.push(mark.warning);
+    }
+  }
+  const quota = failure === 'quota';
+  const login = failure === 'login';
 
   // A denial before any answer: resume the same conversation, at most twice; it is not concluded.
   if (outcome === 'denied' && st.resumes < MAX_RESUMES && conversation) {
@@ -382,8 +389,15 @@ async function settle(st, ctx, de) {
   // Out of quota or logged out on a known account: the same call, brief unchanged, on the next one.
   let allSpent = false;
   if ((quota || login) && outcome !== 'written' && st.account) {
+    // Even a failed ledger write or a mark expiring mid-call must not start a retry loop.
+    st.tried = [...(st.tried ?? []), st.account];
     let next;
-    try { next = pickAccount({ config: ctx.config, harness: st.harness, root: ctx.root, env, now }); } catch { next = { code: 1 }; }
+    try {
+      next = pickAccount({ config: ctx.config, harness: st.harness, model: st.model, root: ctx.root, env, now, tried: st.tried });
+    } catch (e) {
+      notes.push({ key: 'account.mirror_failed', params: { harness: st.harness, message: e.message } });
+      next = { code: 1 };
+    }
     if (next.code === 0) {
       const chat = chatOf(conversation);
       if (chat) links.push(linkOf(chat, de));
@@ -398,6 +412,7 @@ async function settle(st, ctx, de) {
       return { final: false, links, events };
     }
     allSpent = next.code === 2;
+    if (allSpent && next.noLogin.length) notes.push({ key: 'account.unavailable', params: { harness: st.harness, ids: next.noLogin.join(', ') } });
   }
 
   const chat = chatOf(conversation);
@@ -430,7 +445,7 @@ async function settle(st, ctx, de) {
   const result = {
     id: st.id, harness: st.harness, tool: st.tool, agent: st.agent, model: st.model, mode: st.mode, account: st.account, outcome,
     answer: st.answer, resumes: st.resumes, tokens: st.usage.tokens, turns: st.usage.turns, seconds: st.usage.seconds,
-    quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
+    failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
   };
   return { final: true, result, links, events: notes };
 }
@@ -445,8 +460,9 @@ function finishedMessages(f) {
   else if (f.outcome === 'denied') out.push({ key: 'hrun.denied_final', params: { ...base, max: MAX_RESUMES } });
   else if (f.outcome === 'empty') out.push({ key: 'hrun.empty', params: base });
   else out.push({ key: 'hrun.failed', params: { ...base, error: f.error ? `: ${f.error}` : '' } });
+  if (f.failure === 'model' || f.failure === 'effort') out.push({ key: `account.invalid_${f.failure}`, params: base });
   if (f.allSpent) out.push({ key: 'hrun.all_spent', params: { harness: f.harness } });
-  if (f.login && !f.allSpent) out.push({ key: 'hrun.login', params: { harness: f.harness, account: f.account } });
+  if (f.login) out.push({ key: 'hrun.login', params: { harness: f.harness, account: f.account } });
   if (f.cleaned) out.push({ key: 'hrun.cleaned', params: { folder: f.folder } });
   if (f.cleaned === false) out.push({ key: 'hrun.not_cleaned', params: { folder: f.folder } });
   if (f.costRecorded) out.push({ key: 'hrun.cost', params: { id: f.id } });

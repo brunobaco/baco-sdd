@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
 import { TOOL_LEDGER } from '../lib/usage.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
-import { looksLikeLoginError, looksLikeQuota, markSpent } from '../lib/accounts.mjs';
+import { classifyFailure, markSpent, modelOption, quotaUntil } from '../lib/accounts.mjs';
 
 export const needsRepo = false;
 export const usage = 'baco harness-answer <resposta.json> --out <resposta.md> [--harness <h>] [--model <m>] [--agent <papel>] [--account <conta>] [--json] [--cwd <dir>]';
@@ -143,6 +143,7 @@ export function readHarnessAnswer(ctx, { path, out, harness: harnessName = null,
     ledger: call.ledger,
     quota: false,
     login: false,
+    failure: null,
     accountSpent: null,
   };
   const actions = denied.join(', ');
@@ -158,19 +159,23 @@ export function readHarnessAnswer(ctx, { path, out, harness: harnessName = null,
   const close = chat ? [{ key: 'answer.ratoeira_conclude', params: { chat } }] : [];
 
   if (env.status !== 'SUCCESS') {
-    const error = typeof env.error === 'string' && env.error.trim() ? env.error.trim() : null;
+    const error = text(env.error) ?? text(env.error?.message) ?? text(env.message) ?? text(response);
     // A quota (or login) failure of a call made with an account of `baco account pick` marks that
     // account for this harness entry, so the next pick gives another one.
-    const said = `${env.status} ${error ?? ''}`;
-    base.quota = looksLikeQuota(said);
-    base.login = !base.quota && looksLikeLoginError(said);
+    const said = `${env.status} ${env.error?.code ?? ''} ${error ?? ''}`;
+    base.failure = classifyFailure(said);
+    base.quota = base.failure === 'quota';
+    base.login = base.failure === 'login';
     const harness = harnessName;
     const switched = [];
-    if ((base.quota || base.login) && account && harness) {
-      const mark = markSpent(ctx.root, { harness, account, until: null, now: ctx.now ? ctx.now() : new Date() });
+    if (base.failure === 'model' || base.failure === 'effort') {
+      switched.push({ key: `account.invalid_${base.failure}`, params: { harness: harness ?? 'antigravity' } });
+    } else if ((base.quota || base.login) && account && harness) {
+      const now = ctx.now ? ctx.now() : new Date();
+      const mark = markSpent(ctx.root, { harness, account, model, login: base.login, until: base.quota ? quotaUntil(said, now) : null, now });
       base.accountSpent = { harness, account, recorded: mark.recorded };
       if (mark.warning) switched.push(mark.warning);
-      switched.push({ key: base.quota ? 'answer.account_spent' : 'answer.account_login', params: { harness, account } });
+      if (mark.recorded) switched.push({ key: base.quota ? 'answer.account_spent' : 'answer.account_login', params: { harness, account, option: modelOption(model) } });
     }
     return {
       code: 1,

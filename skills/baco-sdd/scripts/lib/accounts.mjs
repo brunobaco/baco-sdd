@@ -4,7 +4,7 @@
 // folders are machine-specific and the spent marks live in the git-ignored `.baco/logs/contas.json`,
 // with ids and times only (never folders, names, e-mails or tokens).
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -39,16 +39,48 @@ export function accountTool(tool) {
   return Object.hasOwn(TOOLS, name) ? name : null;
 }
 
-// An error text that says the account is out of quota or over a usage limit.
-const QUOTA = /quota|rate[ _-]?limit|resource[ _]exhausted|\b429\b|usage limit|limit reached|exhausted|too many requests/i;
-export const looksLikeQuota = (text) => typeof text === 'string' && QUOTA.test(text);
+// Only inspect diagnostics from failed calls. A successful answer can discuss any of these errors.
+const QUOTA = /quota|rate[ _-]?limit|resource[ _]exhausted|\b429\b|usage limit|limit reached|exhausted|too many requests|\bresets? in\b|(?:out of|insufficient|not enough|no remaining) credits?|credit balance is too low|credits? (?:are )?(?:depleted|exceeded|insufficient)/i;
+const LOGIN = /\blog ?in\b|not logged in|unauthenticated|unauthori[sz]ed|\b401\b|invalid_grant|oauth (?:token|error)|sign ?in\b|authentication (?:failed|required)|invalid (?:api key|token)/i;
+const INVALID = /invalid|unknown|unsupported|not supported|does not support|not (?:a )?valid|not found|not available|unavailable|does not exist|may not exist|not allowed|must be one of|unrecognized|unexpected argument|isn't supported/i;
+export function classifyFailure(text) {
+  if (typeof text !== 'string') return null;
+  if (LOGIN.test(text)) return 'login';
+  for (const line of text.split('\n').reverse()) {
+    if (/issue with the selected model/i.test(line)) return 'model';
+    if (!INVALID.test(line)) continue;
+    if (/effort|reasoning[._ -]?level/i.test(line)) return 'effort';
+    if (/model/i.test(line)) return 'model';
+  }
+  return QUOTA.test(text) ? 'quota' : null;
+}
+export const looksLikeQuota = (text) => classifyFailure(text) === 'quota';
+export const looksLikeLoginError = (text) => classifyFailure(text) === 'login';
 
-// An error text that says the account is not logged in (or its login expired).
-const LOGIN = /\blog ?in\b|logged in|unauthenticated|unauthori[sz]ed|\b401\b|invalid_grant|oauth|sign ?in\b/i;
-export const looksLikeLoginError = (text) => typeof text === 'string' && LOGIN.test(text);
+// A relative duration is unambiguous. Leave a local clock time or an unknown format to the
+// one-hour default instead of assuming the CLI's time zone.
+export function quotaUntil(text, now) {
+  const match = /\bresets? in\s+(?:(\d+)\s*d(?:ays?)?\s*)?(?:(\d+)\s*h(?:ours?|rs?)?\s*)?(?:(\d+)\s*m(?:inutes?|ins?)?\s*)?(?:(\d+)\s*s(?:econds?|ecs?)?)?(?![a-z\d])/i.exec(text);
+  if (!match) return null;
+  const [, d, h, m, s] = match.map(Number);
+  const seconds = (d || 0) * 86400 + (h || 0) * 3600 + (m || 0) * 60 + (s || 0);
+  const end = new Date(now.getTime() + seconds * 1000);
+  return seconds > 0 && Number.isFinite(end.getTime()) ? end.toISOString() : null;
+}
+
+// Different model families can share a harness entry. Keep unknown models on the entry's
+// traditional quota, without storing arbitrary model names in the ledger.
+function family(model) {
+  if (!model) return null;
+  if (/gemini/i.test(model)) return 'gemini';
+  if (/claude|opus|sonnet|haiku/i.test(model)) return 'claude';
+  if (/codex|gpt/i.test(model)) return 'openai';
+  return 'other';
+}
 
 // One shell word, single-quoted.
 export const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+export const modelOption = (model) => model ? ` --model ${shellQuote(model)}` : '';
 
 // The real home: BACO_HOME (tests, or a machine where the accounts live under another folder) or the OS's.
 const homeOf = (env) => env.BACO_HOME || homedir();
@@ -181,34 +213,80 @@ const ledgerRoot = (root) => mainCheckout(root) ?? root;
 // The marks still in force, by harness entry then account id: { [harness]: { [id]: { until, at } } }.
 export function readSpent(root, now = new Date()) {
   if (!root) return {};
+  return readLedger(ledgerRoot(root), now);
+}
+
+function readLedger(main, now) {
   let all = {};
-  try { all = JSON.parse(readFileSync(join(ledgerRoot(root), ACCOUNTS_LEDGER), 'utf8')); } catch { return {}; }
-  const out = {};
+  try { all = JSON.parse(readFileSync(join(main, ACCOUNTS_LEDGER), 'utf8')); } catch { return {}; }
+  const out = Object.create(null);
   if (!isPlain(all)) return out;
   for (const [harness, entries] of Object.entries(all)) {
     if (!isPlain(entries)) continue;
     for (const [id, e] of Object.entries(entries)) {
-      if (isPlain(e) && spentEnds(e) > now.getTime()) (out[harness] ??= {})[id] = { until: e.until ?? null, at: e.at };
+      if (isPlain(e) && spentEnds(e) > now.getTime()) (out[harness] ??= Object.create(null))[id] = { until: e.until ?? null, at: e.at };
     }
   }
   return out;
 }
 
+// With no model a legacy caller sees the union. Login errors and unscoped marks affect all
+// families in this profile. Overlapping marks expire only when the last one ends.
+export function spentFor(root, { harness, model, now }) {
+  const group = family(model);
+  const spent = Object.create(null);
+  for (const [key, accounts] of Object.entries(readSpent(root, now))) {
+    const [entry, scope] = key.split(':');
+    if (entry !== harness || (scope && group && scope !== group && scope !== 'login')) continue;
+    for (const [id, mark] of Object.entries(accounts)) {
+      const current = spent[id];
+      spent[id] = { ...(spentEnds(current) > spentEnds(mark) ? current : mark), login: scope === 'login' || Boolean(current?.login) };
+    }
+  }
+  return spent;
+}
+
+// Serialize the short read-modify-write sections across CLI processes. Refuse a persistent
+// lock instead of assuming that its owner has stopped and overwriting an in-flight update.
+function withLock(lock, fn) {
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch (e) {
+      if (e.code !== 'EEXIST' || Date.now() >= deadline) throw e;
+      Atomics.wait(wait, 0, 0, 10);
+    }
+  }
+  try { return fn(); } finally { unlinkSync(lock); }
+}
+
 // Marks an account of a harness entry as out of quota until `until` (ISO) or, when unknown (null),
 // for one hour. Written in the main checkout; refused, with a warning, when git does not ignore
 // the file. Expired marks are dropped on the way.
-export function markSpent(root, { harness, account, until = null, now = new Date() }) {
+export function markSpent(root, { harness, account, model = null, login = false, until = null, now = new Date() }) {
   if (!root) return { recorded: false, file: null, warning: null };
   const main = ledgerRoot(root);
   const file = join(main, ACCOUNTS_LEDGER);
   // `git check-ignore -q`: 0 = ignored, 1 = not ignored, anything else = cannot tell.
   const ignored = spawnSync('git', ['check-ignore', '-q', ACCOUNTS_LEDGER], { cwd: main, stdio: 'ignore' }).status;
   if (ignored !== 0) return { recorded: false, file, warning: { key: 'account.ledger_not_ignored', params: { path: '.baco/logs/' } } };
-  const kept = readSpent(main, now);
-  (kept[harness] ??= {})[account] = { until, at: now.toISOString() };
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(kept, null, 2)}\n`);
-  return { recorded: true, file, warning: null };
+  const group = login ? 'login' : family(model);
+  const key = group ? `${harness}:${group}` : harness;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    return withLock(`${file}.lock`, () => {
+      const kept = readLedger(main, now);
+      const entries = kept[key] ??= Object.create(null);
+      const old = entries[account];
+      if (!old?.until || (until && Date.parse(until) > spentEnds(old))) entries[account] = { until, at: now.toISOString() };
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(kept, null, 2)}\n`);
+      renameSync(temp, file);
+      return { recorded: true, file, warning: null };
+    });
+  } catch (e) {
+    return { recorded: false, file, warning: { key: 'account.ledger_failed', params: { code: e.code ?? 'error' } } };
+  }
 }
 
 const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
@@ -256,27 +334,33 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
   ownedDir(base);
   ownedDir(dir);
   ownedDir(home);
-  const present = readdirSync(home);
-  for (const name of present) {
-    if (!lstatSync(join(home, name)).isSymbolicLink()) throw new Error(`${join(home, name)} is not a link; the mirror home was left as it is`);
-  }
-  for (const name of present) unlinkSync(join(home, name));
-  for (const name of readdirSync(realHome)) {
-    if (name !== '.gemini') symlinkSync(join(realHome, name), join(home, name));
-  }
-  symlinkSync(accountFolder, join(home, '.gemini'));
-  return home;
+  return withLock(join(dir, 'mirror.lock'), () => {
+    const present = readdirSync(home);
+    for (const name of present) {
+      if (!lstatSync(join(home, name)).isSymbolicLink()) throw new Error(`${join(home, name)} is not a link; the mirror home was left as it is`);
+    }
+    // Another parallel call can still be using this mirror. Keep every unchanged link in place.
+    const wanted = new Map(readdirSync(realHome).map((name) => [name, join(realHome, name)]));
+    wanted.set('.gemini', accountFolder);
+    for (const name of present) {
+      if (readlinkSync(join(home, name)) === wanted.get(name)) wanted.delete(name);
+      else unlinkSync(join(home, name));
+    }
+    for (const [name, target] of wanted) symlinkSync(target, join(home, name));
+    return home;
+  });
 }
 
 // The first account of the harness entry that has a login and is not spent, with the environment
 // and the shell prefix of its call (empty for the default account). code 2 when none is left, with
 // the earliest time one comes back. With `only`, that one account (spent or not; the harness check
 // uses it to prove a prefixed call): code 64 when it is not in the list, 1 when it has no login.
-export function pickAccount({ config, harness, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null }) {
+export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [] }) {
   const found = discoverAccounts({ config, harness, root, env });
-  const spent = readSpent(root, now)[harness] ?? {};
-  const head = { harness, tool: found.tool, source: found.source, found };
-  const usable = found.accounts.filter((a) => a.login && !Object.hasOwn(spent, a.id));
+  const spent = spentFor(root, { harness, model, now });
+  const noLogin = found.accounts.filter((a) => !a.login || spent[a.id]?.login).map((a) => a.id);
+  const head = { harness, tool: found.tool, source: found.source, found, noLogin };
+  const usable = found.accounts.filter((a) => a.login && !Object.hasOwn(spent, a.id) && !tried.includes(a.id));
   let chosen = usable[0];
   if (only !== null) {
     chosen = found.accounts.find((a) => a.id === only);

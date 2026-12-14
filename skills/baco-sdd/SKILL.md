@@ -17,7 +17,7 @@ description: >-
   "aprovar spec", "gate". Do NOT use for generic coding with no spec intent,
   or to document a legacy system (planned for a future version).
 metadata:
-  version: "1.18.0"
+  version: "1.19.0"
 ---
 
 # BACO-SDD
@@ -74,6 +74,8 @@ Run these once per session, before routing:
 7. **State.** From the catalog, the delivery folders, the unfinished stage files in `.baco/logs/retomada/` and the user's request, find the current phase. When in doubt, ask one short question.
 
 ## Phase router
+
+For approved screen prototypes (external to BACO), use [ux.md](references/ux.md) on affected screens only; load the sheet when the plan cites it.
 
 Read only the reference of the current phase (plus the ones it tells you to load). Do not preload other phases.
 
@@ -148,7 +150,7 @@ When the host offers subagents, every role runs as a subagent, always: the imple
 
 Roles and implementers have a level (`forte`, `medio`, `leve`) and an effort (`alto`, `medio`, `baixo`); implementers take theirs from `models.<class>` in `.baco/config.yaml`. When you dispatch a role, load [ambientes.md](references/ambientes.md): it translates level and effort into the real model and effort of the environment in use. In Claude Code with the `baco` plugin, each role runs as agent `baco:<role>`, and the implementer as `baco:implementer-<class>` (`mechanical`, `standard`, `risky`); pass both the model and the effort in every call. In Antigravity with the `baco` plugin, each runs as subagent `baco-<role>` ([ambientes.md](references/ambientes.md), section 4).
 
-**Harness per task and role.** The project's AI tools (harnesses) and their models per level are listed in `harnesses` of `.baco/config.yaml`. The plan gives each task and each role its harness, model and effort, approved with it; you only follow the plan, never improvise one at run time. Until a harness is tested end to end, one other than yours takes only read-only roles (reviewers and locator), unless the config marks it `implementers: on`. A harness enters a plan only after a short check call passed on this machine in the mode it will use (read-only for reviewers, write for implementers, in the `sandbox` value the config gives it: `protegida`, `rede` or `livre`); a harness that fails stays out, and its sandbox is never widened beyond that value. An implementer on another harness does not commit: you verify its work and commit it. Check it, and call it with `baco harness-run`: [ambientes.md](references/ambientes.md), section 5.
+**Harness per task and role.** `harnesses` in `.baco/config.yaml` lists the project's AI tools and models; follow the approved plan's harness, model and effort without improvising. Another harness takes only read-only roles until tested end to end (unless `implementers: on`), and enters a plan only after passing a check call in its mode and configured `sandbox` (`protegida`, `rede` or `livre`); never widen its sandbox. External implementers never commit: verify and commit their work. Check and run via `baco harness-run` ([ambientes.md](references/ambientes.md), section 5).
 
 You never review your own work in the same context that wrote it: use the review roles as the phase reference says. Without subagents, run a review role (cold-reader, spec-auditor, devils-advocate, task-reviewer, final-reviewer) from the inputs its file lists, re-read from the files rather than from memory, and tell the user it ran in the same session, so it is not independent; offer to run it in a fresh session (ambientes.md, sections 7 and 8). Exception: the pr-reviewer never runs inline in your session, because its verdict can be imported without the person. Without subagents it runs on another harness when the plan names one, otherwise in a fresh session the person opens, imported only with their confirmation, or the review falls back to `pessoa` ([review.md](references/review.md), section 4). With subagents and a single harness, a fresh subagent is allowed and recorded as less independent.
 
@@ -165,7 +167,7 @@ Token cost is the user's top risk.
 
 ## Conversation size
 
-Each step re-reads the whole conversation: cost grows, recall worsens. State lives on disk. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 180000 tokens). Claude Code summarizes by itself at about `autoCompactWindow` minus 33000 tokens. In Claude Code with the `baco` plugin, a hook warns you when the conversation passes the threshold (or 30000 tokens before that summary, when it comes first) and again every further 100000 tokens; elsewhere, use the host's own size indicator when it has one. Never stop a step halfway.
+Each step re-reads the whole conversation: cost grows, recall worsens. State lives on disk. Threshold: `context.handoff_at` in `.baco/config.yaml` (default 180000 tokens; or active `context.by_tool` override). Claude Code summarizes at `autoCompactWindow` minus 33000; its `baco` plugin hook warns at the threshold (or 30000 before summary) and again every further 100000 tokens. Elsewhere, use the host's size indicator. Never stop a step halfway.
 
 Past the threshold, in any phase or mode, never ask whether to switch, whether the person is present or not ([dispatch.md](references/dispatch.md), section 3):
 

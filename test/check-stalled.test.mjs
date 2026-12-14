@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, utimesSync } from 'node:fs';
+import { rmSync, utimesSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
@@ -21,6 +21,22 @@ const prog = ({ situacao = 'rodando', autonoma = 'sim', conversa = '/portal/?cha
 - **Conversa condutora:** \`${conversa}\`
 - **Próximo passo:** ${proximo}
 `;
+
+test('local finish stops alerts without changing tracked files and expires on new progress', async t => {
+  const path = 'docs/entregas/ENT-001-app/progresso.md';
+  const dir = await makeRepo({ [path]: prog(), '.baco/config.yaml': 'language: pt-BR\n' }, t);
+  const file = join(dir, path);
+  const check = (...opts) => main(['check-stalled', 'ENT-001', '--cwd', dir, ...opts], capture().io);
+  const old = new Date(Date.now() - 3600000);
+  utimesSync(file, old, old);
+  assert.equal(await check(), 2);
+  assert.equal(await check('--finish-local'), 0);
+  assert.equal(await check(), 0);
+  assert.equal(readFileSync(file, 'utf8'), prog());
+  writeFileSync(file, prog({ proximo: 'nova tarefa' }));
+  utimesSync(file, old, old);
+  assert.equal(await check(), 2);
+});
 
 test('parseRetomada extracts status, autonomous flag, conductor conversation and next step', () => {
   const r = parseRetomada(prog());

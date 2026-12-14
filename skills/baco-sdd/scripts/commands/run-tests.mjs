@@ -4,7 +4,7 @@ import { constants } from 'node:os';
 import { join, resolve } from 'node:path';
 import { testLayers, layerCommand, queuedLayers, smokeCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
-import { acquireQueue, QueueBlockedError, QueueTimeoutError } from '../lib/queue.mjs';
+import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
 import { parseJUnit } from '../lib/junit.mjs';
 import { t } from '../lib/messages.mjs';
 
@@ -250,6 +250,10 @@ export async function run(args, ctx) {
   try {
     if (smoke) return await runSmoke(ctx, { env, capture, say });
     const queued = queuedLayers(ctx.config);
+    const databases = ctx.config.tests?.database ?? {};
+    if (typeof databases !== 'object' || Array.isArray(databases) || !Object.values(databases).every(validDatabase)) {
+      return { code: 65, data: {}, messages: [{ key: 'config.invalid_section', params: { section: 'tests.database' } }] };
+    }
     const junitDirRel = ctx.config.tests?.junit_dir ?? '.baco/junit';
     const junitDir = resolve(ctx.root, junitDirRel);
     const timeoutMs = envSeconds('BACO_QUEUE_TIMEOUT', 3600, { allowZero: true }) * 1000;
@@ -274,14 +278,24 @@ export async function run(args, ctx) {
     for (const { layer, command: base, fast } of planned.steps) {
       const command = extra.length ? `${base} ${extra.map(shellQuote).join(' ')}` : base;
       let waitedMs = 0;
-      if (queued.includes(layer)) {
+      const database = Object.hasOwn(databases, layer) ? databases[layer] : null;
+      if (queued.includes(layer) || database) {
+        // Acquire in the same order everywhere. Never drop an existing machine-wide constraint.
+        const locks = [];
+        live.lock = { release() { while (locks.length) locks.pop().release(); } };
         try {
-          live.lock = await acquireQueue({
-            owner: { root: ctx.root, layer }, timeoutMs, pollMs,
-            onWait: (h) => say('runtests.waiting', { root: h.root ?? '?', layer: h.layer ?? '?', pid: h.pid ?? '?', since: h.started ?? '?' }),
-          });
-          waitedMs = live.lock.waitedMs;
+          const targets = queued.includes(layer) ? [undefined] : [];
+          if (database) targets.push(databaseLock(database));
+          for (const lockDir of targets) {
+            const lock = await acquireQueue({
+              lockDir, owner: { root: ctx.root, layer }, timeoutMs: Math.max(0, timeoutMs - waitedMs), pollMs,
+              onWait: (h) => say('runtests.waiting', { root: h.root ?? '?', layer: h.layer ?? '?', pid: h.pid ?? '?', since: h.started ?? '?' }),
+            });
+            locks.push(lock);
+            waitedMs += lock.waitedMs;
+          }
         } catch (e) {
+          live.lock.release(); live.lock = null;
           if (e instanceof QueueBlockedError) messages.push({ key: e.reason === 'stale' ? 'runtests.queue_stale_locked' : 'runtests.queue_base_blocked', params: { layer, path: e.path } });
           else if (e instanceof QueueTimeoutError) messages.push({ key: 'runtests.queue_timeout', params: { layer, seconds: Math.round(e.waitedMs / 1000), root: e.holder?.root ?? '?', other: e.holder?.layer ?? '?', pid: e.holder?.pid ?? '?' } });
           else throw e;

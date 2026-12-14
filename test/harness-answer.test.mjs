@@ -284,7 +284,7 @@ test('harness-answer: a quota failure with --account and --harness marks the acc
   assert.equal(r.data.quota, true);
   assert.deepEqual(r.data.accountSpent, { harness: 'antigravity-claude', account: 'aaa', recorded: true });
   const spent = JSON.parse(readFileSync(join(dir, ACCOUNTS), 'utf8'));
-  assert.equal(spent['antigravity-claude'].aaa.until, null);
+  assert.equal(spent['antigravity-claude:claude'].aaa.until, null);
   assert.equal(ledgerOf(dir)[0].account, 'aaa');
   const json = join(dir, 'q.json');
   writeFileSync(json, JSON.stringify(quotaEnv));
@@ -292,6 +292,25 @@ test('harness-answer: a quota failure with --account and --harness marks the acc
   assert.equal(await main(['harness-answer', json, '--out', join(dir, 'q.md'), '--cwd', dir, ...flags], c.io), 1);
   assert.ok(c.out.stdout.includes('baco account pick antigravity-claude'), c.out.stdout);
   assert.match(c.out.stdout, /reserva/);
+});
+
+test('harness-answer: a structured error or failed response identifies the action and a relative reset', async () => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n' });
+  const flags = ['--harness', 'antigravity', '--account', 'aaa', '--model', 'gemini-test'];
+  for (const [error, failure] of [
+    [{ message: 'Unknown model: quota-demo' }, 'model'],
+    ["Unsupported value: 'reasoning.effort' does not support 'high' with this model.", 'effort'],
+  ]) {
+    const r = await run(dir, envelope({ status: 'ERROR', error, response: '' }), flags);
+    assert.equal(r.data.failure, failure);
+    assert.equal(r.data.accountSpent, null);
+    assert.equal(r.data.quota, false);
+  }
+  const r = await run(dir, envelope({ status: 'ERROR', response: 'Resets in 2h 15m' }), flags);
+  assert.equal(r.data.quota, true);
+  const marks = JSON.parse(readFileSync(join(dir, ACCOUNTS), 'utf8'));
+  const mark = Object.values(marks)[0].aaa;
+  assert.equal(Date.parse(mark.until) - Date.parse(mark.at), 135 * 60000);
 });
 
 test('harness-answer: a failure that is not about quota, or a quota failure without --account, marks nothing', async () => {

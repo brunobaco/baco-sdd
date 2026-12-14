@@ -43,6 +43,18 @@ const editFile = (cwd, filePath, session = CONDUCTOR, extra = {}) => ({ hook_eve
 const stop = (cwd, session = CONDUCTOR, extra = {}) => ({ hook_event_name: 'Stop', session_id: session, cwd, stop_hook_active: false, ...extra });
 const json = (r) => (r.stdout ? JSON.parse(r.stdout) : null);
 
+test('Stop directs the conductor to wait only for its own active calls, with a deadline', async () => {
+  const repo = await repoWith('rodando');
+  const dir = join(repo, '.baco', 'logs', 'harness-run');
+  mkdirSync(dir, { recursive: true });
+  for (const [id, ent, status] of [['one', 'ENT-004', 'running'], ['two', 'ENT-005', 'running'], ['three', 'ENT-004', 'done']]) {
+    writeFileSync(join(dir, id + '.json'), JSON.stringify({ id, ent, status, startedAt: new Date().toISOString() }));
+  }
+  const answer = json(run(stop(repo), tmp()));
+  assert.match(answer.reason, /harness-run wait --max 540 --id one/);
+  assert.doesNotMatch(answer.reason, /--id (two|three)/);
+});
+
 test('hooks.json registers autonomy-guard for AskUserQuestion, Bash, Edit|Write|NotebookEdit and Stop', () => {
   const hooks = JSON.parse(readFileSync(join(REPO, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const cmd = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-guard.mjs"';

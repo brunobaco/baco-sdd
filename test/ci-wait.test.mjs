@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { makeRepo } from './helpers/tmprepo.mjs';
+import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // `baco ci-wait`: the conductor waits for a CI run or a pull request's checks in one blocking call,
 // with one short line back, instead of a loop of separate check-and-sleep responses (each response
@@ -40,12 +40,13 @@ const capture = () => {
   return { out, io: { stdout: { write: (s) => { out.stdout += s; } }, stderr: { write: (s) => { out.stderr += s; } } } };
 };
 
-async function ciWait(answers, argv, { gh = FAKE } = {}) {
-  const dir = await makeRepo({ 'a.txt': 'a\n' });
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+async function ciWait(answers, argv, { gh = FAKE, changes } = {}) {
+  const dir = await makeRepo({ 'a.txt': 'a\n', '.baco/config.yaml': 'ci:\n  paths_ignore: ["docs/**", ".baco/**"]\n' });
+  const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  const head = changes ? commit(dir, changes, 'update') : base;
   const scDir = tmp();
   const calls = join(scDir, 'calls.jsonl');
-  const resolved = typeof answers === 'function' ? answers(head) : answers;
+  const resolved = typeof answers === 'function' ? answers(head, base) : answers;
   writeFileSync(join(scDir, 'sc.json'), JSON.stringify({ calls, answers: resolved }));
   const saved = { gh: process.env.BACO_GH, sc: process.env.FAKE_GH_SCENARIO };
   process.env.BACO_GH = gh;
@@ -62,6 +63,22 @@ async function ciWait(answers, argv, { gh = FAKE } = {}) {
 }
 
 const run = (status, conclusion = '') => ({ out: { status, conclusion, name: 'CI', url: 'https://github.com/o/r/actions/runs/42', databaseId: 42 } });
+
+test('ci-wait only skips an empty rollup for a verified, wholly ignored PR', async () => {
+  for (const [changes, expected, extra] of [
+    [{ 'docs/readme.md': 'ok', '.baco/state': 'ok' }, 0],
+    [{ 'docs/a.txt': 'a\n', 'a.txt': null }, 2],
+    [{ 'docs/notes': 'ok' }, 2, { isDraft: true }],
+    [{ 'docs/notes': 'ok' }, 2, { baseRefOid: '0'.repeat(40) }],
+    [{ 'docs/notes': 'ok' }, 2, { statusCheckRollup: null }],
+  ]) {
+    const r = await ciWait((headRefOid, baseRefOid) => ({ 'pr view': [
+      { out: { headRefOid, baseRefOid, isDraft: false, statusCheckRollup: [], ...extra } }
+    ] }), ['--pr', '7', '--max', '0', '--json'], { changes });
+    assert.equal(r.code, expected, r.out.stderr);
+    if (!expected) assert.equal(JSON.parse(r.out.stdout).state, 'ignored');
+  }
+});
 
 test('ci-wait: usage errors exit 64', async () => {
   for (const argv of [[], ['--run', '42', '--pr', '7'], ['--run', 'abc'], ['--pr', '7x'], ['--run', '42', '--max', '-1'], ['--run', '42', '--max', '99999'], ['--run', '42', '--extra-positional', 'x', 'y']]) {

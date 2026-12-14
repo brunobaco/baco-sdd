@@ -31,6 +31,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseRetomada } from '../skills/baco-sdd/scripts/commands/check-stalled.mjs';
+import { activeCalls, localFinish } from '../skills/baco-sdd/scripts/lib/activity.mjs';
 import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
 import { inRatoeira } from '../skills/baco-sdd/scripts/lib/ratoeira.mjs';
@@ -415,6 +416,7 @@ export function conductedDelivery(cwd, session, { includeHandoff = false, anySta
     if (!existsSync(file)) continue;
     const info = parseRetomada(readFileSync(file, 'utf8'));
     if (!matchesStatus(info, includeHandoff, anyStatus) || !isConductor(info.conductor, session)) continue;
+    if (!anyStatus && localFinish(root, m[1], file)) continue;
     return { kind: 'delivery', id: m[1], root, handoffPending: !isRunning(info) };
   }
   return null;
@@ -694,6 +696,12 @@ export function decide(hook) {
   const stage = run.kind === 'stage';
   if (isAsk) return { pre: { deny: true, reason: stage ? stageAskReason(run) : askReason(run.id) } };
   if (!mayBlockStop(hook.session, progressKey(run))) return ALLOW;
+  const calls = stage ? [] : activeCalls(run.root, run.id);
+  if (calls.length) {
+    const ids = calls.map(c => '--id ' + c.id).join(' ');
+    const age = Math.max(...calls.map(c => c.elapsed));
+    return { stop: { block: true, reason: `BACO: há chamadas em andamento na ${run.id} há até ${age} s. Execute agora baco harness-run wait --max 540 ${ids}. Ao retornar, trate os resultados e confira o que continua ativo. Não responda apenas que está aguardando.` } };
+  }
   return { stop: { block: true, reason: stage ? stageStopReason(run) : stopReason(run.id) } };
 }
 

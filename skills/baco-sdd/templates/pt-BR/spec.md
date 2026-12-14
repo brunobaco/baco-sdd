@@ -9,6 +9,7 @@ COMO USAR ESTE MODELO (apague este bloco ao criar a spec real)
 - Nunca reutilize nem renumere um ID já publicado. A spec descreve só o estado atual: item que sai do contrato sai do documento, e o texto anterior fica no Git. O número de um ID novo vem da linha `Próximos números livres`, que avança na mesma edição.
 - Recomendação não é aprovação. Separe sempre: decisão humana aprovada, interpretação a validar, convenção técnica proposta e pendência ainda aberta.
 - Escreva o contrato (o que o produto faz), não a arquitetura (como será construído).
+- Se uma tela ganhar protótipo aprovado depois da spec, cite a ficha de UX em Dados, políticas e experiência, seguindo a governança do projeto. A ficha registra o desenho e os testes de tela. Mudança no contrato precisa de nova aprovação da spec.
 -->
 
 ## Porta de entrada

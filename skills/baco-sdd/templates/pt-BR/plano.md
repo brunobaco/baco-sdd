@@ -7,7 +7,7 @@ COMO USAR ESTE MODELO (apague este bloco ao criar o plano real)
 - Base: precisa ser o código (sha) de um commit real, por exemplo `a1b2c3d`. Nome de branch não vale, porque a branch se move. Use o commit atual da branch de integração (a branch onde as entregas se juntam) e descubra o sha com `git rev-parse <branch de integração>`.
 - Início: a hora em que o planejamento desta entrega começou, tirada do comando `date`. É daí que o motor mede nas conversas o custo real da entrega (`baco cost measure`).
 - O plano só vale depois que uma pessoa aprova. Recomendação da IA não conta como aprovação.
-- Classe da tarefa: mecânica (troca simples, sem decisão), padrão (trabalho comum) ou arriscada (mexe em dados, login, dinheiro ou algo difícil de desfazer). A classe define o nível e o esforço.
+- Classe da tarefa: mecânica (troca simples), padrão (trabalho comum) ou arriscada (por exemplo, dados, login, permissão, dinheiro ou algo difícil de desfazer). Avalie o efeito também nas telas. Use o nível e o esforço da classe como ponto de partida. Tarefa complexa recebe esforço alto mesmo com risco padrão. Registre a razão nos detalhes.
 - Por que esta classe: uma linha por tarefa, nos detalhes dela, dizendo qual critério decidiu a classe (o de `planning.risk` da configuração, quando existe, ou o critério geral). Quem aprova pode contestar a classe aqui.
 - Foco de revisão: copie `review.focus` da configuração nas duas listas (sempre olhar e sugestão) e acrescente o que é próprio desta entrega.
 - Harness e modelo: a ferramenta de IA (por exemplo Claude Code, Codex) e o modelo real que roda cada tarefa e cada papel, tirados de `harnesses` em `.baco/config.yaml`, seguidos das reservas em ordem quando a configuração tem `roles` (a reserva assume só se a cota da anterior acabar). Ficam decididos aqui e são aprovados com o plano; na construção ninguém troca fora dessa lista. Uma ferramenta que não é a do agente principal só faz papéis que leem e revisam, a não ser que a configuração diga `implementers: on` para ela.
@@ -23,6 +23,8 @@ COMO USAR ESTE MODELO (apague este bloco ao criar o plano real)
 **Base:** <sha do commit>
 
 **Início:** <AAAA-MM-DD HH:MM>
+
+**UX:** <fichas de UX usadas no plano, `docs/ux/ux-<capacidade>.md@<versão>` separadas por vírgula. Apague a linha quando não houver ficha>
 
 **Entrega:** ENT-NNN | `<nome da entrega>`
 
@@ -66,9 +68,10 @@ Uma subseção por tarefa, com o que o publicador copia para o arquivo dela (ele
 
 - **Parte:** `<só com back-end e front-end separados: contrato, back-end ou front-end; senão, apague a linha>`
 - **Por que esta classe:** `<uma linha: o critério que decidiu mecânica, padrão ou arriscada, por exemplo "arriscada: mexe em login (planning.risk)">`
+- **Por que este esforço:** `<quando o esforço difere do padrão da classe, descreva a complexidade que exigiu a mudança>`
 - **Resultado esperado:** `<o que existe ou funciona depois desta tarefa, em linguagem simples>`
-- **Critério de pronto:** `<como conferir, por exemplo: o teste [CT-XYZ-001] passa>`
-- **Testes da tarefa:** `<os testes que ela cria, com o caminho, e os que já existem nos arquivos que ela mexe>`
+- **Critério de pronto:** `<como conferir, por exemplo: o teste [CT-XYZ-001] passa. Se houver ficha de UX, cite a tela e os estados que a tarefa entrega>`
+- **Testes da tarefa:** `<caminhos dos testes novos e existentes que essa tarefa roda, com os cenários de tela e a prova de integração real quando necessária>`
 - **Issue de origem:** `<só quando a tarefa veio de uma issue do GitHub: o link dela, uma linha por issue; senão, apague a linha>`
 
 Tarefa com parada humana leva a palavra `PARADA` ao lado do código na coluna `Tarefa` (por exemplo `T-003 PARADA`), e o campo `Parada humana` do arquivo dela diz `sim` com o motivo. Os dois precisam combinar.
@@ -78,7 +81,7 @@ Tarefa com parada humana leva a palavra `PARADA` ao lado do código na coluna `T
 | Papel | O que faz | Nível | Harness | Modelo e esforço | Máximo de revisões |
 |---|---|---|---|---|---|
 | `<ex.: implementador padrão>` | `<o que faz>` | `<leve, medio ou forte>` | `<ferramenta de IA, de harnesses; com roles, também as reservas em ordem: "reserva: <ferramenta>">` | `<modelo e esforço reais, de cada uma>` | `<revisões por tarefa, contando a primeira: de review.task_rounds (mecânica 2, padrão 3, arriscada 4) ou outro com o motivo; só a correção antes da última revisão usa um nível acima>` |
-| `<revisor do PR>` | `revisa o PR da entrega, só leitura, sem ver docs/entregas/` | `forte` | `<de preferência outro que não o de quem construiu>` | `<modelo e esforço reais>` | `<review.external_rounds_max>` |
+| `<revisor do PR>` | `revisa o PR da entrega, só leitura, sem ver docs/entregas/` | `forte` | `<ferramenta com modelo de família independente da construção, também nas reservas>` | `<modelo e esforço reais>` | `<review.external_rounds_max>` |
 | `<localizador, se for usado>` | `acha onde está a informação e devolve o trecho literal` | `leve` | `<ferramenta>` | `<modelo e esforço reais>` | `não se aplica` |
 
 **Condutor:** `<a ferramenta e o modelo da conversa principal; se a conta dela acabar, quem continua: na Ratoeira, a próxima conta da fila de contas (e, se for um agente sem o plugin do BACO, como Codex, Grok ou OpenCode, que o BACO segue sem os agentes e os ganchos do plugin); fora dela, a entrega para até a cota voltar>`
@@ -96,6 +99,12 @@ Tarefa com parada humana leva a palavra `PARADA` ao lado do código na coluna `T
 ## Varredura de conflitos
 
 `<liste os arquivos que mais de uma tarefa pode tocar e diga como o conflito foi evitado; se não houver, escreva "nenhum conflito encontrado">`
+
+## Caminho crítico
+
+- **Cadeia mais longa:** `<T-001 → T-003 → T-005, 3 tarefas, contando dependências e a ordem dentro de cada faixa. Informe a estimativa de duração se houver base>`
+- **O que determina essa ordem:** `<dependência ou conflito que prende a cadeia e o que pode ocorrer em paralelo>`
+- **O que mudou:** `<como encurtou a cadeia, ou qual condição impede encurtá-la>`
 
 ## Cobertura
 

@@ -54,6 +54,7 @@ tests:
   # Baterias que nunca rodam ao mesmo tempo nesta máquina, nem vindas de projetos diferentes:
   # uma espera a outra terminar. Sem esta linha, entram na fila as camadas cujo nome começa com "e2e".
   # queue: [e2e_web]
+  # database: { unit: testes, e2e_web: testes }  # camadas que compartilham um banco usam o mesmo nome local, sem credenciais
 
 # Versão rápida dos comandos, usada durante as tarefas (baco run-tests --quick): por exemplo,
 # só um navegador. A bateria completa, com todos os navegadores, roda uma vez no fim da entrega.
@@ -165,7 +166,7 @@ review:
   # o plano. Só a correção antes da última revisão usa um nível de IA acima.
   task_rounds: { mechanical: 2, standard: 3, risky: 4 }
   # Tarefa que chega à última revisão ainda com achados "importante" abertos:
-  # seguir = junta a tarefa, cada achado vira pendência e você decide todos numa lista antes da revisão final;
+  # seguir = junta a tarefa e registra os achados. Em execução autônoma, o agente resolve decisões técnicas reversíveis dentro do escopo.
   # parar = a tarefa espera você. Achado "crítico" aberto sempre para a tarefa.
   last_round_importante: seguir
   # Revisão do pedido de junção (PR) da entrega, ao fim da construção.
@@ -190,6 +191,7 @@ provenance:
 # Minutos por mês do plano de CI do GitHub (só para repositório privado), para a estimativa do plano.
 # ci:
 #   monthly_minutes: 2000
+#   paths_ignore: ["**.md", "docs/**", ".baco/**"]  # Só os caminhos ignorados por todas as rotinas do PR
 
 # Onde a entrega termina e se a junção na integração acontece sem perguntar.
 # Juntar na principal sempre pergunta, mesmo com "auto".
@@ -217,6 +219,7 @@ provenance:
 # sem perguntar (fora da Ratoeira, deixa o pedido pronto para colar e segue nesta).
 context:
   handoff_at: 180000   # a partir de quantos tokens de contexto continuar numa conversa nova
+  # by_tool: { antigravity: 250000, claude-code: 180000, codex: 180000 }  # exemplo opcional por ferramenta
                        # (cada passo relê a conversa inteira; a nova retoma pelos arquivos)
 # O começo enxuto da conversa (integrações que o projeto não usa, desligadas só nele) não fica
 # aqui: fica em .claude/settings.local.json (Claude Code) ou .codex/config.toml (Codex), fora do git.

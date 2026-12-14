@@ -128,6 +128,12 @@ test('the warning is written even when the state cannot be saved; state is per u
   assert.match(folders[0], /^baco-context-size-.+/, 'the folder name carries the user');
 });
 
+test('the Claude override has priority over the shared threshold', async () => {
+  const repo = await makeRepo({ '.baco/config.yaml': 'context:\n  handoff_at: 210000\n  by_tool:\n    claude-code: 155000\n    antigravity: 250000\n    codex: 172000\n' });
+  const t = transcript(tmp(), [assistant(100, 160000, 0)]);
+  assert.match(context(run(input(repo, t), tmp()))?.additionalContext ?? '', /155000/);
+});
+
 test('the threshold comes from context.handoff_at, also from a subfolder', async () => {
   const repo = await makeRepo({ '.baco/config.yaml': 'context:\n  handoff_at: 150000\n', 'src/a.js': '' });
   const t = transcript(tmp(), [assistant(100, 160000, 0)]);

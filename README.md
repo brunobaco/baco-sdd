@@ -264,6 +264,14 @@ Or manually, by unzipping (or copying `skills/baco-sdd/` from the repository) in
 
 Verify that `.../baco-sdd/SKILL.md` exists. Roles request a model level (`forte`, `medio`, `leve`) and effort; on first use BACO maps them to your tool's models and reports the mapping.
 
+From the project folder, run the extracted engine with Node 22 or newer. For example, with a project-local Codex or Antigravity skill and a spec at `docs/specs/spec-example.md`:
+
+```sh
+node .agents/skills/baco-sdd/scripts/baco.mjs validate-spec docs/specs/spec-example.md
+```
+
+In Claude Code's project-local layout, use `.claude/skills` in the same command. The engine can validate a local spec offline. In a fresh AI session, ask the tool to use BACO-SDD. The portable zip provides the phases and verification engine. Dedicated agents, slash commands and automatic hooks come from the Claude Code plugin or the generated Antigravity plugin, with the differences listed under [Where it works](#where-it-works).
+
 ## Known limitations
 
 1. The outside-project write guard and PR reviewer isolation in `pr` mode prevent mistakes, not attacks: a determined agent can bypass them.
@@ -283,6 +291,7 @@ The full list is in the [engine contract](skills/baco-sdd/scripts/README.md#know
 - Engine reference and file formats: [skills/baco-sdd/scripts/README.md](skills/baco-sdd/scripts/README.md).
 - Behavior evaluations: [evals/README.md](evals/README.md).
 - Skill package: `node tools/package.mjs`.
+- Verify the portable skill from a checkout with `node tools/verify-portable.mjs` (Git and `unzip` required). It packages the current skill files into a temporary zip, extracts it into three empty project layouts, and runs the local engine in each. This checks the package and the engine. Skill discovery and plugin behavior are tested separately.
 - Version history: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
