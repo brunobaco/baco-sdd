@@ -58,7 +58,8 @@ export function resolveSpecialistKind(kind, kinds) {
   const list = (Array.isArray(kinds) ? kinds : []).filter((k) => typeof k === 'string' && k.trim());
   const given = typeof kind === 'string' ? fold(kind).replace(/\s+/g, ' ').trim() : '';
   if (!given) return list.length === 1 ? list[0] : null;
-  return list.find((k) => fold(k).replace(/\s+/g, ' ').trim() === given) ?? null;
+  const matches = given.split(',').map(label => list.find(k => fold(k).replace(/\s+/g, ' ').trim() === label.trim()));
+  return matches.every(Boolean) ? [...new Set(matches)].join(', ') : null;
 }
 
 // The raw specialist marker of an `Automação` value: it counts only when the value STARTS with

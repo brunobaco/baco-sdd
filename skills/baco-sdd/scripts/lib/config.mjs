@@ -740,9 +740,9 @@ export function resolveConfig(parsed) {
   }
   // Plain keys checked by type; a bad value is dropped (the default stays) with config.invalid_section.
   const SECTION_CHECKS = {
-    context: { handoff_at: positiveInt },
+    context: { handoff_at: positiveInt, by_tool: v => isPlainObject(v) && Object.values(v).every(positiveInt) },
     test_runs: { screen_task_full: isBool, ci_full: oneOf(['merge', 'manual']) },
-    ci: { monthly_minutes: positiveInt },
+    ci: { monthly_minutes: positiveInt, paths_ignore: v => Array.isArray(v) && v.every(p => typeof p === 'string' && p.trim() && !p.startsWith('!')) },
     delivery: { target: oneOf(['integration', 'main']), integration_merge: oneOf(['ask', 'auto']) },
     product: { uses_ai: isBool },
   };
@@ -791,6 +791,10 @@ export function resolveConfig(parsed) {
   return { ...config, warnings };
 }
 
+export function handoffThreshold(config, tool) {
+  return config?.context?.by_tool?.[tool] ?? config?.context?.handoff_at ?? DEFAULTS.context.handoff_at;
+}
+
 export function loadConfig(root) {
   const file = join(root, '.baco', 'config.yaml');
   return resolveConfig(existsSync(file) ? parseYamlSubset(readFileSync(file, 'utf8')) : {});
@@ -820,7 +824,7 @@ export function protectedBranches(config) {
 }
 
 // Keys of `tests` that are settings, not test layers.
-const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue'];
+const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue', 'database'];
 const layerKeys = (section) => Object.keys(section ?? {}).filter((k) => !TESTS_SETTINGS.includes(k));
 
 // Test layers in config order: the keys of `tests` (minus its settings) and, with `quick`, the

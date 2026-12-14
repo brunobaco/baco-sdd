@@ -1,6 +1,6 @@
-import { readQueueStatus } from '../lib/queue.mjs';
+import { readQueueStatus, validDatabase, databaseLock } from '../lib/queue.mjs';
 
-export const usage = 'baco queue-status [--json] [--cwd <dir>]';
+export const usage = 'baco queue-status [--database <name>] [--json] [--cwd <dir>]';
 // The queue is machine-wide: it can be read from any folder.
 export const needsRepo = false;
 
@@ -13,8 +13,9 @@ export function hhmm(iso) {
 
 // Reads the test queue: who holds the lock (project, layer, since when) and which runs wait for it.
 export async function run(args) {
-  if (args._.length) return { code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] };
-  const { lock, waiting } = readQueueStatus();
+  const name = args.flags?.database;
+  if (args._.length || (name !== undefined && !validDatabase(name))) return { code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] };
+  const { lock, waiting } = readQueueStatus(name ? { lockDir: databaseLock(name) } : {});
   const who = (x) => ({ root: x.root ?? '?', layer: x.layer ?? '?', pid: x.pid ?? '?' });
   const messages = [];
   if (!lock) messages.push({ key: 'queuestatus.free' });

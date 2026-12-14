@@ -186,6 +186,13 @@ function readClaudeFile(path, who, main, ledger, opts, stats) {
   }
 }
 
+function mainRole(opts, harness, id) {
+  const chosen = opts.conductorSessions
+    ? opts.conductorSessions.has(`${harness}:${id}`)
+    : opts.conductorHarness === harness;
+  return chosen ? 'condutor' : 'avulsa';
+}
+
 function readClaude(dirs, ledger, opts, stats) {
   for (const dir of dirs) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -195,8 +202,8 @@ function readClaude(dirs, ledger, opts, stats) {
         if (opts.sessions && !opts.sessions.includes(id)) continue;
         if (staleFile(p, opts.since)) continue;
         stats.claudeConductor++;
-        const who = opts.conductorHarness === 'claude-code' ? 'condutor' : 'avulsa';
-        readClaudeFile(p, who, { session: `claude:${id}` }, ledger, opts, stats);
+        const who = mainRole(opts, 'claude-code', id);
+        readClaudeFile(p, who, { session: `claude-code:${id}` }, ledger, opts, stats);
       } else if (e.isDirectory() && existsSync(join(p, 'subagents'))) {
         if (opts.sessions && !opts.sessions.includes(e.name)) continue;
         for (const f of listJsonl(join(p, 'subagents'))) {
@@ -246,19 +253,23 @@ const sameUsage = (a, b) => {
 };
 
 function readCodex(dir, ledger, opts, stats) {
+  const ids = new Set();
   for (const path of listJsonl(dir)) {
     if (opts.sessions && !opts.sessions.some((id) => basename(path).includes(id))) continue;
     if (staleFile(path, opts.since)) continue;
     const lines = readLines(path, () => stats.skippedLines++);
     const meta = lines.find((o) => o?.type === 'session_meta')?.payload ?? {};
+    const id = meta.id ?? basename(path, '.jsonl');
+    if (opts.sessions && !opts.sessions.includes(id)) continue;
     if (!opts.sessions && !inside(meta.cwd, opts.roots)) continue;
-    stats.codexSessions++;
+    ids.add(id);
+    stats.codexSessions = ids.size;
     let who = codexWho(meta.source);
     // A Codex session that is no role of the conductor counts as the conductor only when Codex is
     // the conductor's harness; otherwise it is someone else's work (a file written in a session
     // opened for that), kept apart as 'avulsa'.
-    if (who === 'condutor' && opts.conductorHarness !== 'codex') who = 'avulsa';
-    const session = `codex:${basename(path)}`;
+    if (who === 'condutor') who = mainRole(opts, 'codex', id);
+    const session = `codex:${id}`;
     const tracked = who === 'condutor' || who === 'avulsa';
     // token_count events count only before the first record, once per move of the running total.
     let firstRecord = lines.findIndex((o) => o?.type === 'token_usage_record');
@@ -290,8 +301,10 @@ function readCodex(dir, ledger, opts, stats) {
         u = o.payload.info.last_token_usage;
       }
       if (!u) continue;
+      // A copied rollout may have a different file name. Legacy events lack a response id.
+      key ??= `${session}:line:${i}`;
       const inside = inWindow(o.timestamp, opts.since, opts.until);
-      if (tracked) ledger.seen(session, 'codex', who, key ?? `linha-${i}`, inside);
+      if (tracked) ledger.seen(session, 'codex', who, key, inside);
       if (!inside) continue;
       const at = Date.parse(o.timestamp ?? '');
       ledger.add({ key, harness: 'codex', model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
@@ -383,7 +396,7 @@ function readAntigravity(dir, ledger, opts, stats, ledgerConversations) {
       if (ledgerConversations.has(id)) continue;
       const file = antigravityTranscriptPath(dir, id);
       if (!file || staleFile(file, opts.since)) continue;
-      const who = opts.conductorHarness === 'antigravity' ? 'condutor' : 'avulsa';
+      const who = mainRole(opts, 'antigravity', id);
       stats.antigravitySessions++;
       readAntigravityFile(file, id, who, true, ledger, opts, stats);
     }
@@ -438,7 +451,7 @@ function readAntigravity(dir, ledger, opts, stats, ledgerConversations) {
       readAntigravityFile(file, conv.id, conv.agent || 'subagente', false, ledger, opts, stats);
     } else {
       stats.antigravitySessions++;
-      const who = opts.conductorHarness === 'antigravity' ? 'condutor' : 'avulsa';
+      const who = mainRole(opts, 'antigravity', conv.id);
       readAntigravityFile(file, conv.id, who, true, ledger, opts, stats);
     }
   }
@@ -503,19 +516,23 @@ export function totals(rows, harnessOverride = null) {
   // Output groups: the conductor, the subagents of the conductor's harness, and each other harness
   // (all its rows, roles and loose sessions alike) on its own. Conductor rows are grouped by their own
   // harness: a measurement made before `avulsa` existed may hold conductor rows of two harnesses.
-  const conductorHarness = harnessOverride ?? cond[0]?.harness ?? 'claude-code';
+  const conductors = [...new Set(cond.map((r) => r.harness))];
+  const conductorHarness = harnessOverride ?? (conductors.length > 1 ? 'mixed' : conductors[0] ?? 'claude-code');
   const groups = [];
   const groupOf = (kind, harness, list) => {
     if (!list.length) return;
     const maxContext = list.reduce((m, r) => Math.max(m, r.maxContext ?? 0), 0);
     groups.push({ kind, harness, ...sum(list), ...(kind === 'conductor' ? { maxContext } : {}) });
   };
-  for (const h of [conductorHarness, ...new Set(cond.map((r) => r.harness).filter((x) => x !== conductorHarness))]) {
+  for (const h of conductors) {
     groupOf('conductor', h, cond.filter((r) => r.harness === h));
   }
-  groupOf('subagents', conductorHarness, rows.filter((r) => r.who !== 'condutor' && r.harness === conductorHarness));
-  for (const h of [...new Set(rows.filter((r) => r.who !== 'condutor' && r.harness !== conductorHarness).map((r) => r.harness))]) {
-    groupOf('harness', h, rows.filter((r) => r.who !== 'condutor' && r.harness === h));
+  const own = conductorHarness === 'mixed' ? conductors : [conductorHarness];
+  for (const h of own) {
+    groupOf('subagents', h, rows.filter((r) => !['condutor', 'avulsa'].includes(r.who) && r.harness === h));
+  }
+  for (const h of new Set(rows.map((r) => r.harness))) {
+    groupOf('harness', h, rows.filter((r) => r.harness === h && (r.who === 'avulsa' || (!own.includes(h) && r.who !== 'condutor'))));
   }
   return {
     total, conductor, subagents: sum(rows.filter((r) => r.who !== 'condutor')),
@@ -526,7 +543,8 @@ export function totals(rows, harnessOverride = null) {
 
 // opts: { claudeDirs: [existing dirs], codexDir: existing dir or null, antigravityDir: existing dir or null,
 // since/until: ms or null, sessions: [ids] or null, roots: [project paths a session must run inside],
-// conductorHarness: 'claude-code' (default), 'codex' or 'antigravity' }.
+// conductorHarness: 'claude-code' (default), 'codex' or 'antigravity',
+// conductorSessions: optional set of explicit harness:id keys, independent of the spend filter }.
 export function measureUsage(given) {
   const opts = { ...given, conductorHarness: given.conductorHarness || 'claude-code' };
   const stats = {
@@ -551,7 +569,9 @@ export function measureUsage(given) {
   // The private key of a session never leaves this module; the label is its order in the window.
   const conductorSessions = sessionList.map(({ key, ...s }) => s);
   return {
-    rows, ...totals(rows, opts.conductorHarness), conductorSessions, skippedLines: stats.skippedLines,
+    rows, ...totals(rows, opts.conductorSessions ? null : opts.conductorHarness), conductorSessions, skippedLines: stats.skippedLines,
+    ...(opts.conductorSessions ? { missingConductorSessions: [...opts.conductorSessions].filter((id) =>
+      !sessionList.some((s) => s.who === 'condutor' && s.key === id)).length } : {}),
     sources: {
       claude: { conductorFiles: stats.claudeConductor, subagentFiles: stats.claudeSubagents },
       codex: { sessions: stats.codexSessions },

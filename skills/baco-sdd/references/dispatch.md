@@ -14,6 +14,8 @@ The real usage comes from the transcripts, never from what an agent reports: `ba
 
 ## 3. Opening a new conversation
 
+On hosts with conversation tools, prefer a bounded `esperar` for a delegated conversation and read only new messages or search for the required decision when these operations are available. Keep the returned cursor. If the host immediately refuses a model or effort, fix the role selection before queueing, never wait for a nonexistent conversation. Completed ancestors need not count toward depth on newer hosts. Keep `soltar` on handoff to prevent a return to the old conductor or a cascading stop. Notify the person once with the new conversation link. Space orchestration is opt-in for a pilot and cannot approve gates. Fall back to the usual handoff when unsupported.
+
 When the reason is a BACO version change (the hook says a newer version of the plugin is installed), never open the new conversation yourself, not even in the Ratoeira: the new one must start from the new version, and only the person starting it guarantees that. Save the state where the phase keeps it (section 4), then give the person the suggested title and the request to paste, as below.
 
 **Past `context.handoff_at`, in any phase or mode, never ask whether to switch.** Finish the step in progress (a role that returned and its findings recorded, a document edit, an answer of the person recorded; never stop a step halfway). Let every command and subagent this conversation left running in the background end, or stop it ("Nothing left running in the background", below). Save the state where the phase keeps it (section 4): the situation `parado para conversa nova`, the time (from `date`), the next step and one line under `Trocas de conversa` (time, this conversation's identifier, the new conversation's title). Then:
@@ -38,6 +40,8 @@ Continue <a etapa: fase N (nome em palavras simples), modo e alvo, por exemplo "
 ```
 
 ## 4. Where each phase keeps its resume state
+
+Keep only current state and references in the active stage file. Move superseded details to a sibling history file outside the active stage directory. Carry forward every outstanding decision, instruction and approval. Read history only for a specific gap.
 
 Every phase keeps on disk what a new conversation needs to continue without the previous one: in which step it stopped, what was done, the reports of the reviews, the outcome decided for each finding, the agent's decisions, the questions left for the person, the person's instructions and the next step. Inside a delivery that is `## Retomada` of its `progresso.md` ([implementation.md](implementation.md), section 10). Outside one, it is a stage file `.baco/logs/retomada/<etapa>.md`, copied from [retomada-etapa.md](../templates/pt-BR/retomada-etapa.md): git-ignored with the rest of `.baco/logs/`, next to the review reports of `.baco/logs/revisoes/`, so the documents of the phase keep only what holds for the project.
 
@@ -75,6 +79,8 @@ Per host:
 A host not in this table: use the Antigravity fallback until it is checked.
 
 ### Waiting without polling
+
+A wait must have a live operation, a completion signal and a deadline. Use the exact pending IDs from `baco progress ENT-NNN --json` (`activeCalls` includes elapsed seconds) with `baco harness-run wait --max 540 --id <id>` per set, repeating the flag for each. On timeout check progress and handle a failed runner or an expired quota before resuming. Do not emit idle responses. With no operation pending, take the next step or record a legitimate stop.
 
 This applies whenever you wait for something that takes minutes: a test run, CI, a build, a call to another AI tool. Wait in the foreground with one blocking call of up to 9 minutes that returns when the thing ends, repeated while it has not ended; never with a loop of check, sleep and check again in separate responses (each check is a response that re-reads the whole context, and in one measured delivery such loops took 57 responses, 8% of the run), and never with a watch you leave in the background (its report wakes a concluded conversation, section 3, and in the Ratoeira a turn ended while it runs loses it).
 

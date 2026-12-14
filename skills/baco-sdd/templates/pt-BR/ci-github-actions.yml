@@ -43,6 +43,9 @@ concurrency:
 env:
   BATERIA_COMPLETA: merge           # ADAPTE: merge ou manual (o mesmo valor de test_runs.ci_full)
   SO_TEXTO: '\.md$|^docs/|^\.baco/' # ADAPTE: os mesmos padrões de paths-ignore, como expressão regular
+  # ADAPTE junto com o teste leve. Exemplo para exportações e seu manifesto:
+  # GERADOS: '^design/(prototipos/.*|manifesto-gerado[.]json)$'
+  GERADOS: ''
 
 jobs:
   testes:
@@ -62,12 +65,14 @@ jobs:
           EVENTO: ${{ github.event_name }}
           ACAO: ${{ github.event.action }}
           ANTES: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
           PONTA: ${{ github.event.pull_request.head.sha || github.sha }}
           ROTINA: ${{ github.workflow_ref }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           testar=true
+          leve=false
           motivo="mudou código: os testes rodam"
           caminho="${ROTINA#*/*/}"
           caminho="${caminho%%@*}"
@@ -80,12 +85,25 @@ jobs:
           # Todo arquivo mudado entre $1 e $2 bate com SO_TEXTO?
           so_texto() {
             local arquivos codigo
-            arquivos=$(git diff --name-only "$1" "$2") || return 1
+            arquivos=$(git diff --no-renames --name-only "$1" "$2") || return 1
             [ -n "$arquivos" ] || return 1
             codigo=$(grep -Ev "$SO_TEXTO" <<< "$arquivos" || true)
             [ -z "$codigo" ]
           }
-          if [ "$EVENTO" = pull_request ] && [ "$ACAO" = synchronize ] && [ -n "${ANTES:-}" ] \
+          # Compare o PR inteiro. A remoção da origem de um arquivo movido também conta.
+          so_gerados_e_texto() {
+            local arquivos
+            [ -n "${GERADOS:-}" ] && [ -n "${BASE:-}" ] || return 1
+            arquivos=$(git diff --no-renames --name-only "$BASE...$PONTA" --) || return 1
+            [ -n "$arquivos" ] && grep -Eq "$GERADOS" <<< "$arquivos" || return 1
+            grep -Evq "($SO_TEXTO)|($GERADOS)" <<< "$arquivos" && return 1
+            [ "$?" -eq 1 ]
+          }
+          if [ "$EVENTO" = pull_request ] && so_gerados_e_texto; then
+            testar=false
+            leve=true
+            motivo="só texto e arquivos gerados, conferir o manifesto"
+          elif [ "$EVENTO" = pull_request ] && [ "$ACAO" = synchronize ] && [ -n "${ANTES:-}" ] \
             && git cat-file -e "${ANTES}^{commit}" 2>/dev/null \
             && so_texto "$ANTES" "$PONTA" && verde "$ANTES" pull_request; then
             testar=false
@@ -99,14 +117,19 @@ jobs:
             motivo="junção do código que já passou no pedido de junção: os testes não rodam de novo"
           fi
           echo "testar=$testar" >> "$GITHUB_OUTPUT"
+          echo "leve=$leve" >> "$GITHUB_OUTPUT"
           echo "$motivo"
 
       - name: Preparar o Node
-        if: steps.mudou.outputs.testar == 'true'
+        if: steps.mudou.outputs.testar == 'true' || steps.mudou.outputs.leve == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24          # ADAPTE: versão do Node usada pelo projeto
           cache: npm                # ADAPTE: troque por pnpm ou yarn se for o caso
+
+      - name: Conferir arquivos gerados
+        if: steps.mudou.outputs.leve == 'true'
+        run: node --test test/manifesto.test.mjs  # ADAPTE para um teste sem dependências, banco ou navegador
 
       - name: Instalar dependências
         if: steps.mudou.outputs.testar == 'true'

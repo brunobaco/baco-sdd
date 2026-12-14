@@ -36,6 +36,8 @@ const p = at('-p') || args[args.length - 1] || '';
 const late = (f) => setTimeout(f, /LENTA/.test(p) ? 5000 : /DEMORA/.test(p) ? 1500 : 50);
 `;
 const AGY = `${header}
+if (/ERRO_MODELO/.test(p)) { process.stderr.write('Unknown model: quota-example'); process.exit(1); }
+if (/SALDO/.test(p) && process.env.HOME.includes('antigravity-a1')) { process.stdout.write('Resets in 30m'); process.exit(1); }
 const resumed = at('--conversation');
 const conv = resumed || (/NEGA_SEMPRE/.test(p) ? 'negasempre-' : 'conv-') + Math.random().toString(16).slice(2, 10);
 const out = (o) => process.stdout.write(JSON.stringify({ conversation_id: conv, status: 'SUCCESS', response: '', duration_seconds: 3, num_turns: 1,
@@ -48,6 +50,9 @@ late(() => {
 });
 `;
 const CODEX = `${header}
+if (/SALDO/.test(p) && process.env.CODEX_HOME.endsWith('a1')) { process.stderr.write('Your workspace is out of credits'); process.exit(1); }
+if (/ERRO_ESFORCO/.test(p)) { process.stderr.write("Unsupported value: 'reasoning.effort' is not supported with this model."); process.exit(1); }
+if (/SEM_LOGIN/.test(p)) { process.stderr.write('401 Unauthorized: cannot read quota'); process.exit(1); }
 process.stderr.write('OpenAI Codex\\n--------\\nsession id: ${SESSION}\\n--------\\n');
 late(() => {
   if (/COTA/.test(p)) { process.stderr.write("ERROR: You've hit your usage limit.\\n"); process.exit(1); }
@@ -55,6 +60,8 @@ late(() => {
 });
 `;
 const CLAUDE = `${header}
+if (/SALDO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write('Your credit balance is too low to access the Anthropic API.'); process.exit(1); }
+if (/ERRO_MODELO/.test(p)) { process.stdout.write('There is an issue with the selected model. It may not exist or you may not have access to it.'); process.exit(1); }
 late(() => {
   if (/COTA/.test(p)) { process.stderr.write('Claude AI usage limit reached\\n'); process.exit(1); }
   process.stdout.write('RESPOSTA CLAUDE ' + p);
@@ -287,13 +294,70 @@ test('harness-run wait: a spent account is marked and the same call repeats on t
     assert.equal(two.args[1], withRules('reader', 'Leia COTA_A1'), 'the brief is unchanged');
     assert.ok(!two.args.includes('--conversation'));
     const spent = JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'contas.json'), 'utf8'));
-    assert.ok(spent.antigravity.a1);
+    assert.ok(spent['antigravity:gemini'].a1);
     assert.equal(w.data.conclude.length, 2);
     const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
     assert.equal(text.code, 0);
   } finally {
     process.env.BACO_RATOEIRA = '0';
   }
+});
+
+const runReader = (dir, harness, model, prompt) => baco(dir, ['harness-run', 'start', '--harness', harness,
+  '--agent', 'pr-reviewer', '--model', model, '--effort', 'alto', '--prompt', prompt, '--answer', '.baco/logs/result.md']);
+
+for (const [tool, key, login, model] of [
+  ['antigravity', 'ANTIGRAVITY', 'antigravity-cli/antigravity-oauth-token', 'gemini-test-high'],
+  ['codex', 'CODEX', 'auth.json', 'codex-test'],
+  ['claude-code', 'CLAUDE_CODE', '.credentials.json', 'opus'],
+]) {
+  test(`harness-run: ${tool} retries on a second account after a credit or reset notice, preserving the prompt`, async () => {
+    resetCalls();
+    const folders = ['a1', 'a2'].map((id) => join(tmp('baco-hrun-account-'), id));
+    for (const folder of folders) {
+      mkdirSync(join(folder, login, '..'), { recursive: true });
+      writeFileSync(join(folder, login), '{}');
+    }
+    const dir = await project({ '.baco/local.env': `BACO_ACCOUNTS_${key}=${folders.join(':')}\n` });
+    const start = await runReader(dir, tool, model, 'SALDO');
+    assert.equal(start.data.runs[0].account, 'a1');
+    const result = await wait(dir);
+    assert.equal(result.data.finished[0].account, 'a2', result.text);
+    assert.equal(result.data.finished[0].outcome, 'written');
+    assert.equal(calls().length, 2);
+    assert.match(readFileSync(join(dir, '.baco/logs/result.md'), 'utf8'), /SALDO/);
+    const next = await runReader(dir, tool, tool === 'antigravity' ? 'claude-opus-high' : model, 'Leia');
+    assert.equal(next.data.runs[0].account, tool === 'antigravity' ? 'a1' : 'a2');
+    await wait(dir);
+  });
+}
+
+test('harness-run: model and effort errors do not rotate, login requires a fresh login even on the last account', async () => {
+  for (const [tool, prompt, failure] of [
+    ['antigravity', 'ERRO_MODELO', 'model'], ['claude-code', 'ERRO_MODELO', 'model'],
+    ['codex', 'ERRO_ESFORCO', 'effort'], ['codex', 'SEM_LOGIN', 'login'],
+  ]) {
+    resetCalls();
+    const dir = await project();
+    await runReader(dir, tool, 'modelo', prompt);
+    const w = await wait(dir);
+    assert.equal(w.data.finished[0].failure, failure, w.text);
+    assert.equal(w.data.finished[0].quota, false);
+    assert.equal(calls().length, 1);
+    const list = await baco(dir, ['account', 'list', tool, '--model', 'outro']);
+    assert.equal(list.data.accounts[0].state, failure === 'login' ? 'sem login' : 'livre');
+    assert.equal(existsSync(join(dir, '.baco/logs/contas.json')), failure === 'login');
+  }
+});
+
+test('harness-run: a ledger write refusal cannot relaunch the same account forever', async () => {
+  resetCalls();
+  const dir = await project({ '.gitignore': '.baco/logs/harness-run/\n' });
+  await runReader(dir, 'codex', 'modelo', 'COTA');
+  const w = await baco(dir, ['harness-run', 'wait', '--max', '3']);
+  assert.equal(w.data.finished[0]?.quota, true, w.text);
+  assert.equal(calls().length, 1);
+  assert.ok(w.data.events.some((event) => event.key === 'account.ledger_not_ignored'));
 });
 
 test('harness-run: an Antigravity implementer gets its task folder prepared, the implementer arguments, and the folder cleaned at the end', async () => {

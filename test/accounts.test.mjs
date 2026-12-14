@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync, rmSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
@@ -67,10 +70,19 @@ test('accountTool: antigravity (and agy), codex and claude-code are covered; oth
 
 test('looksLikeQuota: quota and usage-limit errors, case-insensitive; other errors are not', () => {
   for (const s of ['Quota exceeded for model', 'RESOURCE_EXHAUSTED', 'resource exhausted', 'HTTP 429', 'rate limit hit', 'Rate-limit',
-    'You have reached your usage limit', 'Limit reached, try again at 5pm', 'capacity exhausted', 'Too Many Requests']) {
+    'You have reached your usage limit', 'Limit reached, try again at 5pm', 'capacity exhausted', 'Too Many Requests',
+    'Resets in 4h 23m', 'Individual quota reached', 'Your credit balance is too low to access the Anthropic API.',
+    'Your workspace is out of credits', 'Insufficient credits']) {
     assert.equal(looksLikeQuota(s), true, s);
   }
   for (const s of ['', null, 'syntax error', 'permission denied', 'timeout after 600 s', 'ERROR 4290 in line']) assert.equal(looksLikeQuota(s), false, String(s));
+});
+
+test('account: model, effort and login diagnostics take priority over incidental quota text', () => {
+  for (const message of ['Invalid model: quota-test', 'Unsupported value for model_reasoning_effort, rate limit 429',
+    '401 Unauthorized: cannot read quota', 'Model not found: quota-test']) {
+    assert.equal(looksLikeQuota(message), false, message);
+  }
 });
 
 test('looksLikeLoginError: login and auth errors only', () => {
@@ -185,6 +197,24 @@ test('pick: the default call has no prefix; spent accounts are skipped per harne
   assert.equal(cl.prefix, `CLAUDE_CONFIG_DIR=${shellQuote(clDir(home, 'c1'))}`);
 });
 
+test('account: parallel CLI marks keep every family and account, including simultaneous marks of one account', async (t) => {
+  const root = await ignoredRepo(t);
+  const env = { ...process.env, ...envFor(fakeHome(t)), TMPDIR: makeTempDirSync('baco-tmp-', t) };
+  const cmd = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));
+  const mark = (account, model) => promisify(execFile)(process.execPath,
+    [cmd, 'account', 'spent', 'antigravity', account, '--model', model, '--cwd', root], { env });
+  await Promise.all([mark('bbb', 'claude-opus-high'), mark('aaa', 'gemini-pro'), mark('eee', 'gemini-flash'), mark('eee', 'claude-sonnet')]);
+  const pick = (model) => pickAccount({ config: CONFIG, root, env, harness: 'antigravity', model, tmp: env.TMPDIR });
+  assert.equal(pick('gemini-pro-high').account, 'bbb');
+  assert.equal(pick('gemini-pro-high').remaining, 0);
+  assert.equal(pick('claude-sonnet').account, 'aaa');
+  assert.equal(pick('claude-sonnet').remaining, 0);
+  assert.equal(pick(null).code, 2, 'legacy caller without a model sees all active marks');
+  assert.equal(pickAccount({ config: CONFIG, root, env, harness: 'antigravity-claude', model: 'claude-opus' }).account, 'bbb');
+  markSpent(root, { harness: 'antigravity', account: 'bbb' });
+  assert.equal(pick('gemini-flash').code, 2, 'legacy unscoped marks apply to every family');
+});
+
 test('spent marks expire: until when given, otherwise one hour after the mark', async (t) => {
   const root = await ignoredRepo(t);
   markSpent(root, { harness: 'antigravity', account: 'velha', until: null, now: new Date(NOW.getTime() - 61 * 60000) });
@@ -288,7 +318,15 @@ test('baco account list / pick / spent through the CLI', async (t) => {
     assert.match(r.stdout, /sem login/);
     assert.doesNotMatch(r.stdout, /Nome|oauth/);
 
-    r = await cli(['account', 'pick', 'antigravity', '--json', '--cwd', root]);
+    const args = ['--model', 'claude-opus', '--json', '--cwd', root];
+    assert.equal((await cli(['account', 'spent', 'antigravity', 'bbb', ...args])).code, 0);
+    const list = async (model) => JSON.parse((await cli(['account', 'list', 'antigravity', '--model', model, '--json', '--cwd', root])).stdout);
+    assert.equal((await list('claude-sonnet')).accounts[0].state, 'sem cota');
+    assert.equal((await list('gemini-pro')).accounts[0].state, 'livre');
+    assert.equal(JSON.parse((await cli(['account', 'pick', 'antigravity', ...args])).stdout).account, 'aaa');
+    assert.equal((await cli(['account', 'pick', 'antigravity', '--model', '--cwd', root])).code, 64);
+
+    r = await cli(['account', 'pick', 'antigravity', '--model', 'gemini-pro', '--json', '--cwd', root]);
     data = JSON.parse(r.stdout);
     assert.equal(r.code, 0);
     assert.deepEqual({ ...data, env: undefined }, { harness: 'antigravity', tool: 'antigravity', account: 'bbb', source: 'ratoeira', env: undefined, prefix: '', remaining: 2 });

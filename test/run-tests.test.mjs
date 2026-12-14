@@ -330,6 +330,18 @@ test('queue: an e2e layer waits for a live holder and gives up after BACO_QUEUE_
   assert.ok(existsSync(join(tmp, LOCK)), 'the other holder keeps its lock');
 });
 
+test('database locks include unit tests even outside the machine queue', async () => {
+  const dir = await makeRepo(config('tests:\n  unit: "echo ok"\n  other: "echo ok"\n  database: { unit: shared, other: separate }\n'));
+  const tmp = tmpQ();
+  const hold = await acquireQueue({ lockDir: join(tmp, 'db-shared', LOCK), owner: { root: dir, layer: 'e2e' }, timeoutMs: 1000 });
+  try {
+    const opts = { tmp, env: { BACO_QUEUE_TIMEOUT: '0' } };
+    assert.equal((await cli(dir, ['--layer', 'unit'], opts)).code, 65);
+    assert.equal((await cli(dir, ['--layer', 'other'], opts)).code, 0);
+  } finally { hold.release(); }
+  assert.equal((await cli(dir, ['--all'], { tmp })).code, 0);
+});
+
 test('queue: tests.queue replaces the e2e default; the owner file names pid, project and layer; released after', async () => {
   const dir = await makeRepo(config('tests:\n  unit: cat "$TMPDIR/baco-test-queue.lock/owner.json" > owner.json\n  queue: [unit]\n'));
   const r = await cli(dir, ['--layer', 'unit', '--json']);

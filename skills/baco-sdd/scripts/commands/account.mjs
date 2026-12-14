@@ -1,8 +1,8 @@
 import { t } from '../lib/messages.mjs';
-import { discoverAccounts, markSpent, pickAccount, readSpent, spentEnds } from '../lib/accounts.mjs';
+import { discoverAccounts, markSpent, pickAccount, spentFor, spentEnds, modelOption } from '../lib/accounts.mjs';
 
 export const needsRepo = true;
-export const usage = 'baco account list <harness> | baco account pick <harness> [--account <conta>] | baco account spent <harness> <conta> [--until <data ISO>] [--json] [--cwd <dir>]';
+export const usage = 'baco account list <harness> | baco account pick <harness> [--account <conta>] | baco account spent <harness> <conta> [--until <data ISO>] [--reason quota|login] [--model <modelo>] [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -19,7 +19,7 @@ function notes(found) {
 function list(found, spent, lang) {
   const accounts = found.accounts.map((a) => {
     const mark = spent[a.id];
-    const state = !a.login ? 'sem login' : mark ? 'sem cota' : 'livre';
+    const state = !a.login || mark?.login ? 'sem login' : mark ? 'sem cota' : 'livre';
     return { id: a.id, default: a.default, state, until: mark ? iso(spentEnds(mark)) : null, folder: a.folder };
   });
   const messages = [{ key: 'account.list', params: { harness: found.harness, tool: found.tool, source: found.source, n: accounts.length } }];
@@ -43,11 +43,14 @@ export async function run(args, ctx) {
   if (!['list', 'pick', 'spent'].includes(sub) || typeof harness !== 'string' || !NAME.test(harness) || extra.length) return usageError();
   const now = ctx.now ? ctx.now() : new Date();
   const env = ctx.env ?? process.env;
+  const { model, reason } = args.flags;
+  if (model !== undefined && (typeof model !== 'string' || !model.trim())) return usageError();
+  if (reason !== undefined && (sub !== 'spent' || !['login', 'quota'].includes(reason))) return usageError();
 
   if (sub === 'list') {
     if (account !== undefined) return usageError();
     const found = discoverAccounts({ config: ctx.config, harness, root: ctx.root, env });
-    return list(found, readSpent(ctx.root, now)[harness] ?? {}, ctx.lang);
+    return list(found, spentFor(ctx.root, { harness, model, now }), ctx.lang);
   }
 
   if (sub === 'pick') {
@@ -56,7 +59,7 @@ export async function run(args, ctx) {
     if (only !== undefined && (typeof only !== 'string' || !only.trim())) return usageError();
     let r;
     try {
-      r = pickAccount({ config: ctx.config, harness, root: ctx.root, env, now, only: only ?? null });
+      r = pickAccount({ config: ctx.config, harness, model, root: ctx.root, env, now, only: only ?? null });
     } catch (e) {
       return { code: 65, data: { harness }, messages: [{ key: 'account.mirror_failed', params: { harness, message: e?.message ?? String(e) } }] };
     }
@@ -66,7 +69,9 @@ export async function run(args, ctx) {
     }
     if (r.code === 1) return { code: 1, data: base, messages: [{ key: 'account.no_login', params: { harness, account: only } }] };
     if (r.code === 2) {
-      const message = r.earliest
+      const message = r.noLogin.length
+        ? { key: 'account.unavailable', params: { harness, ids: r.noLogin.join(', ') } }
+        : r.earliest
         ? { key: 'account.all_spent_until', params: { harness, until: r.earliest } }
         : { key: 'account.all_spent', params: { harness } };
       return { code: 2, data: { ...base, earliest: r.earliest }, messages: [message, ...notes(r.found)] };
@@ -89,9 +94,10 @@ export async function run(args, ctx) {
   if (!found.accounts.some((a) => a.id === account)) {
     return { code: 64, data: { harness, account }, messages: [{ key: 'account.unknown', params: { harness, account, ids: found.accounts.map((a) => a.id).join(', ') } }] };
   }
-  const r = markSpent(ctx.root, { harness, account, until, now });
+  const r = markSpent(ctx.root, { harness, account, model, login: reason === 'login', until, now });
   const data = { harness, account, until, recorded: r.recorded };
   if (!r.recorded) return { code: 1, data, messages: r.warning ? [r.warning] : [] };
-  const message = until ? { key: 'account.marked_until', params: { harness, account, until } } : { key: 'account.marked', params: { harness, account } };
+  const key = reason === 'login' ? 'answer.account_login' : until ? 'account.marked_until' : 'account.marked';
+  const message = { key, params: { harness, account, until, option: modelOption(model) } };
   return { code: 0, data, messages: [message] };
 }

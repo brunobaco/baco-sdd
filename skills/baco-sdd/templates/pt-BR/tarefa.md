@@ -5,6 +5,7 @@ COMO USAR ESTE MODELO (apague este bloco ao criar a tarefa real)
 - Copie para `docs/entregas/ENT-NNN-<nome>/tarefas/T-NNN.md` e troque tudo que está entre `<` e `>`.
 - A tarefa precisa ser pequena o bastante para uma pessoa ou um agente terminar e conferir de uma vez.
 - Critério de pronto é algo que dá para conferir rodando um comando ou olhando uma tela. "Ficou bom" não serve.
+- Quando o plano usa ficha de UX, copie do plano as telas e estados nos critérios de pronto e os cenários nos testes da tarefa. Cite também a prova da integração real quando definida no plano.
 - Branch: use sempre `baco/ENT-NNN-<TASK-ID>`, sem mexer em branch protegida.
 - Parada humana: escreva `sim` só quando uma pessoa precisa olhar o resultado desta tarefa antes de a próxima começar (por exemplo, mexe em dados, login ou dinheiro). Com `sim`, escreva também o motivo. Na dúvida, `não`.
 -->
@@ -30,7 +31,7 @@ COMO USAR ESTE MODELO (apague este bloco ao criar a tarefa real)
 ## Critério de pronto
 
 - `<como conferir, por exemplo: o teste [CT-XYZ-001] passa>`
-- `<outra conferência, se houver>`
+- `<se houver ficha de UX: ID da tela e estados entregues, com o resultado observável>`
 
 ## Testes da tarefa
 

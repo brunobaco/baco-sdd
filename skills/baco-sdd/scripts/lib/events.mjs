@@ -71,7 +71,7 @@ export function wallTime(zone, y, mo, d, h = 0, mi = 0, s = 0) {
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const ENT_IN = /\b(ENT-\d{3})\b/;
-const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
+const TASK_IN = /\b((?:T|FIX|INT|CI)-\d+)\b/;
 
 // What one engine command tells about the delivery, or null when it tells nothing (usage error,
 // no delivery known, a read-only command). `ctx.branch` is the branch of the folder it ran in.
@@ -154,14 +154,18 @@ export function logCommandEvent(name, args, ctx, result) {
 
 // The last `limit` events of a delivery, oldest first; broken lines are skipped.
 export function readEvents(root, ent, limit = Infinity) {
-  const file = eventLogPath(root, ent);
+  const out = readEventFile(eventLogPath(root, ent));
+  return Number.isFinite(limit) ? out.slice(-limit) : out;
+}
+
+export function readEventFile(file) {
   if (!existsSync(file)) return [];
   const out = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try { out.push(JSON.parse(line)); } catch { /* broken line */ }
   }
-  return Number.isFinite(limit) ? out.slice(-limit) : out;
+  return out;
 }
 
 // Last write of the event log, or null: the hook counts it as activity of the run.

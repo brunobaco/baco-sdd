@@ -14,6 +14,8 @@ Purpose: review the whole delivery (plan `Base` to HEAD) before the external rev
 - Not given, and not to be sought: any implementer report or task reasoning.
 
 ## Do
+
+- For screens with a pinned UX sheet, check affected states and cross-task transitions. Confirm that tests or manual evidence cover the real integration boundary when required ([review-protocol.md](../review-protocol.md)).
 - Judge against the spec definitions, never against what the implementers or earlier reviews said. Task reviews saw one task; you see the whole.
 - Check every CA and RF/RN/INV of the plan's cut against the code and a test that really proves it: actor, operation, boundary, polarity, effect. Not against an ID that merely appears.
 - Look for missing negative and limit cases, behavior the spec does not ask for, security, data and permission risks, inconsistency across tasks, leftovers (debug code, disabled tests, secrets), and cross-task structural defects: hidden links (duplicated logic or implicit order/global state), needless links (coupling to internals or stable modules importing volatile ones), pass-through surplus, special cases (one-off `if`, global flag, `sleep`/arbitrary wait, swallowed exception), and functions mixing unrelated jobs (propose splitting only by job, never by line count).

@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
+import { localFinish } from '../lib/activity.mjs';
 import { fold, headings, readText } from '../lib/markdown.mjs';
 
-export const usage = 'baco check-stalled [ENT-NNN] [--minutes <n>] [--json] [--cwd <dir>]';
+export const usage = 'baco check-stalled [ENT-NNN] [--minutes <n>] [--finish-local] [--json] [--cwd <dir>]';
 
 const DEFAULT_MINUTES = 30;
 // Folders whose writes prove the conductor is still working even when progresso.md has not
@@ -23,7 +24,7 @@ function newestMtime(dir, depth) {
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
-      if (depth > 1) newest = Math.max(newest, newestMtime(p, depth - 1));
+      if (depth > 1 && e.name !== 'runtime') newest = Math.max(newest, newestMtime(p, depth - 1));
     } else if (e.isFile()) {
       try {
         newest = Math.max(newest, statSync(p).mtimeMs);
@@ -99,6 +100,8 @@ function listDeliveryDirs(root, config, entId) {
 
 export async function run(args, ctx) {
   const entId = args._[0];
+  const finish = args.flags['finish-local'];
+  if (finish !== undefined && (finish !== true || !entId)) return usageError();
   if (args._.length > 1 || (entId !== undefined && !ENT_ID.test(entId))) return usageError();
   let minutes = DEFAULT_MINUTES;
   if (args.flags.minutes !== undefined) {
@@ -112,7 +115,15 @@ export async function run(args, ctx) {
 
   for (const { id, dir } of dirs) {
     const progressPath = join(dir, 'progresso.md');
-    if (!existsSync(progressPath)) continue;
+    if (!existsSync(progressPath)) {
+      if (finish) return usageError();
+      continue;
+    }
+    if (finish) {
+      localFinish(ctx.root, id, progressPath, true);
+      return { code: 0, data: { delivery: id, localFinish: true }, messages: [{ key: 'stalled.finished', params: { id } }] };
+    }
+    if (localFinish(ctx.root, id, progressPath)) continue;
     const info = parseRetomada(readText(progressPath));
     if (!info.autonomous || !/^(?:rodando|parado para conversa nova)(?:\b|$)/.test(info.status ?? '')) continue;
     projectActivity ??= Math.max(0, ...ACTIVITY_DIRS.map((d) => newestMtime(join(ctx.root, d), ACTIVITY_DEPTH)));

@@ -66,8 +66,20 @@ function decide(dir, env, { green = [], ghFails = false, bateria = 'merge' } = {
   assert.equal(r.status, 0, r.stderr);
   const m = readFileSync(out, 'utf8').match(/^testar=(true|false)$/m);
   assert.ok(m, `GITHUB_OUTPUT: ${readFileSync(out, 'utf8')}`);
-  return { testar: m[1] === 'true', motivo: r.stdout.trim() };
+  return { testar: m[1] === 'true', leve: /^leve=true$/m.test(readFileSync(out, 'utf8')), motivo: r.stdout.trim() };
 }
+
+test('CI limits generated-file checks to the whole PR and rejects mixed code changes', async () => {
+  const dir = await makeRepo({ 'src/a': 'code' });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  const files = commit(dir, { 'docs/a.md': 'text', 'design/manifest.json': '{}' }, 'files');
+  const decidePR = (head) => decide(dir, { EVENTO: 'pull_request', ACAO: 'opened', BASE: base, PONTA: head, GERADOS: '^design/manifest[.]json$' });
+  assert.equal(decidePR(files).leve, true);
+  assert.equal(decidePR(files).testar, false);
+  const code = commit(dir, { 'src/a': null, 'docs/a': 'code' }, 'move');
+  assert.equal(decidePR(code).testar, true);
+  assert.equal(decidePR(code).leve, false);
+});
 
 const pr = (antes, ponta, acao = 'synchronize') => ({ EVENTO: 'pull_request', ACAO: acao, ANTES: antes, PONTA: ponta });
 
@@ -126,7 +138,8 @@ test('ci template: the integration merge of the code the PR passed skips the tes
 
 test('ci template: every heavy step depends on the decision, and paths-ignore matches SO_TEXTO', () => {
   const steps = yml.split(/\n\s{6}- name: /).slice(1);
-  const heavy = steps.filter((s) => !/^(Baixar o código|Precisa testar\?)/.test(s));
+  const heavy = steps.filter((s) => !/^(Baixar o código|Precisa testar\?|Conferir arquivos gerados)/.test(s));
+  assert.match(steps.find(s => s.startsWith('Conferir arquivos gerados')), /outputs\.leve == 'true'/);
   assert.ok(heavy.length >= 5);
   for (const s of heavy) assert.match(s, /steps\.mudou\.outputs\.testar == 'true'/, s.split('\n')[0]);
   for (const m of yml.matchAll(/paths-ignore: \[([^\]]+)\]/g)) assert.equal(m[1], "'**.md', 'docs/**', '.baco/**'");

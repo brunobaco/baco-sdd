@@ -45,6 +45,10 @@ Fold the results into the discovery: what changes the contract becomes a questio
 
 Omit or merge sections without meaningful content. When defining boundaries, identify purpose, normative owner and dependencies between capabilities only when relevant to the outcome. To assess cohesion, legitimacy of dependencies and effects of failures or changes, use [review-protocol.md](review-protocol.md). User stories may complement the contract, never replace RF/RN/acceptance. Documentary QA derives from the contract and creates no autonomous functional policy.
 
+## Screen design after approval
+
+After `spec_approval`, a screen in the approved cut may use a prototype made and approved outside BACO. This is optional and can happen at the end of phase 2 or when work resumes on that screen before planning. When an approved prototype is available, record it in the spec's UX sheet ([ux.md](ux.md)). A change to the product contract goes through [spec-change.md](spec-change.md) and `spec_approval` before the affected screen is planned. The sheet owns design and verification detail; the spec owns the agreed observable behavior. Load the UX reference only for the screens in this work.
+
 ## Templates
 
 Start from [spec.md](../templates/pt-BR/spec.md) (full, the nine sections plus approval and history) or [spec-minima.md](../templates/pt-BR/spec-minima.md) (small capabilities). They are **copyable examples, not mandatory templates**: the project's convention and canonical source prevail. When using them, **omit or combine irrelevant sections**, delete fields without information, and never create empty sections to complete a structure. **Never invent version, date, approver, sources, decisions, coverage or test executed.** The example IDs (`XYZ`) are not approved requirements; use them only if they do not clash with the local convention, and do not multiply RF, RN, INV, CA or pending items to fill the skeleton. Never write over an existing spec with a template.

@@ -279,7 +279,7 @@ Then the second question:
 > Por que importa: parar segura a construção; seguir deixa os achados para você decidir depois, todos juntos. Achado "crítico" (dado errado gravado, dado restrito à mostra ou permissão indevida no uso normal) sempre para a tarefa; esta pergunta vale só para o "importante".
 >
 > Opções:
-> (a) juntar a tarefa, anotar cada achado como pendência e seguir a construção; antes da revisão final eu te mostro todas numa lista só, com a minha recomendação para cada uma.
+> (a) juntar a tarefa, anotar cada achado e seguir. Na execução autônoma, resolvo as decisões técnicas reversíveis dentro do escopo e apresento no fim. Decisões de negócio, risco ou mudança no combinado continuam com você.
 > (b) parar a tarefa e esperar você decidir na hora, o que segura também as tarefas que dependem dela.
 >
 > Minha recomendação: [a opção e o motivo ligado a este projeto].
