@@ -6,7 +6,9 @@
 - Os ganchos reconhecem edições com vários arquivos, movimentos, subagentes, retomadas e o consumo da última resposta. O limite de troca respeita a configuração do projeto e a janela disponível no Codex.
 - A raiz usa as regras de condutor. A pasta de implementação externa mantém as regras restritas. Projetos com a cópia antiga precisam conferir a diferença antes de atualizar a regra da raiz.
 - `baco cost measure` acompanha filhos de uma sessão do Codex, aceita vários diretórios de contas e evita somar a chamada externa registrada e sua transcrição. `harness-run` distingue o limite semanal de um aviso de expiração futura do login.
-- O verificador portátil confere também os plugins das três ferramentas. A skill principal fica abaixo de 24 KiB.
+- Na CLI do Antigravity, o motor evita somar o raciocínio de novo quando ele já compõe a saída. A conferência das duas tentativas de revisão com as transcrições eliminou 8.216 tokens duplicados.
+- A rodada supervisionada com o Codex comprovou dois critérios em seis casos. O revisor externo do Antigravity aprovou a entrega depois da troca de conta por cota. O Claude Code validou o plugin, mas o limite semanal impediu a avaliação de retomada.
+- O verificador portátil confere os plugins das três ferramentas e exige menos de 24.000 bytes na skill principal. O teste da CLI do Codex cobre atualização, reinstalação e confiança pendente.
 
 ## 1.19.0 (2026-12-14)
 
