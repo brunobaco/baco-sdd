@@ -1,5 +1,13 @@
 # Histórico de mudanças
 
+## 1.20.0 (2026-12-14)
+
+- O Codex pode conduzir as fases 0 a 9. O plugin gerado registra a skill principal, 13 comandos, 18 perfis de agente e os seis ganchos do BACO. A instalação local verifica o que a CLI carregou e indica se a pessoa precisa revisar ganchos em `/hooks`.
+- Os ganchos reconhecem edições com vários arquivos, movimentos, subagentes, retomadas e o consumo da última resposta. O limite de troca respeita a configuração do projeto e a janela disponível no Codex.
+- A raiz usa as regras de condutor. A pasta de implementação externa mantém as regras restritas. Projetos com a cópia antiga precisam conferir a diferença antes de atualizar a regra da raiz.
+- `baco cost measure` acompanha filhos de uma sessão do Codex, aceita vários diretórios de contas e evita somar a chamada externa registrada e sua transcrição. `harness-run` distingue o limite semanal de um aviso de expiração futura do login.
+- O verificador portátil confere também os plugins das três ferramentas. A skill principal fica abaixo de 24 KiB.
+
 ## 1.19.0 (2026-12-14)
 
 - **Recuperação de cotas, créditos e falhas:** `classifyFailure` e `quotaUntil` em `accounts.mjs` identificam falta de créditos, erro de login, modelo ou esforço inválido e tempo relativo de espera (`resets in ...`), com rotação por família de modelo dentro da mesma entrada de `harnesses` em `harness-run`, `harness-answer` e `baco account`.
