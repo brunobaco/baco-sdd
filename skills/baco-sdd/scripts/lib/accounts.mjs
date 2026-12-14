@@ -46,6 +46,7 @@ const INVALID = /invalid|unknown|unsupported|not supported|does not support|not 
 export function classifyFailure(text) {
   if (typeof text !== 'string') return null;
   if (LOGIN.test(text)) return 'login';
+  if (/\bhit your (?:daily|weekly|monthly) limit\b/i.test(text)) return 'quota';
   for (const line of text.split('\n').reverse()) {
     if (/issue with the selected model/i.test(line)) return 'model';
     if (!INVALID.test(line)) continue;

@@ -28,7 +28,7 @@ const TOOLS = {
 };
 const FILE_TOOLS = 'write_file|edit_file|replace_file_content|write_to_file|multi_replace_file_content';
 
-function frontmatter(text) {
+export function frontmatter(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   if (!m) return { meta: {}, body: text };
   const meta = {};

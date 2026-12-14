@@ -8,7 +8,7 @@ import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../li
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 
-export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir> | --no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity> | --conductor-session <harness:id>...] [--write [--label <etapa>]] [--json] | baco cost history [--json] | baco cost review <ENT-NNN> --task <id> --round <n> --implementer <harness:model:effort> --reviewer <harness:model:effort> --accepted <n> --rejected <n> [--code <n>] [--tests <n>] [--both <n>] [--risk mecanica|padrao|arriscada] [--complexity low|medium|high] | baco cost environment <ENT-NNN> --kind quota|login|network|sandbox|dependency|timeout|other [--task <id>] | baco cost snapshot <ENT-NNN> [--cwd <dir>]';
+export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir>]... [--no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity> | --conductor-session <harness:id>...] [--write [--label <etapa>]] [--json] | baco cost history [--json] | baco cost review <ENT-NNN> --task <id> --round <n> --implementer <harness:model:effort> --reviewer <harness:model:effort> --accepted <n> --rejected <n> [--code <n>] [--tests <n>] [--both <n>] [--risk mecanica|padrao|arriscada] [--complexity low|medium|high] | baco cost environment <ENT-NNN> --kind quota|login|network|sandbox|dependency|timeout|other [--task <id>] | baco cost snapshot <ENT-NNN> [--cwd <dir>]';
 
 const DASH = '—';
 const HARNESS_NAME = { 'claude-code': 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -403,12 +403,13 @@ async function measure(args, ctx) {
   const given = list(f['claude-dir']);
   for (const d of given) if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
   const claudeDirs = given.length ? given : claudeProjectDirs(ctx.root, roots);
-  let codexDir = null;
+  const codexDirs = [];
   if (f['no-codex'] !== true) {
-    if (typeof f['codex-dir'] === 'string') {
-      if (!existsSync(f['codex-dir'])) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: f['codex-dir'] } }] };
-      codexDir = f['codex-dir'];
-    } else if (existsSync(codexSessionsDir())) codexDir = codexSessionsDir();
+    for (const d of new Set(list(f['codex-dir']))) {
+      if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
+      codexDirs.push(d);
+    }
+    if (!codexDirs.length && existsSync(codexSessionsDir())) codexDirs.push(codexSessionsDir());
   }
   let antigravityDir = null;
   if (f['no-antigravity'] !== true) {
@@ -430,7 +431,7 @@ async function measure(args, ctx) {
   // A window with a start ends now unless --until says otherwise; chosen sessions alone have no window.
   const until = time.until ?? (time.since === null ? null : (ctx.now ? ctx.now() : new Date()).getTime());
   const conductorHarness = typeof f['conductor-harness'] === 'string' && f['conductor-harness'].trim() ? f['conductor-harness'].trim() : 'claude-code';
-  const result = measureUsage({ claudeDirs, codexDir, antigravityDir, toolLedger, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness,
+  const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness,
     conductorSessions: selected.length ? new Set(selected) : null });
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
@@ -453,7 +454,7 @@ async function measure(args, ctx) {
   if (result.missingConductorSessions) return { code: 1, data,
     messages: [...messages, { key: 'cost.measure_missing_sessions', params: { n: result.missingConductorSessions } }] };
   if (!result.rows.length) {
-    const dirs = [...claudeDirs, ...(codexDir ? [codexDir] : []), ...(antigravityDir ? [antigravityDir] : []), toolLedger, ...(opencodeDb ? [opencodeDb] : [])].join(', ') || '—';
+    const dirs = [...claudeDirs, ...codexDirs, ...(antigravityDir ? [antigravityDir] : []), toolLedger, ...(opencodeDb ? [opencodeDb] : [])].join(', ') || '—';
     return { code: 1, data, messages: [...messages, { key: 'cost.measure_none', params: { dirs } }] };
   }
   messages.push({ key: 'cost.measure_head' });
