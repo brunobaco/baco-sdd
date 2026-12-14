@@ -8,6 +8,7 @@
 - `baco cost measure` acompanha filhos de uma sessão do Codex, aceita vários diretórios de contas e evita somar a chamada externa registrada e sua transcrição. `harness-run` distingue o limite semanal de um aviso de expiração futura do login.
 - Na CLI do Antigravity, o motor evita somar o raciocínio de novo quando ele já compõe a saída. A conferência das duas tentativas de revisão com as transcrições eliminou 8.216 tokens duplicados.
 - A rodada supervisionada com o Codex comprovou dois critérios em seis casos. O revisor externo do Antigravity aprovou a entrega depois da troca de conta por cota. O Claude Code validou o plugin, mas o limite semanal impediu a avaliação de retomada.
+- Com os oito registros aprovados no Codex, a CLI reconheceu o projeto, bloqueou a escrita na principal e avisou ao cruzar o limite de contexto. O `Stop` interrompeu o encerramento prematuro e permitiu encerrar após o registro de fim.
 - O verificador portátil confere os plugins das três ferramentas e exige menos de 24.000 bytes na skill principal. O teste da CLI do Codex cobre atualização, reinstalação e confiança pendente.
 
 ## 1.19.0 (2026-12-14)
