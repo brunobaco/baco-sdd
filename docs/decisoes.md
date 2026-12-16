@@ -1,5 +1,13 @@
 # Decisões
 
+## 2026-12-16 | Escopo e revisão por impacto
+
+Uma pendência anterior entra no plano por escolha da pessoa ou quando a entrega depende dela. Fluxos essenciais, compromissos aprovados, riscos materiais e provas necessárias justificam uma correção. Uma sugestão fora desse conjunto fica registrada para manutenção. Uma nova revisão se concentra no que mudou e nas consequências da mudança. Um teste modificado pode invalidar uma prova, mesmo sem mudança no produto.
+
+## 2026-12-16 | Execução simultânea e provas de testes
+
+O projeto declara as camadas independentes que podem rodar juntas. A fila e os bancos compartilhados continuam em série. O motor guarda os resultados parciais separadamente e considera falhas novas antes da junção. Isso evita repetir a bateria só para recuperar um relatório.
+
 ## 2026-11-02 | Execução autônoma como padrão
 
 Depois do plano aprovado, o `executar` roda até o pacote da revisão externa pronto e só para quando não há jeito: portão que nunca desliga, ou tudo o que resta depende de algo bloqueado. Dúvidas reversíveis seguem com a recomendação do agente e vão para o resumo do fim.

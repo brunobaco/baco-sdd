@@ -1,6 +1,6 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-14.
+Atualizado em 2026-12-16.
 
 ## Pronto
 
@@ -39,6 +39,8 @@ Atualizado em 2026-12-14.
 32. Versão 1.19.0 (pronta na branch `feat/1.19`, aguardando junção na `main`): recuperação de cotas, créditos e falhas em `accounts.mjs` e `harness-run` (família de modelo e `resets in`); `autonomy-guard` com `activeCalls` e `localFinish`, além de `last_round_importante: seguir` autônomo para decisões técnicas reversíveis; métricas em `baco cost review|environment|snapshot` e `baco cost history` com pares implementador/revisor e incidentes de ambiente; classificação independente de risco e complexidade (`Por que este esforço`), família independente nas reservas dos revisores, `## Caminho crítico` no plano e ficha de UX opcional (`references/ux.md`, `templates/pt-BR/ux.md`, eval `ux-planejamento`); `tests.database` na fila de testes e reforço de integração real em QA; `context.by_tool`, `ci.paths_ignore` no `baco ci-wait` e lista de arquivos gerados no modelo de CI; validação offline do pacote portátil nas três ferramentas (`tools/verify-portable.mjs`).
 
 ## Em andamento
+
+Na proposta de aceleração da entrega, o motor reúne esperas, separa os achados por impacto, sincroniza correções no quadro e preserva os relatórios completos. A configuração `tests.parallel` exige camadas isoladas e permanece desligada por padrão. A proposta se aplica ao Claude Code, Antigravity e Codex. Falta medir uma entrega real por ferramenta e conferir a movimentação de cartões num quadro de teste. Antes da publicação, integrar as mudanças de encerramento das conversas auxiliares com as esperas em lote.
 
 A 1.18.0 ainda não rodou numa entrega real. A primeira entrega de projeto real aberta com ela (2026-12-10) começou evoluindo specs, por necessidade identificada no plano; a medição de custo fica para a entrega seguinte, a primeira com construção. A linha de base é uma entrega real na 1.17.1 com o Antigravity conduzindo (2026-12-09): 20 conversas condutoras em 14h46 (troca perto de 300 mil tokens), 2.499 respostas do condutor e 583 milhões de tokens dele, cerca de 67% do total medido (chamadas ao Claude Code 20%, subagentes do Antigravity 13%); 8 paradas por cota de 5 horas que a Ratoeira não reconheceu (cerca de 2h30 esperando a pessoa); 324 comandos de espera em laço nas chamadas ao Claude Code feitas à mão; 5 dessas conversas ficaram abertas e as linhas do Claude saíram sem papel no custo. Por isso a 1.18.0 passou a levar o construtor no Claude Code e no Codex pelo `harness-run` quando outra ferramenta conduz. A primeira entrega com a 1.18.0 serve de teste e de medição (`baco cost history` antes e depois): respostas do condutor por tarefa, contexto médio por resposta, `harness-run` ao vivo no Antigravity e no Codex como condutores e com o Claude Code e o Codex construindo (só conferidos com ferramentas falsas nos testes), a exceção da caixa `rede` para `harness-run start` (documentada, não conferida com a caixa ligada) e se o Antigravity aceita chamadas paralelas numa resposta (a documentação não diz).
 

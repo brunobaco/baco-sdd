@@ -1,5 +1,13 @@
 # Histórico de mudanças
 
+## Ainda não lançado
+
+- O planejamento deixa pendências antigas para manutenção, salvo escolha expressa ou dependência do resultado proposto.
+- A revisão distingue correções obrigatórias de sugestões pelo impacto. Os novos pedidos automáticos exigem essa classificação nos achados importantes.
+- O quadro mostra a revisão da entrega e um cartão por correção aceita. A sincronização reaproveita os cartões já criados.
+- O condutor pode iniciar e aguardar várias chamadas em um comando. O prazo vale para o grupo e o motor devolve os resultados parciais.
+- Camadas independentes de testes podem rodar em paralelo. Execuções rápidas ou filtradas no mesmo código preservam os relatórios da bateria completa. Uma nova falha continua impedindo a aprovação.
+
 ## 1.19.0 (2026-12-14)
 
 - **Recuperação de cotas, créditos e falhas:** `classifyFailure` e `quotaUntil` em `accounts.mjs` identificam falta de créditos, erro de login, modelo ou esforço inválido e tempo relativo de espera (`resets in ...`), com rotação por família de modelo dentro da mesma entrada de `harnesses` em `harness-run`, `harness-answer` e `baco account`.
