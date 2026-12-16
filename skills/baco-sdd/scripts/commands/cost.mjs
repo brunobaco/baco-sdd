@@ -3,12 +3,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { tables, fold } from '../lib/markdown.mjs';
-import { formatLocal, personZone, wallTime } from '../lib/events.mjs';
+import { formatLocal, personZone, readEvents, wallTime } from '../lib/events.mjs';
 import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../lib/metrics.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
-import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, totals, TOOL_LEDGER } from '../lib/usage.mjs';
+import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, parentSessions, totals, TOOL_LEDGER } from '../lib/usage.mjs';
+import { TYPES } from '../lib/conductor-types.mjs';
+import { compareEffective } from '../lib/effective.mjs';
+import { formatDuration, produceTimeline } from '../lib/timeline.mjs';
+import { t } from '../lib/messages.mjs';
 
-export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir>]... [--no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity> | --conductor-session <harness:id>...] [--write [--label <etapa>]] [--json] | baco cost history [--json] | baco cost review <ENT-NNN> --task <id> --round <n> --implementer <harness:model:effort> --reviewer <harness:model:effort> --accepted <n> --rejected <n> [--code <n>] [--tests <n>] [--both <n>] [--risk mecanica|padrao|arriscada] [--complexity low|medium|high] | baco cost environment <ENT-NNN> --kind quota|login|network|sandbox|dependency|timeout|other [--task <id>] | baco cost snapshot <ENT-NNN> [--cwd <dir>]';
+export const usage = 'baco cost add <ENT-NNN> --phase <n> --agent <name> --model <m> --effort <e> --note <texto> [--harness <h>] [--turns n] [--tokens n] [--seconds n] | baco cost summary | baco cost summary <ENT-NNN> | baco cost summary --project | baco cost measure [<ENT-NNN>] [--since <AAAA-MM-DD HH:MM>] [--until <AAAA-MM-DD HH:MM>] [--session <id>]... [--claude-dir <dir>]... [--codex-dir <dir>]... [--no-codex] [--antigravity-dir <dir> | --no-antigravity] [--opencode-db <arquivo> | --no-opencode] [--conductor-harness <claude-code|codex|antigravity> | --conductor-session <harness:id>...] [--write [--label <etapa>]] [--json] | baco cost history [--json] | baco cost timeline <ENT-NNN> [--write] [--json] | baco cost review <ENT-NNN> --task <id> --round <n> --implementer <harness:model:effort> --reviewer <harness:model:effort> --accepted <n> --rejected <n> [--code <n>] [--tests <n>] [--both <n>] [--risk mecanica|padrao|arriscada] [--complexity low|medium|high] | baco cost environment <ENT-NNN> --kind quota|login|network|sandbox|dependency|timeout|other [--task <id>] | baco cost snapshot <ENT-NNN> [--cwd <dir>]';
 
 const DASH = '—';
 const HARNESS_NAME = { 'claude-code': 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
@@ -60,6 +64,34 @@ export function writeMeasured(md, { label, window, rows }) {
   const table = measuredTable(md);
   if (!table) {
     return md.replace(/\n*$/, '\n') + ['', MEASURED_SECTION, '', `| ${MEASURED_HEADERS.join(' | ')} |`, `|${MEASURED_HEADERS.map(() => '---').join('|')}|`, ...newRows, ''].join('\n');
+  }
+  const lines = md.split('\n');
+  const last = table.rows.length ? table.rows.at(-1).line : table.line + 1;
+  const kept = table.rows.filter((r) => fold(r.cells[0] ?? '') !== fold(label)).map((r) => lines[r.line - 1]);
+  return [...lines.slice(0, table.line + 1), ...kept, ...newRows, ...lines.slice(last)].join('\n');
+}
+
+// Two more sections written by `cost measure --write`, each a table of its own whose first column is
+// the stage: the conductor's responses by type and phase, and the model and effort really used by
+// the roles next to the planned ones. Measuring a stage again replaces that stage's rows.
+const STAGE_TABLES = {
+  types: {
+    title: '## Respostas do condutor por tipo', headers: ['Etapa', 'Fase', 'Tipo', 'Respostas', 'Tokens'],
+    test: (tb) => fold(tb.headers[0] ?? '') === 'etapa' && fold(tb.headers[1] ?? '') === 'fase' && fold(tb.headers[2] ?? '') === 'tipo',
+  },
+  effective: {
+    title: '## Modelo e esforço efetivos', headers: ['Etapa', 'Harness', 'Papel', 'Modelo', 'Esforço', 'Planejado', 'Situação', 'Respostas', 'Tokens'],
+    test: (tb) => fold(tb.headers[0] ?? '') === 'etapa' && fold(tb.headers[2] ?? '') === 'papel' && fold(tb.headers[6] ?? '') === 'situacao',
+  },
+};
+
+export function writeStageTable(md, kind, { label, rows }) {
+  const spec = STAGE_TABLES[kind];
+  const table = tables(md).find(spec.test);
+  const newRows = rows.map((r) => `| ${[label, ...r].map(esc).join(' | ')} |`);
+  if (!table) {
+    if (!newRows.length) return md;
+    return md.replace(/\n*$/, '\n') + ['', spec.title, '', `| ${spec.headers.join(' | ')} |`, `|${spec.headers.map(() => '---').join('|')}|`, ...newRows, ''].join('\n');
   }
   const lines = md.split('\n');
   const last = table.rows.length ? table.rows.at(-1).line : table.line + 1;
@@ -431,8 +463,32 @@ async function measure(args, ctx) {
   // A window with a start ends now unless --until says otherwise; chosen sessions alone have no window.
   const until = time.until ?? (time.since === null ? null : (ctx.now ? ctx.now() : new Date()).getTime());
   const conductorHarness = typeof f['conductor-harness'] === 'string' && f['conductor-harness'].trim() ? f['conductor-harness'].trim() : 'claude-code';
-  const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness,
+  // Phases the conductor's responses fall in: from the rows of `cost add` (phase, local time) and the
+  // events of the delivery. A response belongs to the first recorded run at or after it (a row is
+  // written when the work ends; the row's time has minute precision); after the last one it is unknown.
+  const markers = [];
+  let planned = [];
+  if (dir) {
+    const ledgerFile = join(dir, 'custo.md');
+    if (existsSync(ledgerFile)) {
+      const ledgerMd = readFileSync(ledgerFile, 'utf8');
+      planned = agentRuns(ledgerMd);
+      for (const { cells } of costTable(ledgerMd)?.rows ?? []) {
+        const at = parseTime((cells[0] ?? '').trim(), zone);
+        const phase = (cells[1] ?? '').trim();
+        if (at !== null && phase && phase !== DASH) markers.push({ at, phase });
+      }
+    }
+    for (const e of readEvents(ctx.root, ent)) {
+      const phase = e.detail?.phase;
+      if (e.kind === 'cost' && typeof phase === 'string' && phase !== '-' && Number.isFinite(Date.parse(e.at))) markers.push({ at: Date.parse(e.at), phase });
+    }
+    markers.sort((a, b) => a.at - b.at);
+  }
+  const phaseAt = (at) => (at === null || at === undefined ? null : markers.find((m) => m.at + 60000 >= at)?.phase ?? null);
+  const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness, phaseAt,
     conductorSessions: selected.length ? new Set(selected) : null });
+  result.effective = compareEffective(result.effective, planned);
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
@@ -451,6 +507,20 @@ async function measure(args, ctx) {
   if (result.sources.antigravity.unreadable) messages.push({ key: 'cost.measure_antigravity_unreadable', params: { path: join(antigravityDir, 'conversation_summaries.db') } });
   if (result.sources.opencode.unreadable) messages.push({ key: 'cost.measure_opencode_unreadable', params: { path: opencodeDb } });
   if (result.skippedLines) messages.push({ key: 'cost.measure_bad_lines', params: { n: result.skippedLines } });
+  // No conductor found although a conversation of the host sits in a folder above the project (the
+  // session was opened in a folder that groups projects): say so and name the flag that picks it.
+  if (!result.conductor.responses && !selected.length) {
+    const found = parentSessions({
+      root: ctx.root, claudeProjects: join(claudeHome(), 'projects'), codexDirs, antigravityDir, since: time.since,
+    });
+    data.parentSessions = found;
+    if (found.length) {
+      messages.push({
+        key: 'cost.measure_parent_sessions',
+        params: { n: found.length, list: found.map((s) => `${s.harness}:${s.id} (${s.levels})`).join(', '), flag: `--conductor-session ${found[0].harness}:${found[0].id}` },
+      });
+    }
+  }
   if (result.missingConductorSessions) return { code: 1, data,
     messages: [...messages, { key: 'cost.measure_missing_sessions', params: { n: result.missingConductorSessions } }] };
   if (!result.rows.length) {
@@ -470,18 +540,76 @@ async function measure(args, ctx) {
     }
   }
   messages.push({ key: 'cost.measure_total', params: totalsParams(result) });
+  const typeRows = conductorTypeRows(result.conductorTypes, ctx.lang);
+  if (result.conductorTypes.total.responses) {
+    const c = result.conductorTypes.coverage;
+    messages.push({ key: 'cost.types_head' });
+    for (const r of typeRows.byType) messages.push({ key: 'cost.types_row', params: r });
+    messages.push({ key: 'cost.types_phase_head' });
+    for (const r of typeRows.byPhase) messages.push({ key: 'cost.types_phase_row', params: r });
+    messages.push({ key: 'cost.types_coverage', params: { share: pct(c.share), classified: c.classified, responses: c.responses, sessions: result.conductorSessions.length, unknownPhase: c.unknownPhase } });
+    if (c.unknownPhase) messages.push({ key: 'cost.types_gap_phase', params: { n: c.unknownPhase } });
+    const partial = result.conductorSessions.filter((s) => s.who === 'condutor' && s.share < 1).length;
+    if (partial) messages.push({ key: 'cost.types_gap_sessions', params: { n: partial } });
+  }
+  if (result.effective.length) {
+    messages.push({ key: 'cost.effective_head' });
+    for (const e of result.effective) {
+      messages.push({ key: 'cost.effective_row', params: { ...e, harness: HARNESS_NAME[e.harness] ?? e.harness, effort: e.effort ?? '-', planned: e.planned.length ? e.planned.join(', ') : '-', status: t(ctx.lang, `cost.effective_status.${e.status}`) } });
+    }
+  }
   if (write) {
     const file = dir ? join(dir, 'custo.md') : join(ctx.root, ctx.config?.docs_root ?? 'docs', PROJECT_FILE);
     let md;
     if (existsSync(file)) md = readFileSync(file, 'utf8');
     else if (dir) md = [`# Custo | ${ent}`, '', ...ledgerHead(), ''].join('\n');
     else { mkdirSync(join(file, '..'), { recursive: true }); md = '# Custo do projeto\n'; }
-    writeFileSync(file, writeMeasured(md, { label, window, rows: result.rows }));
+    md = writeMeasured(md, { label, window, rows: result.rows });
+    md = writeStageTable(md, 'types', { label, rows: typeRows.file });
+    md = writeStageTable(md, 'effective', {
+      label, rows: result.effective.map((e) => [HARNESS_NAME[e.harness] ?? e.harness, e.who, e.model, e.effort ?? '-', e.planned.length ? e.planned.join(', ') : '-', t(ctx.lang, `cost.effective_status.${e.status}`), e.responses, e.total]),
+    });
+    writeFileSync(file, md);
     data.written = file;
     data.label = label;
     messages.push({ key: 'cost.measure_written', params: { file, label } });
   }
   return { code: 0, data, messages };
+}
+
+// `baco cost timeline ENT-NNN [--write]`: the delivery's timeline from its events and records.
+function timelineCommand(args, ctx) {
+  const f = args.flags;
+  const pos = [...args._.slice(1)];
+  if (typeof f.write === 'string') { pos.push(f.write); f.write = true; }
+  const ent = pos[0];
+  if (pos.length !== 1 || !ENT_ID.test(ent)) return bad('cli.usage', { usage });
+  const dir = deliveryDir(ctx.root, ctx.config, ent);
+  const { timeline, file } = produceTimeline({ root: ctx.root, config: ctx.config, lang: ctx.lang, ent, dir, write: f.write === true });
+  if (!timeline.items.length) return { code: 1, data: { ent, timeline, written: null }, messages: [{ key: 'cost.timeline_empty', params: { ent } }] };
+  const zone = personZone(ctx.root);
+  const stamp = (v) => formatLocal(new Date(v), zone).stamp;
+  const i = timeline.indicators;
+  const messages = [
+    { key: 'cost.timeline_head', params: { ent, events: timeline.events, start: stamp(timeline.first), end: stamp(timeline.last), span: formatDuration(timeline.span), unknown: formatDuration(timeline.unknownMs) } },
+    { key: 'cost.timeline_indicators', params: { a: formatDuration(i.approvalToLastTask), b: formatDuration(i.lastTaskToFinalApproval), c: formatDuration(i.regressionAndCi), d: formatDuration(i.approvalToMerge) } },
+  ];
+  for (const g of timeline.gaps) messages.push({ key: 'cost.timeline_gap', params: { start: stamp(g.start), end: stamp(g.end), duration: formatDuration(g.end - g.start) } });
+  if (file) messages.push({ key: 'cost.timeline_written', params: { file } });
+  return { code: 0, data: { ent, timeline, written: file }, messages };
+}
+
+// The conductor's responses by type, and by phase and type, as table cells for the output and the file.
+function conductorTypeRows(types, lang) {
+  const label = (k) => t(lang, `cost.type.${k}`);
+  const share = (n) => (types.total.tokens ? pct(n / types.total.tokens) : '0');
+  const ordered = (obj) => TYPES.filter((k) => obj[k]).map((k) => [k, obj[k]]);
+  const byType = ordered(types.byType).map(([k, v]) => ({ label: label(k), responses: v.responses, tokens: v.tokens, share: share(v.tokens) }));
+  const phases = Object.keys(types.byPhase).sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })));
+  const phaseName = (p) => (p === '' ? t(lang, 'cost.phase_unknown') : p);
+  const byPhase = phases.flatMap((p) => ordered(types.byPhase[p]).map(([k, v]) => ({ phase: phaseName(p), label: label(k), responses: v.responses, tokens: v.tokens })));
+  const file = byPhase.map((r) => [r.phase, r.label, r.responses, r.tokens]);
+  return { byType, byPhase, file };
 }
 
 // The share as a percentage with one decimal, written with a decimal comma (the message is pt-BR
@@ -509,6 +637,7 @@ export async function run(args, ctx) {
     return addMetric(ctx, ent, sub, args.flags) ?? bad('cli.usage', { usage });
   }
   if (sub === 'measure') return measure(args, ctx);
+  if (sub === 'timeline') return timelineCommand(args, ctx);
   if (sub === 'history') return ent === undefined ? history(ctx) : bad('cli.usage', { usage });
   if (sub === 'summary' && args.flags.project === true && ent === undefined) {
     const s = summarizeMeasured(readFileSync(join(ctx.root, ctx.config?.docs_root ?? 'docs', PROJECT_FILE), 'utf8')); // ENOENT -> 65

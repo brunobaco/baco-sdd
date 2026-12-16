@@ -7,7 +7,7 @@ import { readEventFile, readEvents, recordEvent } from './events.mjs';
 export const taskId = /^(?:T|INT|FIX|CI)-\d+$/;
 const incidents = ['quota', 'login', 'network', 'sandbox', 'dependency', 'timeout', 'other'];
 const engine = ['cost', 'run-tests', 'guard-tests', 'trace', 'import-verdict', 'import-pr-verdict',
-  'merge-check', 'worktree-remove', 'harness-answer'];
+  'merge-check', 'worktree-remove', 'harness-answer', 'approve-plan', 'ci-wait'];
 const profile = /^(claude-code|codex|antigravity|opencode):([A-Za-z0-9][A-Za-z0-9._+-]{0,95}):([a-z0-9_-]{1,20})$/;
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const textMatch = (re, value) => typeof value === 'string' && re.test(value);
@@ -25,7 +25,7 @@ function detailOf(kind, d) {
   }
   if (!engine.includes(kind)) return null;
   const detail = {};
-  for (const k of ['round', 'fixes', 'failures']) if (count(d?.[k])) detail[k] = d[k];
+  for (const k of ['round', 'fixes', 'failures', 'seconds', 'waited']) if (count(d?.[k])) detail[k] = d[k];
   for (const k of ['ok', 'merged', 'removed']) if (typeof d?.[k] === 'boolean') detail[k] = d[k];
   return detail;
 }

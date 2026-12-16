@@ -222,7 +222,7 @@ When the run stops (when the delivery is ready to test, [delivery.md](delivery.m
 3. `O que espera por você`: what the person has to do now (test, approve, answer), each with what happens on each answer;
 4. `O que decidi e você pode querer mudar`: the decisions the agent took, each with the other option;
 5. `Pendências`: open items, each explained in plain words (never by ID alone);
-6. `Custo`: one line (the total from `baco cost`, and the time the run took when `progresso.md` has it).
+6. `Custo`: one line (the total from `baco cost`, and the time the run took when `progresso.md` has it). When the delivery is closed, add the timeline indicators from `linha-do-tempo.md` (`baco cost timeline ENT-NNN`) and, from `baco cost measure`, the share of the conductor's responses that were only waits or task management, in plain words.
 
 The message answers what the person asks first: what was delivered and what to do next. Detail (reviews, rounds, models, switches of conversation) goes after these parts, in a short block, or stays in `progresso.md` and the acceptance report. The shape is the same in Claude Code, Antigravity and Codex, because it is only the text of the answer.
 

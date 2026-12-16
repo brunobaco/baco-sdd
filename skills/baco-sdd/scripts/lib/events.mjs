@@ -89,8 +89,14 @@ export function describeEvent(name, args, ctx, result) {
       if (!runs.length) return null;
       const layers = runs.map((r) => `${r.layer}${r.quick ? ' --quick' : ''}`).join(', ');
       const failures = runs.reduce((n, r) => n + (Array.isArray(r.failures) ? r.failures.length : 0), 0);
-      return ev(fromBranch?.ent, fromBranch?.task, { layers, failures });
+      // The longest layer: a lower bound of the wall time of the run (layers may run in parallel).
+      const seconds = Math.round(Math.max(0, ...runs.map((r) => (Number.isFinite(r.seconds) ? r.seconds : 0))));
+      return ev(fromBranch?.ent, fromBranch?.task, { layers, failures, ...(seconds > 0 ? { seconds } : {}) });
     }
+    case 'approve-plan':
+      return code === 0 ? ev(args._?.[0], null, { replace: args.flags?.replace === true }) : null;
+    case 'ci-wait':
+      return ev(fromBranch?.ent, fromBranch?.task, { state: data.state ?? '-', waited: Math.round(Number.isFinite(data.waitedSeconds) ? data.waitedSeconds : 0) });
     case 'guard-tests':
       return ev(fromBranch?.ent, fromBranch?.task, {});
     case 'trace': {
@@ -101,7 +107,7 @@ export function describeEvent(name, args, ctx, result) {
       if (args._?.[0] !== 'add') return null;
       const f = args.flags ?? {};
       const note = str(f.note);
-      return ev(args._[1], note ? TASK_IN.exec(note)?.[1] : null, { agent: str(f.agent) ?? '-', model: str(f.model) ?? '-', effort: str(f.effort) ?? '-', note: note ?? '' });
+      return ev(args._[1], note ? TASK_IN.exec(note)?.[1] : null, { agent: str(f.agent) ?? '-', model: str(f.model) ?? '-', effort: str(f.effort) ?? '-', note: note ?? '', phase: str(f.phase) ?? '-' });
     }
     case 'import-verdict':
     case 'import-pr-verdict':
