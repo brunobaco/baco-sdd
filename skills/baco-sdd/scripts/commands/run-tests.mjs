@@ -2,13 +2,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { testLayers, layerCommand, queuedLayers, smokeCommand } from '../lib/config.mjs';
+import { testLayers, layerCommand, queuedLayers, smokeCommand, affectedCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
 import { parseJUnit } from '../lib/junit.mjs';
+import { codePathspecs, codeChanges, extensionChain, fullPathMatches, SHA_RE } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
-export const usage = 'baco run-tests (--layer <name>... | --all) [--quick] [--verbose] [-- <extra args>] | baco run-tests --smoke [--json] [--cwd <dir>]';
+export { codePathspecs };
+
+export const usage = 'baco run-tests (--layer <name>... | --all) [--quick] [--verbose] [-- <extra args>] | baco run-tests --affected [--verbose] | baco run-tests --smoke [--json] [--cwd <dir>]';
 
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;
 // POSIX shell quoting for the extra args appended to a configured command.
@@ -188,12 +191,18 @@ const logsIgnored = (root) => spawnSync('git', ['check-ignore', '-q', `${LOGS_DI
 // Battery stamp: written by a full `--all` run (no --quick, no extra args), read by `baco merge-check`.
 export const STAMP_FILE = `${LOGS_DIR}/bateria-completa.json`;
 
-// Pathspecs of what counts as code for the battery: everything except the delivery records
-// (<docs_root>/entregas/**) and the Markdown documents under <docs_root> (specs, QA files, plans).
-// Markdown elsewhere may be read by the code or a test (a prompt, a fixture), so it counts.
-export function codePathspecs(config) {
-  const docsRoot = String(config?.docs_root ?? 'docs').replace(/\/+$/, '') || 'docs';
-  return ['.', `:(exclude)${docsRoot}/entregas/**`, `:(exclude,glob)${docsRoot}/**/*.md`];
+// `--affected`: each layer writes into a scratch folder `.baco-affected-*` of tests.junit_dir (kept
+// there when the extension fails); a recorded extension N offers its reports to trace at the top of
+// the folder as `.baco-extension-NNN@<layer>@<file>`. A new full battery clears both.
+const AFFECTED_STAGE = '.baco-affected-';
+const EXTENSION_PREFIX = '.baco-extension-';
+
+function clearExtensionReports(dir) {
+  let names = [];
+  try { names = readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    if (name.startsWith(EXTENSION_PREFIX) || name.startsWith(AFFECTED_STAGE)) rmSync(join(dir, name), { recursive: true, force: true });
+  }
 }
 
 const gitText = (args, root) => {
@@ -282,6 +291,49 @@ function plan(args, ctx, quick) {
   return { steps };
 }
 
+// After `--affected` ran every layer: when all of them proved the change and HEAD and the tree are
+// still the ones planned, appends the extension to the stamp, then offers each layer's reports to
+// trace at the top of tests.junit_dir (`.baco-extension-NNN@<layer>@<file>`). Otherwise the stamp
+// stays as it was and the reports stay in their scratch folders.
+function recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDirRel, started, messages, say }) {
+  const short = (sha) => String(sha).slice(0, 12);
+  const allRan = extension.steps.every(({ layer }) => proofs.has(layer) && runs.find((r) => r.layer === layer)?.exit === 0);
+  const notRecorded = () => {
+    messages.push({ key: 'runtests.affected.not_recorded', params: { head: short(extension.base) } });
+    for (const r of runs) if (r.junitReports.length) messages.push({ key: 'runtests.affected.reports', params: { layer: r.layer, files: r.junitReports.join(', ') } });
+  };
+  if (code !== 0 || !allRan) return notRecorded();
+  if (gitText(['rev-parse', 'HEAD'], ctx.root) !== extension.head || treeDirty(ctx.root, ctx.config, junitDirRel)) {
+    messages.push({ key: 'runtests.affected.moved' });
+    return notRecorded();
+  }
+  const n = extension.count + 1;
+  const tag = `${EXTENSION_PREFIX}${String(n).padStart(3, '0')}@`;
+  const named = (layer, file) => `${tag}${encodeURIComponent(layer)}@${file}`;
+  const layers = extension.steps.map(({ layer }) => {
+    const r = runs.find((x) => x.layer === layer);
+    const p = proofs.get(layer);
+    return { layer, command: r.command, exit: 0, seconds: r.seconds, passed: p.passed, failed: [], reports: p.written.map((f) => named(layer, f)) };
+  });
+  const record = {
+    at: new Date().toISOString(), base: extension.base, head: extension.head, files: extension.files,
+    seconds: round1(Date.now() - started), passed: true, layers,
+  };
+  const stamp = { ...extension.stamp, extensions: [...(Array.isArray(extension.stamp.extensions) ? extension.stamp.extensions : []), record] };
+  try {
+    writeStamp(ctx.root, stamp);
+  } catch (error) {
+    say('runtests.stamp_failed', { path: STAMP_FILE, message: error.message });
+    return notRecorded();
+  }
+  for (const r of runs) {
+    const p = proofs.get(r.layer);
+    r.junitReports = saveReports(p.stage, p.written, junitDir, tag + `${encodeURIComponent(r.layer)}@`).map((file) => relative(ctx.root, file));
+    rmSync(p.stage, { recursive: true, force: true });
+  }
+  messages.push({ key: 'runtests.affected.recorded', params: { path: STAMP_FILE, base: short(extension.base), head: short(extension.head), count: extension.files.length, files: extension.files.join(', ') } });
+}
+
 function parallelLayers(config, queued, databases) {
   const groups = config.tests?.parallel ?? [];
   if (!Array.isArray(groups)) return null;
@@ -314,10 +366,72 @@ function queueMessage(e, layer) {
   throw e;
 }
 
+// Whether the current code is the code the stamp proves: its head or, when extended by diff, the head
+// of its last extension (an unbroken chain), with no code change since.
 function matchesBattery(root, stampBase, stamp, config) {
-  if (!stamp || stamp.dirty !== false || stampBase.dirty || !stampBase.head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(stamp.head)) return false;
-  if (stamp.head === stampBase.head) return true;
-  return spawnSync('git', ['diff', '--quiet', stamp.head, stampBase.head, '--', ...codePathspecs(config)], { cwd: root, stdio: 'ignore' }).status === 0;
+  if (!stamp || stamp.dirty !== false || stampBase.dirty || !stampBase.head || !SHA_RE.test(String(stamp.head))) return false;
+  const chain = extensionChain(root, stamp, config);
+  if (!chain.ok) return false;
+  if (chain.head === stampBase.head) return true;
+  return spawnSync('git', ['diff', '--quiet', chain.head, stampBase.head, '--', ...codePathspecs(config)], { cwd: root, stdio: 'ignore' }).status === 0;
+}
+
+// `--affected`: the plan of the extension of the battery stamp to HEAD, or why it is refused (the
+// battery then runs whole with --all). Preconditions: a valid stamp whose tree was clean and whose
+// chain of extensions holds, a clean tree now, no adverse filtered run recorded, the same layers as
+// the battery, every battery failure named with its file. The code diff from the last proven head
+// must have no deleted file and no tests.full_paths match, and every layer needs tests.affected.
+// Each layer's command gets the changed files plus the files of its battery failures as arguments.
+function planAffected(ctx, junitDirRel) {
+  const refuse = (reason, params = {}) => ({
+    refused: { code: 65, data: { runs: [], refused: { reason, ...params } }, messages: [{ key: `runtests.affected.${reason}`, params }] },
+  });
+  const stamp = readStamp(ctx.root);
+  const short = (sha) => String(sha).slice(0, 12);
+  if (!stamp || typeof stamp !== 'object' || !SHA_RE.test(String(stamp.head)) || !Array.isArray(stamp.layers) || !stamp.layers.length
+    || !stamp.layers.every((l) => l && typeof l === 'object' && typeof l.layer === 'string')) return refuse('no_stamp', { path: STAMP_FILE });
+  if (stamp.dirty !== false) return refuse('stamp_dirty', { head: short(stamp.head) });
+  const head = gitText(['rev-parse', 'HEAD'], ctx.root);
+  if (!head || !SHA_RE.test(head)) return refuse('git_unknown');
+  if (treeDirty(ctx.root, ctx.config, junitDirRel)) return refuse('tree_dirty');
+  const chain = extensionChain(ctx.root, stamp, ctx.config);
+  if (!chain.ok) return refuse('chain_broken', { index: chain.index + 1 });
+  const reruns = Array.isArray(stamp.reruns) ? stamp.reruns : [];
+  const adverse = [...new Set(reruns.filter((r) => r?.invalidated === true).map((r) => r.layer))];
+  if (adverse.length) return refuse('adverse', { layers: adverse.join(', ') });
+  const layers = testLayers(ctx.config);
+  const battery = stamp.layers.map((l) => l.layer);
+  if (layers.length !== battery.length || layers.some((l) => !battery.includes(l))) return refuse('layers_changed', { layers: layers.join(', ') || '-', battery: battery.join(', ') });
+  const failed = new Map();
+  const unproven = [];
+  for (const l of stamp.layers) {
+    const list = l.exit === 0 ? [] : (Array.isArray(l.failures) ? l.failures : []);
+    const named = list.every((f) => f && typeof f.name === 'string' && f.name && typeof f.file === 'string' && f.file);
+    if (l.exit !== 0 && (!list.length || !named)) unproven.push(l.layer);
+    else failed.set(l.layer, list);
+  }
+  if (unproven.length) return refuse('unproven', { layers: unproven.join(', ') });
+  const changes = codeChanges(ctx.root, chain.head, head, ctx.config);
+  if (changes === null) return refuse('git_unknown');
+  if (!changes.length) return { nothing: { code: 0, data: { runs: [] }, messages: [{ key: 'runtests.affected.nothing', params: { head: short(head) } }] } };
+  const deleted = changes.filter((c) => c.status === 'D').map((c) => c.path);
+  if (deleted.length) return refuse('deleted', { files: deleted.join(', ') });
+  const files = changes.map((c) => c.path);
+  const full = files.filter((p) => fullPathMatches(p, ctx.config.tests?.full_paths));
+  if (full.length) return refuse('full_paths', { files: full.join(', ') });
+  const missing = layers.filter((l) => !affectedCommand(ctx.config, l));
+  if (missing.length) return refuse('no_command', { layers: missing.join(', ') });
+  const steps = layers.map((layer) => {
+    const failures = failed.get(layer);
+    const failedFiles = [...new Set(failures.map((f) => f.file))].sort();
+    const args = [...new Set([...files, ...failedFiles])];
+    return {
+      layer, fast: false,
+      command: `${affectedCommand(ctx.config, layer)} ${args.map(shellQuote).join(' ')}`,
+      affected: { failedFiles, expected: [...new Set(failures.map((f) => f.name))] },
+    };
+  });
+  return { steps, stamp, base: chain.head, head, files, count: chain.extensions.length };
 }
 
 export async function run(args, ctx) {
@@ -333,8 +447,13 @@ export async function run(args, ctx) {
   if (smoke && (args.flags.layer !== undefined || args.flags.all !== undefined || args.flags.quick !== undefined || verbose || extra.length)) {
     return { code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] };
   }
+  const affectedMode = args.flags.affected === true;
+  if (args.flags.affected !== undefined && (!affectedMode || smoke || args.flags.layer !== undefined || args.flags.all !== undefined || args.flags.quick !== undefined || extra.length)) {
+    return { code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] };
+  }
   const quick = args.flags.quick === true;
-  const planned = smoke ? null : plan(args, ctx, quick);
+  // With --affected, the layers are known only after reading the stamp, under the report lock.
+  let planned = smoke ? null : affectedMode ? { steps: [{ layer: testLayers(ctx.config)[0] ?? 'affected' }] } : plan(args, ctx, quick);
   if (planned?.error) return planned.error;
 
   const env = loadEnv(ctx, say);
@@ -367,6 +486,10 @@ export async function run(args, ctx) {
     } catch (e) {
       return { code: 65, data: { runs: [] }, messages: [queueMessage(e, planned.steps[0].layer)] };
     }
+    const extension = affectedMode ? planAffected(ctx, junitDirRel) : null;
+    if (extension?.refused) return extension.refused;
+    if (extension?.nothing) return extension.nothing;
+    if (extension) planned = { steps: extension.steps };
     const runs = [];
     const messages = [];
     let code = 0;
@@ -386,9 +509,8 @@ export async function run(args, ctx) {
     const preserve = matchesBattery(ctx.root, stampBase, savedBattery, ctx.config);
     const previous = extra.length || preserve ? savedBattery : null;
     const rerunNames = new Map();
-    async function runLayer({ layer, command: base, fast }) {
-      const layerMessages = [];
-      const command = extra.length ? `${base} ${extra.map(shellQuote).join(' ')}` : base;
+    // The machine queue and database locks of a layer: { waitedMs }, or { error } when not acquired.
+    async function takeLocks(layer) {
       let waitedMs = 0;
       const database = Object.hasOwn(databases, layer) ? databases[layer] : null;
       if (queued.includes(layer) || database) {
@@ -406,9 +528,83 @@ export async function run(args, ctx) {
             waitedMs += lock.waitedMs;
           }
         } catch (e) {
-          return { code: 65, messages: [queueMessage(e, layer)] };
+          return { error: { code: 65, messages: [queueMessage(e, layer)] } };
         }
       }
+      return { waitedMs };
+    }
+    // One layer of `--affected`: its command writes into a scratch folder given as BACO_JUNIT_DIR. A
+    // command that writes into tests.junit_dir itself has its reports moved to that folder and the
+    // complete reports put back byte for byte. The layer proves the extension only when it exits 0,
+    // wrote a report, failed nothing, showed every battery failure of the layer passing and skipped no
+    // test that passed in the reports it extends.
+    async function runAffected({ layer, command, affected }) {
+      const layerMessages = [];
+      const lock = await takeLocks(layer);
+      if (lock.error) return lock.error;
+      say('runtests.start', { layer, mode: t(ctx.lang, 'runtests.mode.affected'), command });
+      const stage = junitStage(junitDir, AFFECTED_STAGE);
+      const before = junitSnapshot(junitDir);
+      const backup = protectReports(junitDir, before);
+      const log = logging ? openLog(ctx.root, layer) : null;
+      if (log && log.fd === null) say('runtests.log_unavailable', { path: log.rel, message: log.error?.message ?? '' });
+      const logFd = log?.fd ?? null;
+      const extEnv = {
+        ...env, BACO_JUNIT_DIR: stage, BACO_AFFECTED_BASE: extension.base, BACO_AFFECTED_HEAD: extension.head,
+        BACO_AFFECTED_FILES: extension.files.join('\n'), BACO_AFFECTED_FAILED: affected.failedFiles.join('\n'),
+      };
+      const t0 = Date.now();
+      let r;
+      try {
+        r = await runShell(command, { cwd: ctx.root, env: extEnv, capture: capture || logFd !== null, logFd });
+      } finally {
+        state.layerLock?.release(); state.layerLock = null;
+        if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
+        for (const file of changedXml(before, junitSnapshot(junitDir))) {
+          copyFileSync(join(junitDir, file), join(stage, existsSync(join(stage, file)) ? `direct@${file}` : file));
+          rmSync(join(junitDir, file), { force: true });
+        }
+        if (backup) {
+          for (const file of before.keys()) renameSync(join(backup, file), join(junitDir, file));
+          rmSync(backup, { recursive: true });
+        }
+      }
+      const seconds = round1(Date.now() - t0);
+      if (r.error) return { code: 65, messages: [{ key: 'runtests.spawn_error', params: { layer, message: r.error.message } }] };
+      const written = [...junitSnapshot(stage).keys()].sort();
+      const cases = junitCases(stage, written);
+      const failures = failuresOf(cases);
+      const passed = [...new Set(cases.filter((c) => c.status === 'passed').map((c) => c.name))];
+      const missing = affected.expected.filter((n) => !passed.includes(n) || failures.some((f) => f.name === n));
+      const skipped = cases.filter((c) => c.status === 'skipped');
+      const earlier = skipped.length ? junitCases(junitDir, [...before.keys()]) : [];
+      const lost = [...new Set(skipped.filter((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname)).map((c) => c.name))];
+      const proven = r.exit === 0 && written.length > 0 && !failures.length && !missing.length && !lost.length;
+      const exit = proven ? 0 : (r.exit === 0 ? 1 : r.exit);
+      const logRel = logFd !== null ? log.rel : null;
+      const result = {
+        layer, quick: false, command, exit, junitWritten: written.length > 0, junitReports: written.map((f) => relative(ctx.root, join(stage, f))),
+        seconds, waitedSeconds: round1(lock.waitedMs), output: capture ? r.output : null, log: logRel, failures,
+      };
+      if (proven) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
+      else {
+        layerMessages.push({ key: 'runtests.failed', params: { layer, exit: exit ?? r.signal, seconds } });
+        for (const f of failures.slice(0, MAX_FAILURES)) layerMessages.push({ key: 'runtests.failure', params: { name: f.name, where: f.file ?? f.classname ?? '-', message: failureMessage(f.message, ctx.lang) } });
+        if (failures.length > MAX_FAILURES) layerMessages.push({ key: 'runtests.failures_more', params: { count: failures.length - MAX_FAILURES } });
+        if (!written.length) layerMessages.push({ key: 'runtests.affected.no_junit', params: { layer } });
+        if (missing.length) layerMessages.push({ key: 'runtests.affected.missing_failure', params: { layer, tests: missing.join(', ') } });
+        if (lost.length) layerMessages.push({ key: 'runtests.affected.skipped', params: { layer, tests: lost.join(', ') } });
+        if (!failures.length && r.output !== null && r.output.trim()) layerMessages.push({ key: 'runtests.output_tail', params: { layer, lines: TAIL_LINES, text: lastLines(r.output, TAIL_LINES) } });
+      }
+      if (logRel) layerMessages.push({ key: 'runtests.log', params: { layer, path: logRel } });
+      return { code: proven ? 0 : 1, result, affected: { stage, written, passed }, messages: layerMessages };
+    }
+    async function runLayer({ layer, command: base, fast }) {
+      const layerMessages = [];
+      const command = extra.length ? `${base} ${extra.map(shellQuote).join(' ')}` : base;
+      const lock = await takeLocks(layer);
+      if (lock.error) return lock.error;
+      const { waitedMs } = lock;
       say('runtests.start', { layer, mode: t(ctx.lang, fast ? 'runtests.mode.quick' : 'runtests.mode.full'), command });
       const stage = groups.has(layer) ? junitStage(junitDir, '.baco-layer-') : null;
       const prefix = stage ? `${encodeURIComponent(layer)}@` : '';
@@ -462,8 +658,9 @@ export async function run(args, ctx) {
       if ((extra.length || preserve) && result.junitReports.length) layerMessages.push({ key: 'runtests.filtered_junit', params: { layer, files: result.junitReports.join(', ') } });
       return { code: exit === 0 ? 0 : 1, result, names, messages: layerMessages };
     }
+    const proofs = new Map();
     for (const batch of batches(planned.steps, groups)) {
-      const results = await Promise.allSettled(batch.map(runLayer));
+      const results = await Promise.allSettled(batch.map(extension ? runAffected : runLayer));
       for (const step of results) {
         if (step.status === 'rejected') throw step.reason;
         const value = step.value;
@@ -471,9 +668,14 @@ export async function run(args, ctx) {
         messages.push(...value.messages);
         if (value.result) runs.push(value.result);
         if (value.result) rerunNames.set(value.result.layer, value.names);
+        if (value.affected) proofs.set(value.result.layer, value.affected);
       }
       if (state.signalCode) return { code: state.signalCode, data: { runs }, messages };
       if (code === 65) break;
+    }
+    if (extension) {
+      recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDirRel, started: batteryStart, messages, say });
+      return { code, data: { runs }, messages };
     }
     if (stampBase?.head) {
       try {
@@ -491,6 +693,7 @@ export async function run(args, ctx) {
           for (const file of junitSnapshot(junitDir).keys()) {
             if (file.startsWith(FILTERED_PREFIX)) rmSync(join(junitDir, file), { force: true });
           }
+          clearExtensionReports(junitDir);
           messages.push({ key: 'runtests.stamp_written', params: { path: STAMP_FILE, head: stampBase.head.slice(0, 12) } });
         } else if (preserve && Array.isArray(previous.reruns)) {
           const records = [];

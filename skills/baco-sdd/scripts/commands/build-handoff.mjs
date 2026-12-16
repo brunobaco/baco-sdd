@@ -9,7 +9,7 @@ import { readSpec } from '../lib/spec.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { junitFiles } from './trace.mjs';
 import { mergeTraces } from './acceptance-report.mjs';
-import { parseJUnit } from '../lib/junit.mjs';
+import { parseJUnit, mergeReportCases } from '../lib/junit.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { t } from '../lib/messages.mjs';
 import { VERDICT_IMPACT_MARKER } from '../lib/verdict.mjs';
@@ -266,8 +266,8 @@ export async function run(args, ctx) {
     trace = { cas, summary };
   }
 
-  const failedCases = junitFiles(args, ctx)
-    .flatMap((f) => parseJUnit(readText(f))).filter((c) => c.status === 'failed');
+  const failedCases = mergeReportCases(junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) })))
+    .filter((c) => c.status === 'failed');
   const file = join(revDir, `handoff-${round}.md`);
   let body;
   const extra = {};

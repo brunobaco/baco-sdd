@@ -29,6 +29,21 @@ export const DEFAULTS = {
       '**/*.test.{js,jsx,ts,tsx,mjs,cjs}', '**/*.spec.{js,jsx,ts,tsx,mjs,cjs}',
       '**/e2e/**/*.{js,jsx,ts,tsx,mjs,cjs}', '.maestro/**/*.{yaml,yml}',
     ],
+    // Paths whose change always needs the whole battery: `run-tests --affected` refuses to extend the
+    // battery stamp over them. The project's `tests.full_paths` is added to this list, never replaces it.
+    full_paths: [
+      '**/migrations/**', '**/migration/**', '**/db/migrate/**', '**/schema.prisma',
+      '**/package.json', '**/package-lock.json', '**/npm-shrinkwrap.json', '**/pnpm-lock.yaml', '**/pnpm-workspace.yaml',
+      '**/yarn.lock', '**/bun.lockb', '**/bun.lock',
+      '**/requirements*.txt', '**/pyproject.toml', '**/poetry.lock', '**/uv.lock', '**/Pipfile', '**/Pipfile.lock',
+      '**/go.mod', '**/go.sum', '**/Cargo.toml', '**/Cargo.lock', '**/Gemfile', '**/Gemfile.lock',
+      '**/composer.json', '**/composer.lock', '**/pom.xml', '**/build.gradle', '**/build.gradle.kts',
+      '**/vitest.config.*', '**/vitest.workspace.*', '**/vitest.setup.*', '**/vite.config.*', '**/playwright.config.*',
+      '**/jest.config.*', '**/jest.setup.*', '**/cypress.config.*', '**/karma.conf.*', '**/.mocharc*',
+      '**/pytest.ini', '**/conftest.py', '**/tox.ini', '**/tsconfig*.json', '**/babel.config.*', '**/.babelrc*',
+      '**/.env*', '**/Dockerfile*', '**/docker-compose*.{yml,yaml}', '**/compose.{yml,yaml}',
+      '.baco/config.yaml',
+    ],
   },
   models: {
     mechanical: { level: 'leve', effort: 'baixo' },
@@ -730,6 +745,7 @@ export function resolveConfig(parsed) {
     }
     user = { ...user, [section]: { ...user[section], [key]: list } };
   }
+  if (isPlainObject(user.tests)) user = { ...user, tests: normalizeBatteryExtension(user.tests, warnings) };
   // After tests.patterns is settled: an ignore entry may not cover the project's or the default tests.
   if (isPlainObject(user.provenance)) {
     const testPatterns = [...new Set([...DEFAULTS.tests.patterns, ...(user.tests?.patterns ?? [])])];
@@ -824,8 +840,53 @@ export function protectedBranches(config) {
 }
 
 // Keys of `tests` that are settings, not test layers.
-const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue', 'database', 'parallel'];
+const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue', 'database', 'parallel', 'affected', 'full_paths'];
 const layerKeys = (section) => Object.keys(section ?? {}).filter((k) => !TESTS_SETTINGS.includes(k));
+
+// `tests.affected` (a map from a layer of `tests` to a non-empty command) and `tests.full_paths` (a
+// list, or one scalar, of repo-relative globs). A bad affected entry, or one for a key that is not a
+// layer of `tests`, is dropped with config.invalid_section naming `tests.affected.<key>`; a value
+// that is not a map drops the whole section. A full_paths item that is not text, is empty, absolute,
+// starts with `:` or has a `.`/`..` segment is dropped with config.invalid_section naming
+// `tests.full_paths`. The project's items are added after the defaults: a default is never removed.
+function normalizeBatteryExtension(tests, warnings) {
+  const out = { ...tests };
+  const warn = (section) => warnings.push({ key: 'config.invalid_section', params: { section } });
+  if (out.affected !== undefined && out.affected !== null) {
+    if (!isPlainObject(out.affected)) { delete out.affected; warn('tests.affected'); }
+    else {
+      const kept = {};
+      for (const [layer, command] of Object.entries(out.affected)) {
+        const known = !TESTS_SETTINGS.includes(layer) && Object.hasOwn(tests, layer);
+        if (known && typeof command === 'string' && command.trim()) kept[layer] = command;
+        else warn(`tests.affected.${layer}`);
+      }
+      out.affected = kept;
+    }
+  } else delete out.affected;
+  const own = out.full_paths;
+  delete out.full_paths;
+  if (own === undefined || own === null) return out;
+  const items = Array.isArray(own) ? own : (typeof own === 'string' || typeof own === 'number') ? [own] : null;
+  if (items === null) { warn('tests.full_paths'); return out; }
+  const list = [...DEFAULTS.tests.full_paths];
+  let bad = false;
+  for (const item of items) {
+    const p = typeof item === 'string' || typeof item === 'number' ? String(item).trim().replace(/^(\.\/)+/, '').replace(/\/+$/, '') : '';
+    if (!p || p.startsWith('/') || p.startsWith(':') || p.split('/').some((s) => s === '.' || s === '..')) bad = true;
+    else if (!list.includes(p)) list.push(p);
+  }
+  if (bad) warn('tests.full_paths');
+  out.full_paths = list;
+  return out;
+}
+
+// Command of `tests.affected.<layer>`, or null when the layer has none.
+export function affectedCommand(config, layer) {
+  const section = config.tests?.affected;
+  const v = section && Object.hasOwn(section, layer) ? section[layer] : undefined;
+  return typeof v === 'string' && v.trim() ? v : null;
+}
 
 // Test layers in config order: the keys of `tests` (minus its settings) and, with `quick`, the
 // layers that exist only in `tests_quick`.

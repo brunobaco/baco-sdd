@@ -1192,6 +1192,57 @@ Object.assign(messages.en, {
   'battery.ci_timeout_near': 'Warning: the full battery took {seconds} s, more than 70% of the largest timeout-minutes of the CI workflows ({minutes} min). Recommend raising that timeout, splitting the full CI run into jobs, or switching test_runs.ci_full to manual.',
 });
 
+// 1.22.0: the full battery extended by diff (run-tests --affected) and its reading in merge-check.
+Object.assign(messages['pt-BR'], {
+  'runtests.mode.affected': 'por diferença',
+  'runtests.affected.no_stamp': 'Não há bateria completa válida em {path} para estender por diferença; rode baco run-tests --all.',
+  'runtests.affected.stamp_dirty': 'A bateria completa (commit {head}) rodou com mudanças não gravadas e não pode ser estendida; rode baco run-tests --all com tudo gravado.',
+  'runtests.affected.git_unknown': 'O git não conseguiu dizer o que mudou desde a bateria completa; rode baco run-tests --all.',
+  'runtests.affected.tree_dirty': 'Há mudanças de código não gravadas; grave tudo e rode baco run-tests --affected de novo (ou baco run-tests --all).',
+  'runtests.affected.chain_broken': 'A cadeia de extensões da bateria está quebrada (extensão {index}); rode baco run-tests --all.',
+  'runtests.affected.adverse': 'Um teste filtrado depois da bateria mudou o resultado em {layers}; rode baco run-tests --all.',
+  'runtests.affected.layers_changed': 'As camadas configuradas ({layers}) não são as da bateria completa ({battery}); rode baco run-tests --all.',
+  'runtests.affected.unproven': 'A bateria falhou em {layers} sem dizer o nome e o arquivo de cada teste que falhou, então a extensão não sabe o que rodar de novo; rode baco run-tests --all.',
+  'runtests.affected.deleted': 'Arquivos de código apagados ou renomeados desde a bateria: {files}. A extensão não acha os testes ligados a eles; rode baco run-tests --all.',
+  'runtests.affected.full_paths': 'Mudaram arquivos que sempre pedem a bateria inteira (tests.full_paths): {files}. Rode baco run-tests --all.',
+  'runtests.affected.no_command': 'Falta o comando tests.affected da camada {layers}; sem ele a extensão não roda. Rode baco run-tests --all ou configure tests.affected.',
+  'runtests.affected.nothing': 'Nenhuma mudança de código até {head}: a bateria já vale para este commit, nada a estender.',
+  'runtests.affected.no_junit': 'A camada {layer} não gravou relatório JUnit em $BACO_JUNIT_DIR; sem ele a extensão não prova nada.',
+  'runtests.affected.missing_failure': 'A camada {layer} não mostrou passando o que falhou na bateria completa: {tests}.',
+  'runtests.affected.skipped': 'A camada {layer} pulou testes que passavam antes: {tests}.',
+  'runtests.affected.moved': 'O commit ou os arquivos mudaram durante a extensão.',
+  'runtests.affected.not_recorded': 'A extensão não foi registrada; o registro da bateria continua valendo só até {head}. Corrija e rode baco run-tests --affected de novo, ou rode baco run-tests --all.',
+  'runtests.affected.reports': 'Relatórios desta tentativa em {layer}: {files}.',
+  'runtests.affected.recorded': 'Bateria estendida por diferença de {base} até {head} ({count} arquivo(s): {files}), registrada em {path}.',
+  'mergecheck.battery.extension_broken': 'a cadeia de extensões da bateria está quebrada (extensão {index}); rode baco run-tests --all.',
+  'mergecheck.battery.ok_extended': 'completa + extensão por diferença: a bateria completa passou no commit {head} ({seconds} s) e {count} extensão(ões) provaram até {last} os testes ligados a {files}; reaproveitado da completa: o resultado das camadas {layers} nos testes não ligados a esses arquivos.',
+});
+
+Object.assign(messages.en, {
+  'runtests.mode.affected': 'by diff',
+  'runtests.affected.no_stamp': 'No valid full battery in {path} to extend by diff; run baco run-tests --all.',
+  'runtests.affected.stamp_dirty': 'The full battery (commit {head}) ran with uncommitted changes and cannot be extended; run baco run-tests --all with everything committed.',
+  'runtests.affected.git_unknown': 'git could not tell what changed since the full battery; run baco run-tests --all.',
+  'runtests.affected.tree_dirty': 'There are uncommitted code changes; commit everything and run baco run-tests --affected again (or baco run-tests --all).',
+  'runtests.affected.chain_broken': 'The battery\'s chain of extensions is broken (extension {index}); run baco run-tests --all.',
+  'runtests.affected.adverse': 'A filtered run after the battery changed its result in {layers}; run baco run-tests --all.',
+  'runtests.affected.layers_changed': 'The configured layers ({layers}) are not those of the full battery ({battery}); run baco run-tests --all.',
+  'runtests.affected.unproven': 'The battery failed in {layers} without naming each failed test and its file, so the extension does not know what to re-run; run baco run-tests --all.',
+  'runtests.affected.deleted': 'Code files deleted or renamed since the battery: {files}. The extension cannot find the tests linked to them; run baco run-tests --all.',
+  'runtests.affected.full_paths': 'Files that always need the whole battery changed (tests.full_paths): {files}. Run baco run-tests --all.',
+  'runtests.affected.no_command': 'Layer {layers} has no tests.affected command; without it the extension cannot run. Run baco run-tests --all or configure tests.affected.',
+  'runtests.affected.nothing': 'No code change up to {head}: the battery already holds for this commit, nothing to extend.',
+  'runtests.affected.no_junit': 'Layer {layer} wrote no JUnit report in $BACO_JUNIT_DIR; without it the extension proves nothing.',
+  'runtests.affected.missing_failure': 'Layer {layer} did not show passing what failed in the full battery: {tests}.',
+  'runtests.affected.skipped': 'Layer {layer} skipped tests that passed before: {tests}.',
+  'runtests.affected.moved': 'The commit or the files changed during the extension.',
+  'runtests.affected.not_recorded': 'The extension was not recorded; the battery record still holds only up to {head}. Fix it and run baco run-tests --affected again, or run baco run-tests --all.',
+  'runtests.affected.reports': 'Reports of this attempt for {layer}: {files}.',
+  'runtests.affected.recorded': 'Battery extended by diff from {base} to {head} ({count} file(s): {files}), recorded in {path}.',
+  'mergecheck.battery.extension_broken': 'the battery\'s chain of extensions is broken (extension {index}); run baco run-tests --all.',
+  'mergecheck.battery.ok_extended': 'full + extension by diff: the full battery passed on commit {head} ({seconds} s) and {count} extension(s) proved up to {last} the tests linked to {files}; reused from the full battery: the result of layers {layers} for the tests not linked to those files.',
+});
+
 // 1.15.3: in the Ratoeira, the conversation of each headless Antigravity call is concluded at once.
 Object.assign(messages['pt-BR'], {
   'answer.ratoeira_conclude': 'Ratoeira: esta chamada virou uma conversa na lista da pessoa. Conclua agora, sem acordar: conversa, acao "concluir", link "/portal/?chat={chat}&de=<o mesmo de= do teu link na linha (esta) de conversa listar ativas>". Se falhar, siga sem parar.',

@@ -10,6 +10,7 @@ import { readWaiver } from '../lib/waiver.mjs';
 import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError } from './acceptance-report.mjs';
 import { run as boardRun } from './board.mjs';
 import { STAMP_FILE, codePathspecs } from './run-tests.mjs';
+import { extensionChain, resolvedByExtensions } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
 export const usage = 'baco merge-check <ENT-NNN> --target <branch> [--pr <number>] [--apply] [--json] [--cwd <dir>]';
@@ -143,7 +144,12 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   const head = short(s.head);
   if (s.dirty !== false) return { reason: 'dirty', params: { head } };
   if (!SHA.test(s.head) || !refExists(s.head, root)) return { reason: 'missing_head', params: { head } };
-  if (!diffQuiet(s.head, tip, codePathspecs(config), root)) return { reason: 'code_changed', params: { head } };
+  // Extended by diff (run-tests --affected): the proof reaches the head of the last extension of an
+  // unbroken chain, and the battery failures an extension re-ran and saw passing are resolved.
+  const chain = extensionChain(root, s, config);
+  if (!chain.ok) return { reason: 'extension_broken', params: { index: chain.index + 1 } };
+  if (!diffQuiet(chain.head, tip, codePathspecs(config), root)) return { reason: 'code_changed', params: { head: short(chain.head) } };
+  const resolved = resolvedByExtensions(chain.extensions);
   if (!fetchTarget(root, target)) return { reason: 'fetch_failed', params: { target } };
   if (!refExists(target, root)) return { reason: 'target_missing', params: { target } };
   const refs = [[target, target]];
@@ -163,6 +169,7 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
     if (!failures.length) { unproven.push(l.layer); continue; }
     const own = reruns.filter((r) => r.layer === l.layer).map(rerunNames);
     for (const f of failures) {
+      if (typeof f.name === 'string' && resolved.has(`${l.layer}\0${f.name}`)) continue;
       const label = `${f.name ?? '-'} (${f.file ?? l.layer})`;
       const named = typeof f.name === 'string' && f.name !== '';
       // Flaky only when FLAKY_PASSES re-runs of the layer show that same test name passing and none
@@ -177,7 +184,16 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   if (adverse.length) return { reason: 'filtered_adverse', params: { layers: adverse.join(', ') } };
   if (unproven.length) return { reason: 'failed', params: { tests: unproven.join(', ') } };
   if (flaky.length) return { ok: true, reason: 'ok_flaky', params: { head, tests: flaky.map((f) => `${f.name} (${f.file})`).join(', ') }, flaky };
-  return { ok: true, reason: 'ok', params: { head, seconds: typeof s.seconds === 'number' ? s.seconds : '-' } };
+  const seconds = typeof s.seconds === 'number' ? s.seconds : '-';
+  if (chain.extensions.length) {
+    const files = [...new Set(chain.extensions.flatMap((e) => e.files))];
+    const extension = { battery: s.head, head: chain.head, count: chain.extensions.length, files, layers: s.layers.map((l) => l.layer) };
+    return {
+      ok: true, reason: 'ok_extended', extension,
+      params: { head, seconds, count: extension.count, last: short(chain.head), files: files.join(', '), layers: extension.layers.join(', ') },
+    };
+  }
+  return { ok: true, reason: 'ok', params: { head, seconds } };
 }
 
 function verdictCondition({ revDir, progress, isCurrent, config, lang }) {
@@ -439,6 +455,7 @@ export async function run(args, ctx) {
   if ((ctx.config.test_runs?.ci_full ?? 'merge') === 'merge' && batterySeconds !== null && minutes !== null && batterySeconds > TIMEOUT_SHARE * minutes * 60) warnings.push('battery.ci_timeout_near');
 
   const data = { delivery: entId, target, branch, tip, ok, conditions, warnings, batterySeconds, ciTimeoutMinutes: minutes, flaky: results.battery.flaky ?? [] };
+  if (results.battery.extension) data.batteryExtension = results.battery.extension;
   const messages = [
     { key: ok ? 'mergecheck.clean' : 'mergecheck.needs_person', params: { id: entId, target, count: conditions.filter((c) => !c.ok).length } },
     ...conditions.map((c) => ({ key: c.ok ? 'mergecheck.line_ok' : 'mergecheck.line_no', params: { name: t(ctx.lang, `mergecheck.name.${c.key}`), detail: c.detail } })),

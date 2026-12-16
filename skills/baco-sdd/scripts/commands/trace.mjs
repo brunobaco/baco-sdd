@@ -7,7 +7,7 @@ import { dirname } from 'node:path';
 import { readText } from '../lib/markdown.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readQa } from '../lib/qa.mjs';
-import { parseJUnit, idsInTitle } from '../lib/junit.mjs';
+import { parseJUnit, idsInTitle, mergeReportCases } from '../lib/junit.mjs';
 
 export const usage = 'baco trace --spec <spec.md> --qa <qa.md> [--junit <file.xml>]... [--delivery ENT-NNN] [--ca <CA-ID>[,<CA-ID>...]]... [--out <file.json>] [--json] [--cwd <dir>]';
 
@@ -224,7 +224,8 @@ export async function run(args, ctx) {
   const unknown = caIds.filter((id) => !specCas.includes(id));
   if (unknown.length) return { code: 64, data: {}, messages: [{ key: 'trace.unknown_ca', params: { ids: unknown.join(', '), path: specArg } }] };
   const qa = readQa(resolve(ctx.cwd, qaArg), { specialist: ctx.config?.qa?.specialist });
-  const cases = junitFiles(args, ctx).flatMap((f) => parseJUnit(readText(f)));
+  // A test re-run by an extension of the battery (run-tests --affected) counts by its latest result.
+  const cases = mergeReportCases(junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) })));
   // R19 provenance: which code (HEAD), which spec and which delivery this trace proves.
   let head = null;
   if (ctx.root) { try { head = revParse('HEAD', ctx.root); } catch { head = null; } }
