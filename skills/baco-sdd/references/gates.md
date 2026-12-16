@@ -71,9 +71,9 @@ Code 2 (for example `guard-tests` found changes to tested scenarios, or `accepta
 
 > Parei aqui porque preciso de uma decisão sua. [O que o motor encontrou, em palavras simples.] Opções: [A: o que acontece], [B: o que acontece]. Minha recomendação é [X], mas a decisão é sua.
 
-Code 3 (the external review loop reached `review.external_rounds_max`; every imported verdict counts, from an agent or a person, and the automatic fix rounds stop here):
+Code 3 (an imported verdict that is not `aprovado` in round `review.external_rounds_max` + 1 or later; every imported verdict counts, from an agent or a person. With a limit N the run makes up to N fix cycles, and round N + 1 is the one that asks the person. In mode `enxuto`, with the default 2, round 1 is the full review, round 2 the conferência, and a round 3 exists only after a second wave for a `crítico`):
 
-> A revisão externa já deu [N] voltas e ainda não foi aprovada. Para não ficar em círculo, preciso que você decida: [A: seguir mesmo assim com os pontos abertos], [B: mudar a spec ou o plano], [C: parar a entrega]. O que prefere?
+> A revisão externa já deu [N] voltas e ainda não foi aprovada; fiz as [N - 1] rodadas de correção que o limite permite. Para não ficar em círculo, preciso que você decida: [A: seguir mesmo assim com os pontos abertos], [B: mudar a spec ou o plano], [C: parar a entrega]. O que prefere?
 
 If the human chooses A, record it in `progresso.md`, under `Decisões registradas`, as one line that names `saída 3` and the verdict file of the round (date, `saída 3`, `veredito-NN`, open findings, who decided); `baco merge-check` reads that line and names it in its `verdict` detail, but never treats it as a merge without the person: under `delivery.integration_merge: auto` the `verdict` condition is not ok, and the `acceptance` condition keeps `merge.verdict_not_approved`. Delivery may then start without an `aprovado` verdict ([delivery.md](delivery.md), section 1), and the resulting `merge.verdict_not_approved` is still decided per blocker, as in the `acceptance-report` case below.
 
