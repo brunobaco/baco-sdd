@@ -262,6 +262,25 @@ test('harness-run wait: a denial is resumed by the engine with the resume messag
   assert.equal(w.data.finished[0].resumes, 1);
 });
 
+test('harness-run --verify denial: an expected denial is never resumed, and the answer says the refusal was the expected result', async () => {
+  resetCalls();
+  const dir = await project();
+  const r = await baco(dir, reader(['--prompt', 'Leia NEGA', '--verify', 'denial']));
+  assert.equal(r.code, 0, r.text);
+  const w = await wait(dir);
+  assert.equal(calls().length, 1, 'no resume of the denied action');
+  const f = w.data.finished[0];
+  assert.equal(f.outcome, 'denied');
+  assert.equal(f.resumes, 0);
+  assert.equal(f.verify, true);
+  const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
+  assert.doesNotMatch(text.text, /retomadas/);
+  // A value other than "denial" is a usage error, and nothing is called.
+  resetCalls();
+  assert.equal((await baco(dir, reader(['--verify', 'sim']))).code, 64);
+  assert.deepEqual(calls(), []);
+});
+
 test('harness-run wait in the Ratoeira: after two resumes a third denial fails, and its one conversation is listed to conclude', async () => {
   resetCalls();
   const dir = await project();

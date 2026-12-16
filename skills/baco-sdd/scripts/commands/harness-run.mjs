@@ -17,7 +17,7 @@ import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
-export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--verify denial] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
 
 // A call to another AI tool has two steps, combined by --wait: `start` (the account, the task
 // folder, the read rules, the call in the background) and `wait` (the answer, a resume, the next
@@ -179,7 +179,7 @@ const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
 
 // ---- start ----
 
-const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note'];
+const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note', 'verify'];
 const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
 async function startOne(c, ctx, root) {
@@ -187,6 +187,8 @@ async function startOne(c, ctx, root) {
   const v = Object.fromEntries(CALL_KEYS.map((k) => [k, c[k] === undefined ? undefined : str(c[k])]));
   for (const k of CALL_KEYS) if (c[k] !== undefined && v[k] === null) return usageError();
   if (!v.harness || !NAME.test(v.harness) || !v.agent || !NAME.test(v.agent) || !v.model || !v.prompt || !v.answer) return usageError();
+  // `--verify denial`: a verification whose expected result is the tool's denial; never resumed.
+  if (v.verify !== undefined && v.verify !== 'denial') return usageError();
   if (v.effort && !Object.hasOwn(EFFORT, v.effort)) return { code: 64, messages: [{ key: 'account.invalid_effort', params: { harness: v.harness } }] };
   if (v.ent && (!ENT_ID.test(v.ent) || !v.phase || !v.effort)) return usageError();
   if (!v.ent && (v.phase || v.note)) return usageError();
@@ -258,6 +260,7 @@ async function startOne(c, ctx, root) {
     harness: v.harness, tool, bin, mode: implementer ? 'implementer' : 'reader', agent: v.agent, model: v.model, effort: v.effort ?? null,
     prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
+    verify: v.verify === 'denial',
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });
@@ -423,7 +426,7 @@ async function settle(st, ctx) {
   const login = failure === 'login';
 
   // A denial before any answer: resume the same conversation, at most twice; it is not concluded.
-  if (outcome === 'denied' && st.resumes < MAX_RESUMES && conversation) {
+  if (outcome === 'denied' && !st.verify && st.resumes < MAX_RESUMES && conversation) {
     st.resumes += 1;
     st.conversation = conversation;
     st.currentPrompt = RESUME_PROMPT[st.mode];
@@ -488,7 +491,7 @@ async function settle(st, ctx) {
   const result = {
     id: st.id, harness: st.harness, tool: st.tool, agent: st.agent, model: st.model, mode: st.mode, account: st.account, outcome,
     answer: st.answer, resumes: st.resumes, tokens: st.usage.tokens, turns: st.usage.turns, seconds: st.usage.seconds,
-    failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
+    verify: Boolean(st.verify), failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
   };
   return { final: true, result, events: notes };
 }
@@ -500,6 +503,7 @@ function finishedMessages(f) {
   if (f.outcome === 'written' && f.tokens === null) out.push({ key: 'hrun.written_plain', params: { ...base, answer: f.answer } });
   else if (f.outcome === 'written') out.push({ key: 'hrun.written', params: { ...base, answer: f.answer, tokens: f.tokens, turns: f.turns ?? '?', seconds: f.seconds ?? '?' } });
   else if (f.lost) out.push({ key: 'hrun.lost', params: base });
+  else if (f.outcome === 'denied' && f.verify) out.push({ key: 'hrun.denied_verify', params: base });
   else if (f.outcome === 'denied') out.push({ key: 'hrun.denied_final', params: { ...base, max: MAX_RESUMES } });
   else if (f.outcome === 'empty') out.push({ key: 'hrun.empty', params: base });
   else out.push({ key: 'hrun.failed', params: { ...base, error: f.error ? `: ${f.error}` : '' } });
