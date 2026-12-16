@@ -71,6 +71,14 @@ async function mergeCheck(env) {
   }
 }
 
+test('enxuto: uncommitted patterns cannot turn code into tests', async () => {
+  const env = await setup(LEAN, { 'src/app.js': 'production\n' });
+  writeFileSync(join(env.dir, '.baco/config.yaml'), LEAN + 'tests:\n  patterns: ["**/*"]\n');
+  const r = testOnlyChange({ from: env.code, head: env.tip, root: env.dir, config: loadConfig(env.dir) });
+  assert.equal(r.reason, 'not_tests');
+  assert.equal((await mergeCheck(env))('verdict').reason, 'stale');
+});
+
 test('enxuto: a new test after the approved verdict keeps it current in merge-check and in the acceptance', async () => {
   const env = await setup(LEAN, { 'src/extra.test.js': "import test from 'node:test';\ntest('borda', () => {});\n" });
   const cond = await mergeCheck(env);

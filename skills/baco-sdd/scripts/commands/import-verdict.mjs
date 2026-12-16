@@ -39,12 +39,14 @@ function fixFields(entId, name, finding, config) {
 }
 
 // The header lines of a finding task (`tarefas/FIX-NN.md`, or an `INT-NN.md`/`CI-NN.md` the conductor
-// wrote with the same lines): { id, severity, location, text, cite, origin }, severity null when the file has no
+// wrote with the same lines): { id, severity, location, text, cite, origin, branch }, severity null when the file has no
 // valid `Gravidade` line; null when the file does not exist.
 export function readFindingTask(tasksDir, id) {
   const file = join(tasksDir, `${id}.md`);
   if (!existsSync(file)) return null;
-  const lines = readText(file).split('\n');
+  const body = readText(file);
+  const lines = body.split('\n');
+  const branch = /^\|\s*Branch\s*\|\s*`?(baco\/ENT-\d{3}-(?:FIX|INT)-\d+)/m.exec(body)?.[1];
   const field = (name) => {
     const line = lines.find((l) => fold(l).replace(/[*_`]/g, '').trim().startsWith(`- ${name}:`));
     return line ? line.replace(/^[^:]*:\s*/, '').replace(/^[*_`\s]+|[*_`\s]+$/g, '').trim() : null;
@@ -52,7 +54,7 @@ export function readFindingTask(tasksDir, id) {
   const sev = fold(field('gravidade') ?? '');
   const severity = sev.startsWith('critic') ? 'crítico' : sev.startsWith('importante') ? 'importante' : sev.startsWith('sugest') ? 'sugestão' : null;
   const location = field('local');
-  return { id, severity, location: location && location !== '—' && location !== '-' ? location : null,
+  return { id, branch, severity, location: location && location !== '—' && location !== '-' ? location : null,
     text: field('descricao') ?? id, cite: field('cita'), origin: field('origem') };
 }
 

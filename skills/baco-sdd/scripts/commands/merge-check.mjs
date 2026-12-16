@@ -157,7 +157,7 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   for (const [ref, label] of refs) {
     if (!isAncestor(ref, tip, root)) return { reason: 'target_moved', params: { ref: label, branch } };
   }
-  // Re-runs are recorded only on the stamp's head (run-tests), so each one came after the battery.
+  // Filtered failures can also be recorded against an extended battery.
   const reruns = (Array.isArray(s.reruns) ? s.reruns : []).filter((r) => r && typeof r === 'object');
   const flaky = [];
   const unproven = [];
@@ -167,11 +167,17 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
     const failures = (Array.isArray(l.failures) ? l.failures : []).filter((f) => f && typeof f === 'object');
     // A failed layer that listed no failing test cannot be proven by a re-run of some tests.
     if (!failures.length) { unproven.push(l.layer); continue; }
-    const own = reruns.filter((r) => r.layer === l.layer).map(rerunNames);
+    const own = reruns.filter((r) => r.layer === l.layer).map(r => ({ ...rerunNames(r), at: Date.parse(r.at) }));
     for (const f of failures) {
-      if (typeof f.name === 'string' && resolved.has(`${l.layer}\0${f.name}`)) continue;
       const label = `${f.name ?? '-'} (${f.file ?? l.layer})`;
       const named = typeof f.name === 'string' && f.name !== '';
+      const proof = named && resolved.get(`${l.layer}\0${f.name}\0${f.file ?? ''}`);
+      if (proof) {
+        const at = Date.parse(proof.at);
+        // Only a failure known to predate the fix is superseded.
+        if (own.some(r => r.failed.has(f.name) && !(r.at < at))) again.push(label);
+        continue;
+      }
       // Flaky only when FLAKY_PASSES re-runs of the layer show that same test name passing and none
       // shows it failing; failing again is a real failure.
       if (named && own.some((r) => r.failed.has(f.name))) again.push(label);

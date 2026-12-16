@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { currentBranch, diffQuiet, git, revParse, worktrees } from '../lib/git.mjs';
 import { deliveryDir, ENT_ID, numberedFiles } from '../lib/delivery.mjs';
@@ -76,10 +77,16 @@ export async function run(args, ctx) {
   ]);
   const changed = dirty.delete(report);
   if (dirty.size) return failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] });
-  if (changed) data.reportCommit = commitFiles(folder, [report], 'docs(' + task + '): record task review');
-  else {
+  const code = ['.', ':(exclude)' + relative(folder, dir) + '/**'];
+  if (changed) {
+    const lastCode = git(['log', '-1', '--format=%ct', '--', ...code], folder);
+    if (Number(lastCode) * 1000 > statSync(join(folder, report)).mtimeMs) {
+      return failure(4, 'close.approval', { task, report }, data);
+    }
+    data.reportCommit = commitFiles(folder, [report], 'docs(' + task + '): record task review');
+  } else {
     const reviewed = git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
-    if (!reviewed || !diffQuiet(reviewed, 'HEAD', ['.', ':(exclude)' + relative(folder, dir) + '/**'], folder)) {
+    if (!reviewed || !diffQuiet(reviewed, 'HEAD', code, folder)) {
       return failure(4, 'close.approval', { task, report }, data);
     }
   }

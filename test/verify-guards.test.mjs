@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { cpSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { makeTempDirSync } from './helpers/tmpdir.mjs';
+import { run as verify } from '../skills/baco-sdd/scripts/commands/verify-guards.mjs';
+import { t as message } from '../skills/baco-sdd/scripts/lib/messages.mjs';
 import { tmpdir } from 'node:os';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 
@@ -16,6 +21,28 @@ const run = async (args) => {
   return { code, ...c.out };
 };
 const scratches = () => readdirSync(tmpdir()).filter((n) => n.startsWith('baco-verify-'));
+
+test('verify-guards isolates scratch git and all three hosts from inherited Git settings', async t => {
+  const file = join(makeTempDirSync('guard-', t), 'sentinel');
+  writeFileSync(file, 'untouched');
+  const saved = process.env;
+  try {
+    process.env = { ...saved, GIT_DIR: file, GIT_WORK_TREE: file, GIT_INDEX_FILE: file, GIT_CONFIG_COUNT: 'invalid' };
+    const result = await verify({ _: [] }, {});
+    assert.equal(result.code, 0);
+  } finally { process.env = saved; }
+});
+
+test('verify-guards reports a skill-only install without hooks in both languages', async t => {
+  const scripts = join(makeTempDirSync('skill-', t), 'skills/baco-sdd/scripts');
+  cpSync(new URL('../skills/baco-sdd/scripts', import.meta.url), scripts, { recursive: true });
+  const mod = await import(pathToFileURL(join(scripts, 'commands/verify-guards.mjs')));
+  const r = await mod.run({ _: [] }, {});
+  assert.equal(r.code, 2);
+  assert.equal(r.data.total, 0);
+  assert.match(message('pt-BR', r.messages[0].key), /sem ganchos do BACO/);
+  assert.match(message('en', r.messages[0].key), /no BACO hooks/);
+});
 
 test('verify-guards: every fixed case ends as expected, in the three hosts, and exits 0', async () => {
   const before = scratches();

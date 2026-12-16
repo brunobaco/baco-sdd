@@ -3,8 +3,8 @@ import { join, resolve, dirname, basename, relative, isAbsolute } from 'node:pat
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { deliveryDir, readPlanHeader, nextNumber, latestVerdict, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
-import { git, diffPatch, diffQuiet, revParse } from '../lib/git.mjs';
+import { deliveryDir, readPlanHeader, nextNumber, latestVerdict, readVerdict, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
+import { git, diffPatch, diffQuiet, isAncestor, refExists, revParse } from '../lib/git.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { junitFiles } from './trace.mjs';
@@ -14,7 +14,7 @@ import { parseJUnit, mergeReportCases } from '../lib/junit.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { t } from '../lib/messages.mjs';
 import { reviewMode } from '../lib/config.mjs';
-import { VERDICT_IMPACT_MARKER, alwaysFocus, reviewMarker } from '../lib/verdict.mjs';
+import { VERDICT_IMPACT_MARKER, alwaysFocus, readReviewMarker, reviewMarker } from '../lib/verdict.mjs';
 
 export const usage = 'baco build-handoff <ENT-NNN> [--mode pacote|repositorio|pr] [--dest <dir>] [--pr <url|number>] [--qa <path>]... [--trace <file.json>]... [--junit <file.xml>]... [--adr <path>]... [--check <FIX-NN|INT-NN|CI-NN>]... [--json] [--cwd <dir>]';
 
@@ -27,18 +27,34 @@ const LEAN_PROMPT_FILE = template('prompt-revisor-enxuto.md');
 const CONFERENCE_PROMPT_FILE = template('prompt-conferencia.md');
 const CHECK_ID = /^(?:FIX|INT|CI)-\d+$/;
 
-// Mode enxuto. The findings a conferência checks: the FIX tasks the latest verdict created (their
-// `Origem` names it), then each `--check` (the internal review's INT tasks, a CI fix), in that order,
-// once each. { checks: [{ id, severity, location, text }] } or { error: id } for one that does not
-// exist or has no valid `Gravidade` line.
-function conferenceChecks(dir, revDir, extra) {
-  const files = numberedFiles(revDir, 'veredito');
-  const latest = files.length ? files[files.length - 1].name.replace(/\.md$/, '') : null;
+// Include all parts since the full round. Only an answered conference retires
+// the fixes it listed. Regenerating an unanswered handoff keeps the same checks.
+function conferenceChecks(dir, revDir, extra, root, ent, answered) {
+  const handoffs = numberedFiles(revDir, 'handoff');
+  const origins = new Map(numberedFiles(revDir, 'veredito').map(({ name }) =>
+    [name.slice(0, -3), readVerdict(join(revDir, name))?.handoff]));
+  const replies = new Set(origins.values());
+  const checked = new Set();
+  const rounds = new Map(handoffs.map(f => [f.name, f.num]));
+  let full;
+  if (rounds.has(answered)) {
+    for (const { name, num } of handoffs.reverse()) {
+      if (num > rounds.get(answered)) continue;
+      const marker = readReviewMarker(readText(join(revDir, name)));
+      if (!marker?.conference) { full = num; break; }
+      if (replies.has(name)) for (const id of marker.checks) checked.add(id);
+    }
+  }
   const tasksDir = join(dir, 'tarefas');
-  const fromVerdict = latest && existsSync(tasksDir)
-    ? numberedFiles(tasksDir, 'FIX').map((f) => f.name.replace(/\.md$/, ''))
-      .filter((id) => new RegExp(`^- \\*\\*Origem:\\*\\* ${latest},`, 'm').test(readText(join(tasksDir, `${id}.md`))))
-    : [];
+  const delivery = 'refs/heads/baco/' + ent;
+  const fromVerdict = numberedFiles(tasksDir, 'FIX').map(f => f.name.slice(0, -3)).filter(id => {
+    const task = readFindingTask(tasksDir, id);
+    const handoff = origins.get(task.origin?.split(',')[0]);
+    if (full !== undefined && rounds.has(handoff)) return rounds.get(handoff) >= full && !checked.has(id);
+    // Older records may lack a handoff. A grouped fix can share another task's branch.
+    const branch = task.branch ? 'refs/heads/' + task.branch : delivery + '-' + id;
+    return !refExists(branch, root) || !refExists(delivery, root) || !isAncestor(branch, delivery, root);
+  });
   const checks = [];
   for (const id of [...new Set([...fromVerdict, ...extra])]) {
     const task = CHECK_ID.test(id) ? readFindingTask(tasksDir, id) : null;
@@ -258,7 +274,7 @@ export async function run(args, ctx) {
   const conference = lean && Boolean(reviewed);
   let checks = [];
   if (conference) {
-    const found = conferenceChecks(dir, revDir, extraChecks.map((c) => c.trim().toUpperCase()));
+    const found = conferenceChecks(dir, revDir, extraChecks.map((c) => c.trim().toUpperCase()), ctx.root, entId, reviewed.handoff);
     if (found.error) return { code: 64, data: {}, messages: [{ key: 'handoff.lean.bad_check', params: { id: found.error } }] };
     checks = found.checks;
   }

@@ -60,13 +60,13 @@ tests:
   full_paths: [src/auth/**, src/permissoes/**, src/tenant.ts]
 ```
 
-Contract of a `tests.affected.<layer>` command (run with `sh -c` at the repo root, like the other layers, with `.baco/local.env` loaded and the layer's queue and database locks):
+Contract of a `tests.affected.<layer>` command (run with `sh -c` at the repo root, like the other layers, with `.baco/local.env` loaded and the layer's queue and database locks). Affected layers run serially even with `tests.parallel` because commands may share top-level XML files.
 
-1. Arguments: the engine appends, shell-quoted, the changed code files (repo-relative, the same rule as the stamp: everything except `<docs_root>/entregas/**` and Markdown under `docs_root`) and then the files of the tests of this layer that failed in the full battery, as their JUnit `file` attribute says.
+1. Arguments: the engine appends, shell-quoted, the changed code files (repo-relative, the same rule as the stamp: everything except `<docs_root>/entregas/**` and Markdown under `docs_root`) and then the files of the tests of this layer that failed in the full battery, when JUnit identifies the file through `file` or a path in `classname`.
 2. Environment: `BACO_AFFECTED_BASE` (the commit already proven), `BACO_AFFECTED_HEAD` (the commit being proven), `BACO_AFFECTED_FILES` (the changed files, one per line), `BACO_AFFECTED_FAILED` (the failed test files of this layer, one per line) and `BACO_JUNIT_DIR`.
 3. It runs the layer's whole browser and profile set, the same as `tests.<layer>`, never the quick form: the extension stands in for the full battery.
 4. It writes its JUnit XML into `$BACO_JUNIT_DIR`, even when no test is related (an empty suite is fine: use `--passWithNoTests`, `--pass-with-no-tests` or the runner's equivalent so that case exits 0). A report written straight into `tests.junit_dir` is moved by the engine, and the complete reports are put back byte for byte.
-5. It must run every test of the arguments that failed in the battery: the engine refuses the extension when one of those tests is not in the report as passed, when anything fails, when a test that passed before is now skipped, or when no report was written.
+5. It must show every battery failure passing by name and file (`classname` can supply the file), or by name alone when the battery recorded no file. In particular, the engine refuses the extension when one of those tests is not in the report as passed, when anything fails, when a test that passed before is now skipped, or when no report was written.
 
 Examples (verify against the project's tool and version, and run once by hand to confirm a test file given as argument runs):
 - Vitest: `vitest related --run <files>` runs the tests that import the files, through static imports only; a test file given runs itself.
