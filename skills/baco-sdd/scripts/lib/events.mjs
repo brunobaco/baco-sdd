@@ -83,6 +83,8 @@ export function describeEvent(name, args, ctx, result) {
   const fromBranch = deliveryOfBranch(ctx?.branch);
   const ev = (ent, task, detail) => (ent ? { ent, task: task ?? null, kind: name, code, detail } : null);
   switch (name) {
+    case 'task-close':
+      return ev(args.flags.ent, args._[0], { merged: Boolean(data.merge), removed: data.removed === true });
     case 'run-tests': {
       if (data.smoke) return ev(fromBranch?.ent, fromBranch?.task, { layers: 'smoke', failures: code === 0 ? 0 : 1 });
       const runs = Array.isArray(data.runs) ? data.runs : [];

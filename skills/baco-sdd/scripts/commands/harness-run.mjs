@@ -4,6 +4,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
+import { prepareCodex, restoreCodex, strictCodex } from '../lib/codex-task.mjs';
 import { harnessTool } from '../lib/config.mjs';
 import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
 import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
@@ -83,20 +84,6 @@ export function findBinary(names, env) {
     }
   }
   return null;
-}
-
-// True when the folder's .codex/ holds exactly rules/baco.rules, byte for byte the skill's template.
-function codexFolderOk(folder) {
-  const dir = join(folder, '.codex');
-  try {
-    const top = readdirSync(dir);
-    if (top.length !== 1 || top[0] !== 'rules') return false;
-    const rules = readdirSync(join(dir, 'rules'));
-    if (rules.length !== 1 || rules[0] !== 'baco.rules') return false;
-    return readFileSync(join(dir, 'rules', 'baco.rules')).equals(readFileSync(CODEX_RULES));
-  } catch {
-    return false;
-  }
 }
 
 const stateFile = (st) => join(st.dir, `${st.id}.json`);
@@ -212,8 +199,6 @@ async function startOne(c, ctx, root) {
 
   const folder = implementer ? resolve(ctx.cwd, v.task) : resolve(ctx.cwd, v.folder ?? '.');
   if (!existsSync(folder)) return refuse('hrun.no_folder', { folder });
-  // Codex loads anything in the task's .codex/: only BACO's rules, as the template has them.
-  if (implementer && tool === 'codex' && !codexFolderOk(folder)) return refuse('hrun.codex_folder', { folder: join(folder, '.codex'), template: CODEX_RULES });
   // A prompt that asks for a command or a read the call's rules deny: refused for every tool (the
   // same brief may go to the role's reserve), before anything is picked or prepared.
   const problems = promptProblems(v.prompt, { mode: implementer ? 'implementer' : 'reader', folder, home: env.HOME ?? null, allow: [BACO] });
@@ -283,7 +268,17 @@ async function startOne(c, ctx, root) {
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });
-  launch(st);
+  if (implementer && tool === 'codex') {
+    if (listStates(st.dir).some(s => s.folder === folder && s.codexBefore && s.status === 'running')) {
+      return refuse('hrun.codex_busy', { folder });
+    }
+    st.codexBefore = prepareCodex(root, folder);
+    if (!st.codexBefore) return refuse('hrun.codex_folder', { folder: join(folder, '.codex'), template: CODEX_RULES });
+  }
+  try { launch(st); } catch (e) {
+    if (st.codexBefore) restoreCodex(st);
+    throw e;
+  }
   const effective = { model: st.model, effort: effort.effective };
   const plannedText = planned ? [planned.model, planned.effort].filter(Boolean).join(', ') : null;
   const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid, effective, planned };
@@ -494,7 +489,7 @@ async function settle(st, ctx) {
 
   // Out of quota or logged out on a known account: the same call, brief unchanged, on the next one.
   let allSpent = false;
-  if ((quota || login) && outcome !== 'written' && st.account) {
+  if ((quota || login) && outcome !== 'written' && st.account && (!st.codexBefore || strictCodex(st))) {
     // Even a failed ledger write or a mark expiring mid-call must not start a retry loop.
     st.tried = [...(st.tried ?? []), st.account];
     let next;
@@ -521,7 +516,11 @@ async function settle(st, ctx) {
   }
 
   queueClose(st, chatOf(conversation));
-  let cleaned = null;
+  let cleaned = st.codexBefore ? restoreCodex(st) : null;
+  if (cleaned === false) {
+    outcome = 'failed';
+    notes.push({ key: 'hrun.codex_changed', params: { folder: st.folder } });
+  }
   if (st.mode === 'implementer' && st.tool === 'antigravity') {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
@@ -568,8 +567,8 @@ function finishedMessages(f) {
   if (f.failure === 'model' || f.failure === 'effort') out.push({ key: `account.invalid_${f.failure}`, params: base });
   if (f.allSpent) out.push({ key: 'hrun.all_spent', params: { harness: f.harness } });
   if (f.login) out.push({ key: 'hrun.login', params: { harness: f.harness, account: f.account } });
-  if (f.cleaned) out.push({ key: 'hrun.cleaned', params: { folder: f.folder } });
-  if (f.cleaned === false) out.push({ key: 'hrun.not_cleaned', params: { folder: f.folder } });
+  if (f.tool === 'antigravity' && f.cleaned) out.push({ key: 'hrun.cleaned', params: { folder: f.folder } });
+  if (f.tool === 'antigravity' && f.cleaned === false) out.push({ key: 'hrun.not_cleaned', params: { folder: f.folder } });
   if (f.costRecorded) out.push({ key: 'hrun.cost', params: { id: f.id } });
   return out;
 }

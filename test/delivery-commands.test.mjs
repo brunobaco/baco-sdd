@@ -1,0 +1,300 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { main } from '../skills/baco-sdd/scripts/baco.mjs';
+import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { makeRepo, commit } from './helpers/tmprepo.mjs';
+import { trackTempDir } from './helpers/tmpdir.mjs';
+
+const dir = 'docs/entregas/ENT-001-x';
+const rev = dir + '/revisao';
+const tasks = dir + '/tarefas';
+const report = rev + '/T-001-revisao-01.md';
+const approved = 'Veredito: aprovado\n';
+const read = (root, file) => readFileSync(join(root, file), 'utf8');
+function write(root, file, body) {
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), body);
+}
+
+async function cli(root, ...args) {
+  let out = '', err = '';
+  const code = await main([...args, '--cwd', root, '--json'], {
+    stdout: { write: s => { out += s; } }, stderr: { write: s => { err += s; } },
+  });
+  return { code, data: out ? JSON.parse(out) : {}, err };
+}
+
+async function project(t, config = 'review:\n  mode: enxuto\n') {
+  const root = await makeRepo({ '.gitignore': '.worktrees/\n.baco/logs/\n.baco/junit/\n', '.baco/config.yaml': config, 'a.js': 'initial' }, t);
+  git(['switch', '-q', '-c', 'baco/ENT-001'], root);
+  commit(root, {
+    [dir + '/plano.md']: '**Specs:** docs/specs/spec-a.md@1, docs/specs/spec-b.md@1\n**Base:** ' + revParse('HEAD', root) + '\n**Revisão externa:** PR por agente\n' +
+      '| Papel | Nível | Harness | Modelo e esforço |\n|---|---|---|---|\n| revisor final | forte | claude-code | modelo-a, alto |\n| revisor do PR | forte | codex | modelo-b, medium |\n',
+    'docs/specs/spec-a.md': '- **CA-001 | A:** a\n', 'docs/specs/spec-b.md': '- **CA-002 | B:** b\n',
+    'docs/qa/cenarios-qa-spec-a.md': '', 'docs/qa/cenarios-qa-spec-b.md': '',
+  }, 'plan');
+  return root;
+}
+
+async function task(t, fail = false) {
+  const root = await project(t, 'tests:\n  unit: exit 7\n  e2e: exit 8\ntests_quick:\n  unit: "mkdir -p .baco/junit && cp result.xml .baco/junit/u.xml' + (fail ? ' && exit 1' : '') + '"\n');
+  const wt = join(root, '.worktrees', 'task');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wt], root);
+  commit(wt, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum">' + (fail ? '<failure message="bad"/>' : '') + '</testcase></testsuite>' }, 'code');
+  write(wt, report, approved);
+  return { root, wt, close: () => cli(root, 'task-close', 'T-001', '--ent', 'ENT-001') };
+}
+
+test('task-close commits only the review, creates a merge commit, cleans stubs, runs quick layers and logs', async t => {
+  const { root, wt, close } = await task(t);
+  write(wt, '.bashrc', '');
+  const r = await close();
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(['diff', '--name-only', 'HEAD^2^', 'HEAD^2'], root), report);
+  assert.match(git(['log', '-1', '--format=%s'], root), /Merge branch 'baco\/ENT-001-T-001'/);
+  assert.equal(existsSync(wt), false);
+  assert.deepEqual(r.data.runs.map(x => [x.layer, x.quick]), [['unit', true]]);
+  assert.match(read(root, '.baco/logs/eventos-ENT-001.jsonl'), /task-close/);
+});
+
+test('task-close refuses an uncommitted task file and does not touch the main checkout on another branch', async t => {
+  const { root, wt, close } = await task(t);
+  const tip = revParse('HEAD', wt);
+  git(['switch', 'main'], root);
+  assert.equal((await close()).code, 65);
+  git(['switch', 'baco/ENT-001'], root);
+  write(wt, 'new.js', 'uncommitted');
+  assert.equal((await close()).code, 5);
+  assert.equal(revParse('HEAD', wt), tip);
+});
+
+test('task-close rejects the latest non-approval, dirty code and committed Codex rules before merging', async t => {
+  const { root, wt, close } = await task(t);
+  const head = revParse('HEAD', root);
+  const last = rev + '/T-001-revisao-100.md';
+  write(wt, last, 'Veredito: ajustes\n## Achados\n- [crítico] falha\n');
+  assert.equal((await close()).code, 4);
+  commit(wt, { [last]: approved }, 'review');
+  write(wt, 'other file', 'changes');
+  git(['add', 'other file'], wt);
+  assert.equal((await close()).code, 5);
+  commit(wt, { '.codex/rules/baco.rules': 'task' }, 'rules');
+  assert.equal((await close()).code, 6);
+  assert.equal(revParse('HEAD', root), head);
+  assert.ok(existsSync(wt));
+});
+
+test('task-close refuses stale approvals and a dirty main checkout, accepts a committed current review', async t => {
+  const { root, wt, close } = await task(t);
+  commit(wt, {}, 'review');
+  commit(wt, { 'b.js': 'later' }, 'later code');
+  assert.equal((await close()).code, 4);
+  commit(wt, { [rev + '/T-001-revisao-02.md']: approved }, 'review again');
+  write(root, 'unrelated.js', 'outside');
+  assert.equal((await close()).code, 5);
+  commit(root, {}, 'other task');
+  assert.equal((await close()).code, 0);
+});
+
+test('task-close aborts a conflict, keeping both branches and reporting files', async t => {
+  const { root, wt, close } = await task(t);
+  const head = commit(root, { 'a.js': 'sibling' }, 'other');
+  const r = await close();
+  assert.equal(r.code, 7, r.err);
+  assert.deepEqual(r.data.conflicts, ['a.js']);
+  assert.equal(revParse('HEAD', root), head);
+  assert.equal(git(['status', '--porcelain'], root), '');
+  assert.ok(existsSync(wt));
+});
+
+test('task-close keeps the merge and reports the failing test', async t => {
+  const { root, close } = await task(t, true);
+  const r = await close();
+  assert.equal(r.code, 9, r.err);
+  assert.equal(r.data.runs[0].failures[0].name, 'sum');
+  assert.equal(read(root, 'a.js'), 'task');
+});
+
+test('task-close reports a broken tests config after merge with the same tests-stage exit', async t => {
+  const { wt, close } = await task(t);
+  commit(wt, { '.baco/config.yaml': 'tests:\n\tunit: broken\n' }, 'broken config');
+  const r = await close();
+  assert.equal(r.code, 9, r.err);
+  assert.ok(r.data.merge);
+  assert.equal(r.data.removed, true);
+});
+
+const final = rev + '/revisao-final-01.md';
+const findings = 'Veredito: ajustes\n## Achados\n';
+test('fix-wave groups by file and criterion transitively, deduplicates, classifies and applies once', async t => {
+  const root = await project(t);
+  const h = await cli(root, 'build-handoff', 'ENT-001', '--mode', 'pr');
+  commit(root, {}, 'handoff');
+  writeFileSync(h.data.answer, findings +
+    '- [importante] [impacto: prova] [cita: CA-001] a.js:1 - first\n' +
+    '- [importante] [impacto: prova] [cita: CA-002] a.js:2 - second\n' +
+    '- [crítico] [cita: CA-002] b.js:2 - third\n## O que foi conferido\nA e B\n');
+  assert.equal((await cli(root, 'import-pr-verdict', 'ENT-001')).code, 0);
+  write(root, final, findings + '- [crítico] a.js:1 - repeated\n- [importante] [cita: CA-001] c.js:8 - repeated criterion\n- [crítico] d.js:3 - other\n- [importante] [cita: CA-099] e.js:4 - outside\n');
+  const wave = (...args) => cli(root, 'fix-wave', 'ENT-001', '--final', final, ...args);
+  const before = git(['status', '--porcelain'], root);
+  const r = await wave();
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(['status', '--porcelain'], root), before);
+  assert.deepEqual(r.data.groups.map(x => x.ids), [['FIX-01', 'FIX-02', 'FIX-03'], ['INT-01']]);
+  assert.equal(r.data.groups[0].class, 'arriscada');
+  assert.equal(r.data.pending[0].reason, 'unknown_criterion');
+  for (let i = 0; i < 2; i++) {
+    const applied = await wave('--apply');
+    assert.equal(applied.code, 0, applied.err);
+    assert.deepEqual(applied.data.groups, r.data.groups);
+  }
+  assert.equal(read(root, tasks + '/FIX-01.md').match(/Também apontado por:/g).length, 2);
+  assert.match(read(root, tasks + '/INT-01.md'), /Origem:\*\* revisão final 01, achado 3/);
+  assert.equal(existsSync(join(root, tasks, 'INT-02.md')), false);
+  for (const g of r.data.groups) {
+    const folder = join(root, g.worktree);
+    assert.equal(git(['branch', '--show-current'], folder), g.branch);
+    for (const file of g.files) assert.equal(read(folder, file), read(root, file));
+  }
+});
+
+test('fix-wave keeps separate final reports, ignores old FIX tasks and groups a bridge without changing order', async t => {
+  const root = await project(t);
+  const a = rev + '/revisao-final-02-back-end.md', b = rev + '/revisao-final-02-front-end.md';
+  write(root, a, findings + '- [crítico] a.js:2 - first\n');
+  write(root, b, findings + '- [crítico] b.js:3 - second\n- [crítico] a.js:4,b.js:6 - bridge\n');
+  write(root, rev + '/veredito-02.md', approved);
+  write(root, tasks + '/FIX-01.md', '- **Origem:** veredito-01, achado 1\n- **Gravidade:** crítico\n');
+  const r = await cli(root, 'fix-wave', 'ENT-001', '--final', a, '--final', b, '--apply');
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.data.groups.map(g => g.ids), [['INT-01', 'INT-02', 'INT-03']]);
+  assert.equal(read(root, dir + '/plano.md'), git(['show', 'HEAD:' + dir + '/plano.md'], root) + '\n');
+  const g = r.data.groups[0];
+  commit(root, {}, 'review records');
+  commit(join(root, g.worktree), { 'a.js': 'changed' }, 'fix');
+  git(['merge', '--no-ff', '--no-edit', g.branch], root);
+  git(['worktree', 'remove', g.worktree], root);
+  assert.deepEqual((await cli(root, 'fix-wave', 'ENT-001')).data.groups, []);
+});
+
+test('fix-wave refuses a symlinked worktree parent before writing', async t => {
+  const root = await project(t);
+  write(root, final, findings + '- [crítico] d.js:3 - other\n');
+  symlinkSync('docs', join(root, '.worktrees'));
+  assert.notEqual((await cli(root, 'fix-wave', 'ENT-001', '--final', final, '--apply')).code, 0);
+  assert.equal(existsSync(join(root, tasks, 'INT-01.md')), false);
+});
+
+test('fix-wave does not reopen an INT merged under a previous FIX, or overwrite a resumed checkout', async t => {
+  const root = await project(t);
+  write(root, rev + '/veredito-01.md', approved);
+  write(root, tasks + '/FIX-01.md', '- **Origem:** veredito-01, achado 1\n- **Gravidade:** importante\n- **Local:** src/a.js:3\n');
+  write(root, final, findings + '- [crítico] src/a.js:5 - second\n');
+  const wave = () => cli(root, 'fix-wave', 'ENT-001', '--final', final, '--apply');
+  const first = await wave();
+  const [g] = first.data.groups;
+  assert.deepEqual(g.ids, ['FIX-01', 'INT-01']);
+  const wt = join(root, g.worktree);
+  write(wt, 'a.js', 'work in progress');
+  assert.equal((await wave()).code, 0);
+  assert.equal(read(wt, 'a.js'), 'work in progress');
+  commit(root, {}, 'records');
+  commit(wt, {}, 'group');
+  git(['merge', '--no-ff', '--no-edit', g.branch], root);
+  git(['worktree', 'remove', g.worktree], root);
+  write(root, rev + '/veredito-02.md', approved);
+  const second = await cli(root, 'fix-wave', 'ENT-001');
+  assert.deepEqual(second.data.groups, []);
+});
+
+test('fix-wave honors mechanical tasks and never writes a partial batch for an invalid report', async t => {
+  const root = await project(t);
+  write(root, tasks + '/INT-03.md', '- **Gravidade:** importante\n- **Local:** src/b.js:7\n| Classe | `mecânica` |\n');
+  write(root, final, findings + '- [crítico] a.js:1 - new\n');
+  write(root, rev + '/bad.md', 'missing verdict');
+  assert.equal((await cli(root, 'fix-wave', 'ENT-001', '--final', final, '--final', rev + '/bad.md', '--apply')).code, 1);
+  assert.equal(existsSync(join(root, tasks, 'INT-04.md')), false);
+  assert.equal((await cli(root, 'fix-wave', 'ENT-001')).data.groups[0].class, 'mecânica');
+});
+
+test('review-round commits only both traces and then handoff, prints reviewer calls and forwards checks', async t => {
+  const root = await project(t);
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  write(root, dir + '/progresso.md', 'leave alone');
+  const r = await cli(root, 'review-round', 'ENT-001');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.data.mode, 'pr');
+  assert.equal(r.data.traces.length, 2);
+  assert.deepEqual(git(['diff', '--name-only', 'HEAD^^', 'HEAD^'], root).split('\n'), r.data.traces);
+  assert.equal(git(['diff', '--name-only', 'HEAD^', 'HEAD'], root), rev + '/handoff-01.md');
+  assert.equal(r.data.calls.length, 2);
+  assert.match(r.data.calls[0], /harness-run start --harness claude-code --agent final-reviewer/);
+  assert.match(r.data.calls[1], /--agent pr-reviewer .*pedido.md/);
+  assert.ok(!existsSync(join(root, '.baco/logs/harness-run')));
+  writeFileSync(r.data.answer, 'Veredito: aprovado\n## O que foi conferido\nA\n');
+  assert.equal((await cli(root, 'import-pr-verdict', 'ENT-001')).code, 0);
+  write(root, tasks + '/INT-01.md', '- **Gravidade:** crítico\n- **Descrição:** check\n');
+  const again = await cli(root, 'review-round', 'ENT-001', '--mode', 'pacote', '--check', 'INT-01');
+  assert.equal(again.code, 0, again.err);
+  assert.deepEqual(again.data.conference, ['INT-01']);
+});
+
+test('review-round respects the plan mode, keeps other staged files out and reads a primary Antigravity assignment', async t => {
+  const root = await project(t);
+  const path = dir + '/plano.md';
+  commit(root, { [path]: read(root, path).replace('PR por agente', 'modo repositório').replace('claude-code | modelo-a, alto', 'antigravity | modelo-high') }, 'mode');
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  write(root, dir + '/progresso.md', 'keep staged');
+  git(['add', dir + '/progresso.md'], root);
+  const r = await cli(root, 'review-round', 'ENT-001');
+  if (r.data.dest) trackTempDir(r.data.dest, t);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.data.mode, 'repositorio');
+  assert.ok(existsSync(r.data.request));
+  assert.match(r.data.calls[0], /--harness antigravity .*--model modelo-high .*--effort high/);
+  assert.equal(git(['diff', '--cached', '--name-only'], root), dir + '/progresso.md');
+});
+
+test('review-round preserves slash model IDs and resolves a harness level in a plan without explicit model', async t => {
+  const root = await project(t, 'harnesses:\n  codex:\n    models: { forte: modelo-b }\n');
+  const path = dir + '/plano.md';
+  commit(root, { [path]: read(root, path).replace('modelo-a, alto', 'family/model-a, alto').replace('modelo-b, medium', 'medium') }, 'models');
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  const r = await cli(root, 'review-round', 'ENT-001');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.data.calls[0], /--model family\/model-a /);
+  assert.match(r.data.calls[1], /--model modelo-b /);
+});
+
+test('review-round distinguishes failed trace, handoff and commit', async t => {
+  const root = await project(t);
+  const head = revParse('HEAD', root);
+  const round = (...args) => cli(root, 'review-round', 'ENT-001', ...args);
+  assert.equal((await round()).code, 1);
+  assert.equal(revParse('HEAD', root), head);
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  write(root, '.gitignore', '.worktrees/\n.baco/logs/\n.baco/junit/\n*.json\n');
+  assert.equal((await round()).code, 5);
+  write(root, '.gitignore', '.worktrees/\n.baco/logs/\n.baco/junit/\n');
+  assert.equal((await round('--check', 'INT-99')).code, 4);
+  assert.equal(existsSync(join(root, rev, 'handoff-01.md')), false);
+});
+
+test('review-round selects the conference level from the planned harness and respects focus', async t => {
+  const root = await project(t, 'review:\n  mode: enxuto\n  focus:\n    always: [login]\nharnesses:\n  codex:\n    models: { forte: modelo-b, medio: modelo-m }\n');
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  const round = (...extra) => cli(root, 'review-round', 'ENT-001', ...extra);
+  const h = await round();
+  writeFileSync(h.data.answer, 'Veredito: aprovado\n## O que foi conferido\nA\n');
+  assert.equal((await cli(root, 'import-pr-verdict', 'ENT-001')).code, 0);
+  const int = tasks + '/INT-01.md';
+  write(root, int, '- **Gravidade:** crítico\n- **Descrição:** check\n');
+  const check = await round('--check', 'INT-01');
+  assert.equal(check.data.calls.length, 1);
+  assert.match(check.data.calls[0], /--model modelo-m /);
+  write(root, int, read(root, int) + '- **Cita:** foco: login\n');
+  assert.match((await round('--check', 'INT-01')).data.calls[0], /--model modelo-b /);
+});
