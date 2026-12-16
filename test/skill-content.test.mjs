@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { join, dirname, relative, basename } from 'node:path';
 import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -65,6 +66,8 @@ test('relative links resolve', () => {
 test('size caps', () => {
   const skill = join(SKILL_ROOT, 'SKILL.md');
   if (existsSync(skill)) {
+    const bytes = Buffer.byteLength(read(skill));
+    assert.ok(bytes < 24_000, `SKILL.md including frontmatter is ${bytes} bytes, expected < 24000`);
     const { data, body } = frontmatter(read(skill));
     assert.ok(lineCount(body) <= 200, `SKILL.md body ${lineCount(body)} lines > 200`);
     assert.ok((data.description ?? '').length <= 1024, 'description > 1024 chars');
@@ -821,6 +824,27 @@ test('PR review: draft PR or local diff, agent verdict straight from its file, p
   assert.ok(!impl.includes('external review question'), 'implementation.md: old stop point gone');
 });
 
+test('Codex separates project rules for the conductor from the external implementer rules', (t) => {
+  const conductor = join(SKILL_ROOT, 'templates/codex/conductor.rules');
+  const worker = join(SKILL_ROOT, 'templates/codex/baco.rules');
+  assert.ok(existsSync(conductor));
+  assert.ok(configureAll().includes('templates/codex/conductor.rules'));
+  if (spawnSync('codex', ['--version']).error?.code === 'ENOENT') return t.skip('Codex CLI unavailable');
+  const check = (rules, ...args) => {
+    const call = spawnSync('codex', ['execpolicy', 'check', '--rules', rules, '--', ...args], { encoding: 'utf8' });
+    assert.equal(call.status, 0, call.stderr);
+    return JSON.parse(call.stdout).decision;
+  };
+  for (const args of [['git', 'commit', '-m', 'sample'], ['git', 'push', 'origin', 'baco/example'], ['gh', 'pr', 'view']]) {
+    assert.equal(check(conductor, ...args), undefined);
+    assert.equal(check(worker, ...args), 'forbidden');
+  }
+  for (const args of [['sudo', 'true'], ['rm', '-rf', 'example'], ['git', 'reset', '--hard'], ['git', 'push', '--force']]) {
+    assert.equal(check(conductor, ...args), 'forbidden');
+  }
+  assert.equal(check(conductor, 'gh', 'pr', 'merge', '1'), undefined);
+});
+
 test('harness sandbox: protegida, rede and livre, the Codex call of each, the command rules and the setup question', () => {
   const amb = read('skills/baco-sdd/references/ambientes.md');
   const conf = configureAll();
@@ -1143,7 +1167,7 @@ test('1.13.0 lean implementation, structural simplifier and concrete-case review
     assert.ok(fin.includes(p), `final-reviewer.md: "${p}" missing`);
   }
   const proto = ref('review-protocol.md');
-  for (const p of ['Quality of findings, tests and shortcuts', 'Concrete case required', 'Callers outside the diff and expected load', 'Cosmetic or fragile tests', '`importante`, never `sugestão`', 'Deliberate shortcuts (`shortcut:`)']) {
+  for (const p of ['Quality of findings, tests and shortcuts', 'Concrete case required', 'Callers outside the diff and expected load', 'Cosmetic or fragile tests', '`[impacto: prova]`', 'When the same claim already has valid proof, a cleanup is optional', '`[impacto: fora]`', 'Deliberate shortcuts (`shortcut:`)']) {
     assert.ok(proto.includes(p), `review-protocol.md: "${p}" missing`);
   }
   for (const role of ['task-reviewer.md', 'final-reviewer.md', 'pr-reviewer.md']) {
@@ -1229,8 +1253,8 @@ test('lean start of the conversation: question 8B per host, written only with th
   assert.ok(conf.includes('Começo da conversa:'), 'configure.md: 8B in the final summary');
   // Codex calls carry the smaller skill catalog, scoped to the call.
   const amb = ref('ambientes.md');
-  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only'), 'ambientes.md: Codex read-only call with the skill cap');
-  assert.ok(amb.includes('codex exec -m <model> -c model_reasoning_effort=<effort> -c skills.max_context_tokens=2500 <sandbox flags>'), 'ambientes.md: Codex implementer call with the skill cap');
+  assert.ok(amb.includes('BACO_ROLE_CALL=1 codex exec -m <model> -c model_reasoning_effort=<high|medium|low> -c skills.max_context_tokens=2500 -s read-only'), 'ambientes.md: Codex read-only call with the skill cap');
+  assert.ok(amb.includes('BACO_ROLE_CALL=1 codex exec -m <model> -c model_reasoning_effort=<effort> -c skills.max_context_tokens=2500 <sandbox flags>'), 'ambientes.md: Codex implementer call with the skill cap');
 });
 
 test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape, Ratoeira window, auto-push note', () => {
@@ -1254,6 +1278,14 @@ test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape
   }
 });
 
+test('planning keeps unrelated backlog out of the next business delivery', () => {
+  for (const name of ['roles/planner.md', 'planning.md']) {
+    assert.match(ref(name), /explicitly selected|explicitly requested/, name);
+    assert.match(ref(name), /maintenance delivery/, name);
+  }
+  assert.doesNotMatch(ref('planning.md'), /it goes to the next delivery/);
+});
+
 test('waiting is one blocking call per wait, never a polling loop, in every host', () => {
   assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, no polling loop'), 'SKILL.md: waiting rule');
   const dispatch = ref('dispatch.md');
@@ -1262,7 +1294,7 @@ test('waiting is one blocking call per wait, never a polling loop, in every host
     'Not `gh run watch` or `gh pr checks --watch`', 'make one new blocking call of the same kind',
     'never read the output file of a command the host moved to the background',
     'Claude Code: the Bash tool accepts a `timeout` of up to 600000 ms', 'Do not start a wait with `run_in_background`',
-    'Antigravity CLI and Codex: no notice when a background command ends', 'pass `--max` below it']) {
+    'WaitMsBeforeAsync', 'manage_task', 'start --calls <file.json> --wait', 'wait --all --id', 'write_stdin']) {
     assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
   }
   assert.ok(!/[–—]/.test(dispatch), 'dispatch.md: no em or en dash');

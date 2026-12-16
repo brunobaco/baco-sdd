@@ -31,6 +31,19 @@ test('all proven + aprovado is allowed', () => {
   assert.deepEqual(mergeDecision({ trace: provenTrace(), verdict: ok, rule: 'block' }), { allowed: true, blockers: [], warnings: [] });
 });
 
+test('optional important findings remain counted in the review but do not appear as review risks', () => {
+  const trace = provenTrace();
+  const verdict = { verdict: 'ajustes', findings: [
+    { severity: 'importante', impact: 'fora', text: 'O rótulo auxiliar poderia ser menor' },
+    { severity: 'importante', impact: 'prova', text: 'Falta prova para CA-001' },
+  ] };
+  const decision = mergeDecision({ trace, verdict, rule: 'block' });
+  const md = renderAcceptance({ entId: 'ENT-001', target: 'main', trace, verdict, decision, lang: 'pt-BR' });
+  const risks = md.split('## Riscos e pendências')[1].split('\n## ')[0];
+  assert.match(risks, /Falta prova para CA-001/);
+  assert.doesNotMatch(risks, /rótulo auxiliar/);
+});
+
 test('manual pending: block on main, warn on develop, ignore silently', () => {
   const b = mergeDecision({ trace: manualTrace(), verdict: ok, rule: 'block' });
   assert.equal(b.allowed, false);

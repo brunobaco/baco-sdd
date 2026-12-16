@@ -1,5 +1,13 @@
 # Decisões
 
+## 2026-12-16 | Escopo e revisão por impacto
+
+Uma pendência anterior entra no plano por escolha da pessoa ou quando a entrega depende dela. Fluxos essenciais, compromissos aprovados, riscos materiais e provas necessárias justificam uma correção. Uma sugestão fora desse conjunto fica registrada para manutenção. Uma nova revisão se concentra no que mudou e nas consequências da mudança. Um teste modificado pode invalidar uma prova, mesmo sem mudança no produto.
+
+## 2026-12-16 | Execução simultânea e provas de testes
+
+O projeto declara as camadas independentes que podem rodar juntas. A fila e os bancos compartilhados continuam em série. O motor guarda os resultados parciais separadamente e considera falhas novas antes da junção. Isso evita repetir a bateria só para recuperar um relatório.
+
 ## 2026-11-02 | Execução autônoma como padrão
 
 Depois do plano aprovado, o `executar` roda até o pacote da revisão externa pronto e só para quando não há jeito: portão que nunca desliga, ou tudo o que resta depende de algo bloqueado. Dúvidas reversíveis seguem com a recomendação do agente e vão para o resumo do fim.
@@ -424,3 +432,13 @@ Em onze entregas reais medidas, o condutor ficou com 48% de todos os tokens (con
 12. **Limpeza do fechamento sem pergunta para o que o git prova** (a pessoa: sempre apagar tudo ao fim da entrega). Branch juntada por junção normal, a pasta de trabalho dela e pasta vazia da entrega saem sem pergunta e vão para o relatório; o resto (não juntada, squash sem confirmação no GitHub, pasta com conteúdo, comando não confirmado) vai numa pergunta só no fim. Descartado: apagar também o que o git não prova (squash sem conferir o PR), que pode perder trabalho.
 13. **Custo no fuso da pessoa e `--note` obrigatório.** A hora sem fuso é lida no fuso de `.baco/local.env`, o mesmo em que o motor a escreve. Linha de custo sem nota não diz o que mediu, e a análise depois da entrega precisa disso. Descartado: falhar a linha de custo de uma chamada iniciada antes da regra (ela recebe a nota `<papel> em <ferramenta>`).
 14. **Retomada por trecho, tarefa com MCP fora do condutor e resumo do fim com estrutura fixa** (análise da mesma entrega: 40 a 70 mil tokens por troca em leituras inteiras; uma tarefa de design feita pelo próprio condutor; resumo do fim difícil de ler).
+
+## 2026-12-14 | Condução no Codex (1.21.0)
+
+O marketplace local do Codex distribui os comandos como skills explícitas e registra os seis ganchos do plugin. Os agentes são perfis TOML do usuário, gerados a partir dos mesmos contratos usados pelos demais condutores. A instalação confere a descoberta dos perfis, das skills e dos ganchos na CLI. Perfis que já compartilham configuração e cache podem usar os mesmos agentes. A revisão de confiança continua com a pessoa.
+
+As regras de implementador impediam o condutor de registrar a tarefa e publicar a revisão. A raiz passa a usar `conductor.rules`. Antes da chamada externa de implementação, a pasta da tarefa recebe o modelo restrito `baco.rules`. O motor continua exigindo uma cópia exata e recusa outros arquivos na pasta de configuração da tarefa. A restauração da regra da raiz faz parte da conferência antes de registrar a tarefa.
+
+O identificador da thread distingue o condutor de um filho que compartilha a sessão. A medição percorre a relação de parentesco, identifica o papel nativo quando disponível e prefere o registro de uso da chamada externa à transcrição da mesma ferramenta e conversa. Uma execução por terminal pode conduzir quando indicada por `--conductor-session`. O motor marca os papéis externos com `BACO_ROLE_CALL=1` para que os ganchos não os tratem como condutores. Para o aviso de troca, interessa o tamanho da última entrada e a janela do modelo. O acumulado da sessão serve à medição de consumo.
+
+No Antigravity 1.5.25, a saída da CLI coincidiu com a soma das saídas da transcrição, inclusive numa tentativa interrompida por cota. Quando o total informado é a soma da entrada e da saída e o raciocínio cabe na saída, o motor trata o raciocínio como parte dela. Os registros com contagem separada conservam a soma anterior. O cache de leitura entra uma vez.

@@ -1,5 +1,23 @@
 # Histórico de mudanças
 
+## 1.21.0 (2026-12-16)
+
+- O planejamento deixa pendências antigas para manutenção, salvo escolha expressa ou dependência do resultado proposto.
+- A revisão distingue correções obrigatórias de sugestões pelo impacto. Os novos pedidos automáticos exigem essa classificação nos achados importantes.
+- O quadro mostra a revisão da entrega e um cartão por correção aceita. A sincronização reaproveita os cartões já criados.
+- O condutor pode iniciar e aguardar várias chamadas em um comando. O prazo vale para o grupo e o motor devolve os resultados parciais.
+- Camadas independentes de testes podem rodar em paralelo. Execuções rápidas ou filtradas no mesmo código preservam os relatórios da bateria completa. Uma nova falha continua impedindo a aprovação.
+- O motor guarda os encerramentos pendentes de conversas auxiliares do Claude Code, Antigravity e Codex. Uma interrupção durante a troca de conta permite recuperar o lote na próxima espera. A confirmação vale só para as conversas do lote.
+- O vigia reconhece o progresso já integrado enquanto a entrega aguarda conferência e volta a monitorar quando o progresso muda. Os avisos recebem apenas o destino da conversa atual.
+- O Codex pode conduzir as fases 0 a 9. O plugin gerado registra a skill principal, 13 comandos, 18 perfis de agente e os seis ganchos do BACO. A instalação local verifica o que a CLI carregou e indica se a pessoa precisa revisar ganchos em `/hooks`.
+- Os ganchos reconhecem edições com vários arquivos, movimentos, subagentes, retomadas e o consumo da última resposta. O limite de troca respeita a configuração do projeto e a janela disponível no Codex.
+- A raiz usa as regras de condutor. A pasta de implementação externa mantém as regras restritas. Projetos com a cópia antiga precisam conferir a diferença antes de atualizar a regra da raiz.
+- `baco cost measure` acompanha filhos de uma sessão do Codex, aceita vários diretórios de contas e evita somar a chamada externa registrada e sua transcrição. `harness-run` distingue o limite semanal de um aviso de expiração futura do login.
+- Na CLI do Antigravity, o motor evita somar o raciocínio de novo quando ele já compõe a saída. A conferência das duas tentativas de revisão com as transcrições eliminou 8.216 tokens duplicados.
+- A rodada supervisionada com o Codex comprovou dois critérios em seis casos. O revisor externo do Antigravity aprovou a entrega depois da troca de conta por cota. O Claude Code validou o plugin, mas o limite semanal impediu a avaliação de retomada.
+- Com os oito registros aprovados no Codex, a CLI reconheceu o projeto, bloqueou a escrita na principal e avisou ao cruzar o limite de contexto. O `Stop` interrompeu o encerramento prematuro e permitiu encerrar após o registro de fim.
+- O verificador portátil confere os plugins das três ferramentas e exige menos de 24.000 bytes na skill principal. O teste da CLI do Codex cobre atualização, reinstalação e confiança pendente.
+
 ## 1.19.0 (2026-12-14)
 
 - **Recuperação de cotas, créditos e falhas:** `classifyFailure` e `quotaUntil` em `accounts.mjs` identificam falta de créditos, erro de login, modelo ou esforço inválido e tempo relativo de espera (`resets in ...`), com rotação por família de modelo dentro da mesma entrada de `harnesses` em `harness-run`, `harness-answer` e `baco account`.

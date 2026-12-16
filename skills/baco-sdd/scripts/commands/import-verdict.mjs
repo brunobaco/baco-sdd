@@ -3,18 +3,17 @@ import { join, resolve } from 'node:path';
 import { deliveryDir, nextNumber, latestHandoff, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
-import { parseVerdict, hasScopeSection, VerdictError } from '../lib/verdict.mjs';
+import { parseVerdict, hasScopeSection, requiresFix, VerdictError } from '../lib/verdict.mjs';
 
 export { parseVerdict, VerdictError };
 export const usage = 'baco import-verdict <ENT-NNN> <file|-> [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 
-// The same fields every other task file has (templates/pt-BR/tarefa.md), with defaults: a crítico
-// finding is `arriscada` (it breaks the spec, loses data or opens a security hole), the others are
-// `padrão`; level and effort come from `models` of the config; the lane is `FIX`.
+// The same fields every other task file has (templates/pt-BR/tarefa.md). Critical and material
+// risk findings are `arriscada`; level and effort come from `models`; the lane is `FIX`.
 function fixFields(entId, name, finding, config) {
-  const risky = finding.severity === 'crítico';
+  const risky = finding.severity === 'crítico' || finding.impact === 'risco';
   const m = config?.models?.[risky ? 'risky' : 'standard'];
   const file = finding.location ? finding.location.replace(/:\d+(?:[-:]\d+)*$/, '') : null;
   return [
@@ -39,16 +38,16 @@ function fixFields(entId, name, finding, config) {
 }
 
 // Parses a verdict text and records it for the delivery: veredito-NN.md with the parsed footer and one
-// FIX task per finding that is not a sugestão. Shared by import-verdict and import-pr-verdict.
+// FIX task per required finding. Shared by import-verdict and import-pr-verdict.
 // `requireScope` (the agent reviewer's answer, `import-pr-verdict`): the answer must also say, in a
 // non-empty "O que foi conferido" section, what the reviewer checked. `source`: who gave the verdict,
 // recorded in the footer (`agent` from import-pr-verdict, `person` from import-verdict); a footer
 // written before it existed has none, read as unknown.
-export function importVerdictText(text, entId, ctx, { requireScope = false, source = null } = {}) {
+export function importVerdictText(text, entId, ctx, { requireScope = false, requireImpact = false, source = null } = {}) {
   const dir = deliveryDir(ctx.root, ctx.config, entId);
   let parsed;
   try {
-    parsed = parseVerdict(text);
+    parsed = parseVerdict(text, { requireImpact });
     if (requireScope && !hasScopeSection(text)) throw new VerdictError({ key: 'verdict.reason.no_scope' });
   } catch (e) {
     if (e instanceof VerdictError) return { code: 1, data: {}, messages: [{ key: 'verdict.invalid', params: { reason: t(ctx.lang, e.reason.key, e.reason.params) } }] };
@@ -68,7 +67,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, sour
   const fixes = [];
   const messages = [];
   parsed.findings.forEach((f, i) => {
-    if (f.severity === 'sugestão') return;
+    if (!requiresFix(f)) return;
     mkdirSync(tasksDir, { recursive: true });
     const n = nextNumber(tasksDir, 'FIX');
     const name = `FIX-${n}`;
@@ -76,6 +75,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, sour
       `# ${name} | ${f.text.slice(0, 60)}`,
       `- **Origem:** veredito-${num}, achado ${i + 1}`,
       `- **Gravidade:** ${f.severity}`,
+      ...(f.impact ? [`- **Impacto:** ${f.impact}`] : []),
       `- **Local:** ${f.location ?? '—'}`,
       `- **Descrição:** ${f.text}`,
       '',

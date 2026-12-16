@@ -11,10 +11,19 @@ export class VerdictError extends Error {
 
 const VERDICTS = new Set(['aprovado', 'ajustes', 'bloqueio']);
 const SEVERITIES = { critico: 'crítico', importante: 'importante', sugestao: 'sugestão' };
+const IMPACTS = new Set(['promessa', 'fluxo', 'risco', 'prova', 'fora']);
+const IMPACT_PREFIX = /^\[impacto\s*:/i;
 const SEV_TOKEN = /\[\s*[^\]]*\]/;
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const strip = (s) => s.replace(/^[\s*_`]+|[\s*_`]+$/g, '');
 const looksLikeLocation = (s) => /:\d+/.test(s) || /[/.]/.test(s);
+
+// Set only by the engine on newly built PR handoffs. Older requests keep their verdict format.
+export const VERDICT_IMPACT_MARKER = '<!-- baco:verdict-impact -->';
+
+export function requiresFix({ severity, impact }) {
+  return severity === 'crítico' || (severity === 'importante' && impact !== 'fora');
+}
 
 // A bullet whose first word (after stripping bold, brackets and parentheses) is a severity label,
 // written without the mandatory bracket token: `- crítico: …`, `- **Crítico** …`, `1. (crítico) …`.
@@ -31,7 +40,17 @@ function parseFinding(line) {
   const m = /^[\s*_`]*\[\s*([^\]]*?)\s*\][\s*_`]*(.*?)\s*$/.exec(body);
   const severity = m && SEVERITIES[fold(m[1])];
   if (!severity) throw bad();
-  const rest = m[2];
+  let rest = m[2];
+  let impact;
+  if (IMPACT_PREFIX.test(rest)) {
+    const marker = /^\[impacto\s*:\s*([^\]]*)\][\s*_\x60]*(.*)$/i.exec(rest);
+    impact = marker && fold(marker[1].trim());
+    if (!IMPACTS.has(impact) || IMPACT_PREFIX.test(marker[2])) throw bad();
+    if ((severity === 'crítico' && impact === 'fora') || (severity === 'sugestão' && impact !== 'fora')) {
+      throw new VerdictError({ key: 'verdict.reason.inconsistent_impact', params: { severity, impact } });
+    }
+    rest = marker[2];
+  }
   let location = null;
   let text = rest;
   const withLoc = /^(\S+)\s+[—–-]\s+(.+)$/.exec(rest);
@@ -42,7 +61,7 @@ function parseFinding(line) {
   } else if (noLoc) text = noLoc[1];
   text = text.trim();
   if (!text) throw bad();
-  return { severity, location, text };
+  return { severity, ...(impact ? { impact } : {}), location, text };
 }
 
 // True when the answer has a "O que foi conferido" section with at least one line of text under it
@@ -68,7 +87,7 @@ export function hasScopeSection(md) {
 }
 
 // Parses the reviewer's answer. Throws VerdictError({ key, params }).
-export function parseVerdict(md) {
+export function parseVerdict(md, { requireImpact = false } = {}) {
   const lines = String(md).replace(/\r\n?/g, '\n').split('\n');
   let verdict = null;
   let inFindings = false;
@@ -94,10 +113,18 @@ export function parseVerdict(md) {
       if (unbracketedSeverity(line)) throw new VerdictError({ key: 'verdict.reason.malformed_finding', params: { line: line.trim() } });
       continue;
     }
-    findings.push(parseFinding(line));
+    const finding = parseFinding(line);
+    if (requireImpact && finding.severity === 'importante' && !finding.impact) {
+      throw new VerdictError({ key: 'verdict.reason.missing_impact', params: { line: line.trim() } });
+    }
+    findings.push(finding);
   }
   if (verdict === null) throw new VerdictError({ key: 'verdict.reason.no_line' });
   if (verdict !== 'aprovado' && findings.length === 0) throw new VerdictError({ key: 'verdict.reason.no_findings', params: { verdict } });
-  if (verdict === 'aprovado' && findings.some((f) => f.severity !== 'sugestão')) throw new VerdictError({ key: 'verdict.reason.contradictory' });
+  const hasFix = findings.some(requiresFix);
+  if (verdict === 'aprovado' && hasFix) throw new VerdictError({ key: 'verdict.reason.contradictory' });
+  if (verdict !== 'aprovado' && !hasFix && (requireImpact || findings.some((f) => f.impact))) {
+    throw new VerdictError({ key: 'verdict.reason.no_required_fix', params: { verdict } });
+  }
   return { verdict, findings };
 }

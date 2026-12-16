@@ -40,6 +40,27 @@ test('parseVerdict: no location without dash, en dash, unknown verdict, malforme
   assert.deepEqual(parseVerdict('VEREDITO: aprovado\n- [x] fora dos achados\n').findings, []);
 });
 
+test('parseVerdict recognizes declared impact and keeps optional findings visible on an approval', () => {
+  const verdict = parseVerdict('VEREDITO: aprovado\n## Achados\n- [importante] [impacto: fora] a.ts:7 - a mensagem de detalhe poderia ser mais curta\n');
+  assert.deepEqual(verdict.findings, [{
+    severity: 'importante', impact: 'fora', location: 'a.ts:7', text: 'a mensagem de detalhe poderia ser mais curta',
+  }]);
+  for (const impact of ['promessa', 'fluxo', 'risco', 'prova']) {
+    const body = `## Achados\n- [importante] [impacto: ${impact}] a.ts:3 - resultado prometido sem cobertura\n`;
+    assert.equal(parseVerdict(`VEREDITO: ajustes\n${body}`).findings[0].impact, impact);
+    assert.throws(() => parseVerdict(`VEREDITO: aprovado\n${body}`), VerdictError);
+  }
+  for (const body of [
+    'VEREDITO: aprovado\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
+    'VEREDITO: ajustes\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
+    'VEREDITO: aprovado\n## Achados\n- [sugestão] [impacto: risco] a.ts:3 - trava indevida',
+    'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: desconhecido] a.ts:3 - trava indevida',
+    'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
+    'VEREDITO: bloqueio\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
+    'VEREDITO: aprovado\n## Achados\n- [importante] [impacto: fora] [impacto: prova] a.ts:3 - falta prova',
+  ]) assert.throws(() => parseVerdict(body), VerdictError, body);
+});
+
 test('import-verdict writes veredito and FIX tasks; 4th ajustes import exits 3', async () => {
   const dir = await makeRepo({ [`${ENT}/plano.md`]: plan() });
   const { io, out } = capture();
@@ -435,7 +456,9 @@ test('P4: reviewer prompts allow tools, forbid edits and keep the verdict contra
     assert.doesNotMatch(p, /sem ferramentas|não tem acesso[^.]*ferramentas|não rode|não execute/i, n);
     assert.match(p, /não (altere|edite|mude)/i, n);
     assert.match(p, /VEREDITO: aprovado \| ajustes \| bloqueio/, n);
-    assert.match(p, /## Achados\n- \[crítico\] caminho\/arquivo\.ts:42 - descrição/, n);
+    assert.match(p, /## Achados\n- \[crítico\] \[impacto: risco\] caminho\/arquivo\.ts:42 - descrição/, n);
+    assert.match(p, /\[importante\] \[impacto: prova\]/, n);
+    assert.match(p, /\[impacto: fora\]/, n);
     assert.match(p, /Responda em texto simples/, n);
   }
   assert.match(T('prompt-revisor-repositorio.md'), /rode os testes/i);
@@ -581,7 +604,7 @@ test('import-pr-verdict imports the answer of the latest committed pr round, wit
   const base = commit(dir, { [`${ENT}/plano.md`]: plan('**Base:** BASE\n') }, 'plan');
   commit(dir, { [`${ENT}/plano.md`]: plan(`**Base:** ${base}\n`), 'src/a.js': 'a\n' }, 'work');
   const r1 = await prRound(dir, 1);
-  writeFileSync(r1.answer, read(fx('veredito-ajustes.md')).replace('## Achados', `${SCOPE}## Achados`));
+  writeFileSync(r1.answer, read(fx('veredito-ajustes.md')).replace('## Achados', `${SCOPE}## Achados`).replace('[importante]', '[importante] [impacto: prova]'));
   const { io, out } = capture();
   assert.equal(await main(['import-pr-verdict', 'ENT-001', '--json', '--cwd', dir], io), 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), { verdict: 'ajustes', round: 1, fixes: ['FIX-01.md', 'FIX-02.md'], answer: '.baco/logs/revisao-pr/ENT-001-r01/resposta.md' });
@@ -610,6 +633,55 @@ test('import-pr-verdict imports the answer of the latest committed pr round, wit
   writeFileSync(r2.answer, `VEREDITO: aprovado\n${SCOPE}## Achados\n`);
   assert.equal(await main(['import-pr-verdict', 'ENT-001', '--cwd', dir], capture().io), 0);
   assert.match(read(join(dir, ENT, 'revisao/veredito-02.md')), /"verdict":"aprovado".*"handoff":"handoff-02\.md"/);
+});
+
+test('import-pr-verdict requires explicit important impact on new handoffs and creates tasks only for mandatory findings', async (t) => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n', [`${ENT}/plano.md`]: plan('**Base:** HEAD\n') });
+  cleanup(t, dir);
+  const round = await prRound(dir, 1);
+  const body = [
+    'VEREDITO: ajustes',
+    SCOPE.trim(),
+    '## Achados',
+    '- [importante] [impacto: fora] a.ts:1 - falta um rótulo auxiliar fora do escopo',
+    '- [importante] [impacto: prova] tests/a.ts:10 - o único teste de CA-001 só cobre o retorno do mock',
+    '- [importante] [impacto: risco] src/a.ts:8 - execução concorrente pode duplicar cobrança',
+    '- [crítico] src/b.ts:6 - o dado de outra conta é retornado na busca',
+    '',
+  ].join('\n');
+  for (const invalid of [body.replace(' [impacto: prova]', ''), body.replace('[impacto: fora]', '[impacto: fo')]) {
+    writeFileSync(round.answer, invalid);
+    const c = capture();
+    assert.equal(await main(['import-pr-verdict', 'ENT-001', '--cwd', dir], c.io), 1);
+    assert.match(c.out.stdout, /impacto/i);
+    assert.ok(!existsSync(join(dir, ENT, 'revisao/veredito-01.md')));
+    assert.ok(!existsSync(join(dir, ENT, 'tarefas')));
+  }
+  writeFileSync(round.answer, body);
+  const c = capture();
+  assert.equal(await main(['import-pr-verdict', 'ENT-001', '--json', '--cwd', dir], c.io), 0);
+  const data = JSON.parse(c.out.stdout);
+  assert.deepEqual(data.fixes, ['FIX-01.md', 'FIX-02.md', 'FIX-03.md']);
+  const verdict = read(join(dir, ENT, 'revisao/veredito-01.md'));
+  assert.ok(verdict.startsWith(body));
+  assert.match(verdict, /"severity":"importante","impact":"fora"/);
+  assert.match(read(join(dir, ENT, 'tarefas/FIX-01.md')), /achado 2\n- \*\*Gravidade:\*\* importante\n- \*\*Impacto:\*\* prova/);
+  assert.match(read(join(dir, ENT, 'tarefas/FIX-02.md')), /\| Classe \| `arriscada`/);
+  assert.match(read(join(dir, ENT, 'tarefas/FIX-03.md')), /\*\*Gravidade:\*\* crítico/);
+});
+
+test('import-pr-verdict still accepts unmarked important findings from a legacy handoff', async (t) => {
+  const head = '0123456789abcdef0123456789abcdef01234567';
+  const dir = await makeRepo({
+    [`${ENT}/plano.md`]: plan('**Base:** HEAD\n'),
+    [`${ENT}/revisao/handoff-01.md`]: `<!-- baco:head ${head} -->\n# Revisão do PR\n`,
+    '.baco/logs/revisao-pr/ENT-001-r01/pedido.md': 'Pedido da rodada anterior à marca de impacto.\n',
+  });
+  cleanup(t, dir);
+  writeFileSync(join(dir, '.baco/logs/revisao-pr/ENT-001-r01/resposta.md'), `VEREDITO: ajustes\n${SCOPE}## Achados\n- [importante] a.ts:1 - a conta não atualiza\n`);
+  const c = capture();
+  assert.equal(await main(['import-pr-verdict', 'ENT-001', '--json', '--cwd', dir], c.io), 0);
+  assert.deepEqual(JSON.parse(c.out.stdout).fixes, ['FIX-01.md']);
 });
 
 test('import-pr-verdict refuses an uncommitted latest handoff, a round that is not a pr round, extra arguments and an invalid answer', async (t) => {

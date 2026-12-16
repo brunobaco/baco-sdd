@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { testLayers, layerCommand, queuedLayers, smokeCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
@@ -30,8 +30,7 @@ const killGroup = (pid, signal) => { try { process.kill(-pid, signal); } catch {
 const groupAlive = (pid) => { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const LEFTOVER_GRACE_MS = 2000; // after the shell exits: SIGTERM to the leftovers, then SIGKILL
 
-// The child currently running and the queue lock currently held, for the signal handlers.
-const live = { child: null, lock: null };
+const liveChildren = new Set();
 
 // Runs `command` with `sh -c` in its own process group: stdin closed (a prompt fails at once instead
 // of hanging), stdout/stderr passed through or, with `capture`, collected (tail kept). When the shell
@@ -44,9 +43,9 @@ function runShell(command, { cwd, env, capture, timeoutMs, logFd = null }) {
     let output = '';
     let timedOut = false;
     let timer = null;
-    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); live.child = null; done({ output: capture ? output : null, timedOut, ...r }); };
+    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); liveChildren.delete(child); done({ output: capture ? output : null, timedOut, ...r }); };
     const child = spawn('sh', ['-c', command], { cwd, env, detached: true, stdio: ['ignore', capture ? 'pipe' : 'inherit', capture ? 'pipe' : 'inherit'] });
-    live.child = child;
+    liveChildren.add(child);
     if (capture) {
       const keep = (d) => {
         if (logFd !== null) { try { writeSync(logFd, d); } catch { /* the log is best effort */ } }
@@ -86,13 +85,16 @@ function runShell(command, { cwd, env, capture, timeoutMs, logFd = null }) {
 }
 
 // On SIGINT/SIGTERM/SIGHUP: stop the running command's group, release the queue, exit 128+n.
-function trapSignals() {
+function trapSignals(state) {
   const onSignal = (sig) => {
-    if (live.child) killGroup(live.child.pid, 'SIGTERM');
-    live.lock?.release();
-    process.exit(128 + (constants.signals[sig] ?? 1));
+    state.signalCode = 128 + (constants.signals[sig] ?? 1);
+    if (!liveChildren.size) process.exit(state.signalCode);
+    for (const child of liveChildren) killGroup(child.pid, 'SIGTERM');
+    setTimeout(() => {
+      for (const child of liveChildren) killGroup(child.pid, 'SIGKILL');
+    }, LEFTOVER_GRACE_MS).unref();
   };
-  const onExit = () => live.lock?.release();
+  const onExit = () => { state.layerLock?.release(); state.reportLock?.release(); };
   const sigs = ['SIGINT', 'SIGTERM', 'SIGHUP'].map((s) => { const f = () => onSignal(s); process.on(s, f); return [s, f]; });
   process.on('exit', onExit);
   return () => {
@@ -106,11 +108,57 @@ function junitSnapshot(dir) {
   if (!existsSync(dir)) return m;
   for (const f of readdirSync(dir)) {
     if (!f.toLowerCase().endsWith('.xml')) continue;
-    try { m.set(f, statSync(join(dir, f)).mtimeMs); } catch { /* vanished */ }
+    try {
+      const stat = statSync(join(dir, f));
+      if (stat.isFile()) m.set(f, `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
+    } catch { /* vanished */ }
   }
   return m;
 }
-const changedXml = (before, after) => [...after].filter(([f, mtime]) => before.get(f) !== mtime).map(([f]) => f);
+const changedXml = (before, after) => [...after].filter(([file, mark]) => before.get(file) !== mark).map(([file]) => file);
+
+// A scratch directory beside the reports lets parallel runners use the same output filename.
+function junitStage(dir, prefix) {
+  mkdirSync(dir, { recursive: true });
+  return mkdtempSync(join(dir, prefix));
+}
+
+function saveReports(dir, files, destination, prefix = '') {
+  return files.map((file) => {
+    const target = join(destination, prefix + file);
+    copyFileSync(join(dir, file), target);
+    return target;
+  });
+}
+
+const FILTERED_PREFIX = '.baco-filtered-';
+
+// Older projects write directly to tests.junit_dir. Back it up before a filter touches it, then
+// keep the filtered XML separately and restore the complete evidence byte for byte.
+function protectReports(dir, before) {
+  if (!before.size) return null;
+  const backup = junitStage(dir, '.baco-before-filter-');
+  saveReports(dir, [...before.keys()], backup);
+  return backup;
+}
+
+function finishFilter({ dir, source, changed, backup, before, preserve, adverse, prefix }) {
+  const saved = junitStage(dir, FILTERED_PREFIX);
+  const files = saveReports(source, changed, saved);
+  if (backup && !preserve) {
+    for (const file of before.keys()) rmSync(join(dir, file), { force: true });
+    saveReports(saved, changed, dir, prefix);
+  } else if (preserve) {
+    // Expose filtered failures and skips to trace, whose worst-case aggregation will read both.
+    if (adverse) saveReports(saved, changed, dir, relative(dir, saved) + '@');
+    if (backup) {
+      for (const file of changed) rmSync(join(dir, file), { force: true });
+      for (const file of before.keys()) renameSync(join(backup, file), join(dir, file));
+      rmSync(backup, { recursive: true });
+    }
+  } else if (source !== dir) saveReports(source, changed, dir, prefix);
+  return files;
+}
 
 // Every test case of the JUnit files a layer created or updated; an unreadable file is skipped.
 function junitCases(dir, files) {
@@ -125,7 +173,7 @@ const failuresOf = (cases) => cases.filter((c) => c.status === 'failed').map((c)
 // A new log file under <root>/.baco/logs/ for one layer; null when it cannot be created.
 function openLog(root, layer) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const rel = `${LOGS_DIR}/run-tests-${stamp}-${process.pid}-${layer.replace(/[^\w.-]/g, '_')}.log`;
+  const rel = `${LOGS_DIR}/run-tests-${stamp}-${process.pid}-${encodeURIComponent(layer)}.log`;
   try {
     mkdirSync(join(root, LOGS_DIR), { recursive: true });
     return { rel, fd: openSync(join(root, rel), 'w') };
@@ -168,8 +216,14 @@ function readStamp(root) {
 }
 
 function writeStamp(root, stamp) {
-  mkdirSync(join(root, LOGS_DIR), { recursive: true });
-  writeFileSync(join(root, STAMP_FILE), JSON.stringify(stamp, null, 2) + '\n');
+  const scratch = mkdtempSync(join(root, LOGS_DIR, '.battery-'));
+  const file = join(scratch, 'stamp.json');
+  try {
+    writeFileSync(file, JSON.stringify(stamp, null, 2) + '\n');
+    renameSync(file, join(root, STAMP_FILE));
+  } finally {
+    rmSync(scratch, { recursive: true });
+  }
 }
 
 // A failing test's whole message, blank edges trimmed, at most MESSAGE_LINES lines; the lines after
@@ -228,6 +282,44 @@ function plan(args, ctx, quick) {
   return { steps };
 }
 
+function parallelLayers(config, queued, databases) {
+  const groups = config.tests?.parallel ?? [];
+  if (!Array.isArray(groups)) return null;
+  const known = testLayers(config, { quick: true });
+  const members = new Map();
+  for (const group of groups) {
+    if (!Array.isArray(group) || group.length < 2) return null;
+    for (const layer of group) {
+      if (!known.includes(layer) || members.has(layer) || queued.includes(layer) || Object.hasOwn(databases, layer)) return null;
+      members.set(layer, group);
+    }
+  }
+  return members;
+}
+
+// Only adjacent layers from the same group may overlap. All other steps keep their place.
+function batches(steps, groups) {
+  const out = [];
+  for (const step of steps) {
+    const batch = out.at(-1);
+    if (batch && groups.has(step.layer) && groups.get(batch[0].layer) === groups.get(step.layer)) batch.push(step);
+    else out.push([step]);
+  }
+  return out;
+}
+
+function queueMessage(e, layer) {
+  if (e instanceof QueueBlockedError) return { key: e.reason === 'stale' ? 'runtests.queue_stale_locked' : 'runtests.queue_base_blocked', params: { layer, path: e.path } };
+  if (e instanceof QueueTimeoutError) return { key: 'runtests.queue_timeout', params: { layer, seconds: Math.round(e.waitedMs / 1000), root: e.holder?.root ?? '?', other: e.holder?.layer ?? '?', pid: e.holder?.pid ?? '?' } };
+  throw e;
+}
+
+function matchesBattery(root, stampBase, stamp, config) {
+  if (!stamp || stamp.dirty !== false || stampBase.dirty || !stampBase.head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(stamp.head)) return false;
+  if (stamp.head === stampBase.head) return true;
+  return spawnSync('git', ['diff', '--quiet', stamp.head, stampBase.head, '--', ...codePathspecs(config)], { cwd: root, stdio: 'ignore' }).status === 0;
+}
+
 export async function run(args, ctx) {
   const out = ctx.io?.stderr ?? process.stderr;
   const say = (key, params) => out.write(t(ctx.lang, key, params) + '\n');
@@ -246,18 +338,35 @@ export async function run(args, ctx) {
   if (planned?.error) return planned.error;
 
   const env = loadEnv(ctx, say);
-  const untrap = trapSignals();
+  const state = {};
+  const untrap = trapSignals(state);
   try {
-    if (smoke) return await runSmoke(ctx, { env, capture, say });
+    if (smoke) {
+      const result = await runSmoke(ctx, { env, capture, say });
+      return state.signalCode ? { ...result, code: state.signalCode } : result;
+    }
     const queued = queuedLayers(ctx.config);
     const databases = ctx.config.tests?.database ?? {};
     if (typeof databases !== 'object' || Array.isArray(databases) || !Object.values(databases).every(validDatabase)) {
       return { code: 65, data: {}, messages: [{ key: 'config.invalid_section', params: { section: 'tests.database' } }] };
     }
+    const groups = parallelLayers(ctx.config, queued, databases);
+    if (!groups) return { code: 65, data: {}, messages: [{ key: 'config.invalid_section', params: { section: 'tests.parallel' } }] };
     const junitDirRel = ctx.config.tests?.junit_dir ?? '.baco/junit';
     const junitDir = resolve(ctx.root, junitDirRel);
     const timeoutMs = envSeconds('BACO_QUEUE_TIMEOUT', 3600, { allowZero: true }) * 1000;
     const pollMs = envSeconds('BACO_QUEUE_POLL_MS', 2000);
+    const batteryStart = Date.now();
+    const wait = (h) => say('runtests.waiting', { root: h.root ?? '?', layer: h.layer ?? '?', pid: h.pid ?? '?', since: h.started ?? '?' });
+    const lockOptions = { timeoutMs, pollMs, onWait: wait };
+    // Separate CLI invocations in this checkout share reports and the battery stamp.
+    const logDir = join(ctx.root, LOGS_DIR);
+    mkdirSync(logDir, { recursive: true });
+    try {
+      state.reportLock = await acquireQueue({ ...lockOptions, lockDir: join(logDir, 'run-tests.lock'), owner: { root: ctx.root, layer: planned.steps[0].layer } });
+    } catch (e) {
+      return { code: 65, data: { runs: [] }, messages: [queueMessage(e, planned.steps[0].layer)] };
+    }
     const runs = [];
     const messages = [];
     let code = 0;
@@ -268,78 +377,103 @@ export async function run(args, ctx) {
     // `--`, without --quick, on the stamp's head and a clean tree, is a re-run of tests that failed.
     const fullBattery = !quick && args.flags.all === true && extra.length === 0;
     const rerun = !quick && args.flags.layer !== undefined && extra.length > 0;
-    const stampBase = fullBattery || rerun ? {
+    const savedBattery = quick || extra.length ? readStamp(ctx.root) : null;
+    const stampBase = fullBattery || savedBattery ? {
       head: gitText(['rev-parse', 'HEAD'], ctx.root),
       branch: gitText(['rev-parse', '--abbrev-ref', 'HEAD'], ctx.root),
       dirty: treeDirty(ctx.root, ctx.config, junitDirRel),
     } : null;
-    const batteryStart = Date.now();
-    let rerunNames = { passed: [], failed: [] };
-    for (const { layer, command: base, fast } of planned.steps) {
+    const preserve = matchesBattery(ctx.root, stampBase, savedBattery, ctx.config);
+    const previous = extra.length || preserve ? savedBattery : null;
+    const rerunNames = new Map();
+    async function runLayer({ layer, command: base, fast }) {
+      const layerMessages = [];
       const command = extra.length ? `${base} ${extra.map(shellQuote).join(' ')}` : base;
       let waitedMs = 0;
       const database = Object.hasOwn(databases, layer) ? databases[layer] : null;
       if (queued.includes(layer) || database) {
         // Acquire in the same order everywhere. Never drop an existing machine-wide constraint.
         const locks = [];
-        live.lock = { release() { while (locks.length) locks.pop().release(); } };
+        state.layerLock = { release() { while (locks.length) locks.pop().release(); } };
         try {
           const targets = queued.includes(layer) ? [undefined] : [];
           if (database) targets.push(databaseLock(database));
           for (const lockDir of targets) {
             const lock = await acquireQueue({
-              lockDir, owner: { root: ctx.root, layer }, timeoutMs: Math.max(0, timeoutMs - waitedMs), pollMs,
-              onWait: (h) => say('runtests.waiting', { root: h.root ?? '?', layer: h.layer ?? '?', pid: h.pid ?? '?', since: h.started ?? '?' }),
+              ...lockOptions, lockDir, owner: { root: ctx.root, layer }, timeoutMs: Math.max(0, timeoutMs - waitedMs),
             });
             locks.push(lock);
             waitedMs += lock.waitedMs;
           }
         } catch (e) {
-          live.lock.release(); live.lock = null;
-          if (e instanceof QueueBlockedError) messages.push({ key: e.reason === 'stale' ? 'runtests.queue_stale_locked' : 'runtests.queue_base_blocked', params: { layer, path: e.path } });
-          else if (e instanceof QueueTimeoutError) messages.push({ key: 'runtests.queue_timeout', params: { layer, seconds: Math.round(e.waitedMs / 1000), root: e.holder?.root ?? '?', other: e.holder?.layer ?? '?', pid: e.holder?.pid ?? '?' } });
-          else throw e;
-          code = 65;
-          break;
+          return { code: 65, messages: [queueMessage(e, layer)] };
         }
       }
       say('runtests.start', { layer, mode: t(ctx.lang, fast ? 'runtests.mode.quick' : 'runtests.mode.full'), command });
-      const before = junitSnapshot(junitDir);
+      const stage = groups.has(layer) ? junitStage(junitDir, '.baco-layer-') : null;
+      const prefix = stage ? `${encodeURIComponent(layer)}@` : '';
+      const source = stage ?? junitDir;
+      const before = stage ? new Map() : junitSnapshot(junitDir);
+      const canonicalBefore = previous && stage ? junitSnapshot(junitDir) : before;
+      const backup = previous && !(stage && preserve) ? protectReports(junitDir, canonicalBefore) : null;
       const log = logging ? openLog(ctx.root, layer) : null;
       if (log && log.fd === null) say('runtests.log_unavailable', { path: log.rel, message: log.error?.message ?? '' });
       const logFd = log?.fd ?? null;
       const t0 = Date.now();
       let r;
       try {
-        r = await runShell(command, { cwd: ctx.root, env, capture: capture || logFd !== null, logFd });
+        r = await runShell(command, { cwd: ctx.root, env: stage ? { ...env, BACO_JUNIT_DIR: stage } : env, capture: capture || logFd !== null, logFd });
       } finally {
-        live.lock?.release(); live.lock = null;
+        state.layerLock?.release(); state.layerLock = null;
         if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
       }
       const seconds = round1(Date.now() - t0);
-      if (r.error) {
-        messages.push({ key: 'runtests.spawn_error', params: { layer, message: r.error.message } });
-        code = 65;
-        break;
-      }
-      const changed = changedXml(before, junitSnapshot(junitDir));
+      const changed = changedXml(before, junitSnapshot(source));
       const junitWritten = changed.length > 0;
-      if (!junitWritten) say('runtests.no_junit', { layer, dir: junitDirRel });
-      const cases = junitCases(junitDir, changed);
+      if (!junitWritten) say('runtests.no_junit', { layer, dir: stage ? '$BACO_JUNIT_DIR' : junitDirRel });
+      const cases = junitCases(source, changed);
       const failures = failuresOf(cases);
-      const logRel = logFd !== null ? log.rel : null;
-      runs.push({ layer, quick, command, exit: r.exit, junitWritten, seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures });
-      // Names of the tests that passed and failed, for the stamp's re-run entry (one layer only).
-      rerunNames = { passed: cases.filter((c) => c.status === 'passed').map((c) => c.name), failed: failures.map((f) => f.name) };
-      if (r.exit === 0) messages.push({ key: 'runtests.passed', params: { layer, seconds } });
-      else {
-        messages.push({ key: 'runtests.failed', params: { layer, exit: r.exit ?? r.signal, seconds } });
-        code = Math.max(code, 1);
-        for (const f of failures.slice(0, MAX_FAILURES)) messages.push({ key: 'runtests.failure', params: { name: f.name, where: f.file ?? f.classname ?? '-', message: failureMessage(f.message, ctx.lang) } });
-        if (failures.length > MAX_FAILURES) messages.push({ key: 'runtests.failures_more', params: { count: failures.length - MAX_FAILURES } });
-        if (!failures.length && r.output !== null && r.output.trim()) messages.push({ key: 'runtests.output_tail', params: { layer, lines: TAIL_LINES, text: lastLines(r.output, TAIL_LINES) } });
+      const exit = r.exit === 0 && failures.length ? 1 : r.exit;
+      const skipped = cases.filter((c) => c.status === 'skipped');
+      const earlier = skipped.length && preserve ? junitCases(backup ?? junitDir, [...canonicalBefore.keys()]) : [];
+      const skippedProof = skipped.some((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname));
+      const adverse = failures.length > 0 || skippedProof;
+      let paths = changed.map((file) => join(source, file));
+      try {
+        if ((extra.length || preserve) && (backup || stage)) {
+          paths = finishFilter({ dir: junitDir, source, changed, backup, before: canonicalBefore, preserve: preserve || Boolean(state.signalCode), adverse, prefix });
+        } else if (stage) paths = saveReports(source, changed, junitDir, prefix);
+      } finally {
+        if (stage) rmSync(stage, { recursive: true });
       }
-      if (logRel) messages.push({ key: 'runtests.log', params: { layer, path: logRel } });
+      if (r.error) return { code: 65, messages: [{ key: 'runtests.spawn_error', params: { layer, message: r.error.message } }] };
+      if (stage && r.exit === 0 && !junitWritten) return { code: 65, messages: [{ key: 'runtests.parallel_no_junit', params: { layer } }] };
+      const logRel = logFd !== null ? log.rel : null;
+      const result = { layer, quick, command, exit, junitWritten, junitReports: paths.map((file) => relative(ctx.root, file)), seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures };
+      const names = { passed: exit === 0 ? cases.filter((c) => c.status === 'passed').map((c) => c.name) : [], failed: failures.map((f) => f.name), skippedProof };
+      if (exit === 0) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
+      else {
+        layerMessages.push({ key: 'runtests.failed', params: { layer, exit: exit ?? r.signal, seconds } });
+        for (const f of failures.slice(0, MAX_FAILURES)) layerMessages.push({ key: 'runtests.failure', params: { name: f.name, where: f.file ?? f.classname ?? '-', message: failureMessage(f.message, ctx.lang) } });
+        if (failures.length > MAX_FAILURES) layerMessages.push({ key: 'runtests.failures_more', params: { count: failures.length - MAX_FAILURES } });
+        if (!failures.length && r.output !== null && r.output.trim()) layerMessages.push({ key: 'runtests.output_tail', params: { layer, lines: TAIL_LINES, text: lastLines(r.output, TAIL_LINES) } });
+      }
+      if (logRel) layerMessages.push({ key: 'runtests.log', params: { layer, path: logRel } });
+      if ((extra.length || preserve) && result.junitReports.length) layerMessages.push({ key: 'runtests.filtered_junit', params: { layer, files: result.junitReports.join(', ') } });
+      return { code: exit === 0 ? 0 : 1, result, names, messages: layerMessages };
+    }
+    for (const batch of batches(planned.steps, groups)) {
+      const results = await Promise.allSettled(batch.map(runLayer));
+      for (const step of results) {
+        if (step.status === 'rejected') throw step.reason;
+        const value = step.value;
+        code = Math.max(code, value.code);
+        messages.push(...value.messages);
+        if (value.result) runs.push(value.result);
+        if (value.result) rerunNames.set(value.result.layer, value.names);
+      }
+      if (state.signalCode) return { code: state.signalCode, data: { runs }, messages };
+      if (code === 65) break;
     }
     if (stampBase?.head) {
       try {
@@ -354,15 +488,25 @@ export async function run(args, ctx) {
             at: new Date().toISOString(), head: stampBase.head, branch: stampBase.branch, dirty: stampBase.dirty,
             seconds: round1(Date.now() - batteryStart), passed: layers.every((l) => l.exit === 0), layers, reruns: [],
           });
+          for (const file of junitSnapshot(junitDir).keys()) {
+            if (file.startsWith(FILTERED_PREFIX)) rmSync(join(junitDir, file), { force: true });
+          }
           messages.push({ key: 'runtests.stamp_written', params: { path: STAMP_FILE, head: stampBase.head.slice(0, 12) } });
-        } else if (rerun && runs.length === 1 && !stampBase.dirty) {
-          const stamp = readStamp(ctx.root);
-          if (stamp && stamp.head === stampBase.head && Array.isArray(stamp.reruns)) {
-            // merge-check counts a failed test as flaky only when a re-run shows that same name passing;
-            // a re-run that selected no test has both lists empty and counts for nothing.
-            stamp.reruns.push({ at: new Date().toISOString(), layer: runs[0].layer, args: [...extra], exit: runs[0].exit, passed: rerunNames.passed, failed: rerunNames.failed });
-            writeStamp(ctx.root, stamp);
-            messages.push({ key: 'runtests.rerun_recorded', params: { path: STAMP_FILE, layer: runs[0].layer } });
+        } else if (preserve && Array.isArray(previous.reruns)) {
+          const records = [];
+          for (const { layer, exit } of runs) {
+            const { passed, failed, skippedProof } = rerunNames.get(layer);
+            const known = new Set(previous.layers.find((record) => record.layer === layer)?.failures?.map((f) => f.name) ?? []);
+            const invalidated = skippedProof || failed.some((name) => !known.has(name)) || (exit !== 0 && !failed.length);
+            const provesFlaky = rerun && previous.head === stampBase.head;
+            if (provesFlaky || invalidated || failed.length) {
+              records.push({ at: new Date().toISOString(), layer, args: [...extra], exit, passed: provesFlaky ? passed : [], failed, ...(invalidated ? { invalidated } : {}) });
+            }
+          }
+          if (records.length) {
+            previous.reruns.push(...records);
+            writeStamp(ctx.root, previous);
+            for (const { layer } of records) messages.push({ key: 'runtests.rerun_recorded', params: { path: STAMP_FILE, layer } });
           }
         }
       } catch (error) {
@@ -371,6 +515,8 @@ export async function run(args, ctx) {
     }
     return { code, data: { runs }, messages };
   } finally {
+    state.layerLock?.release();
+    state.reportLock?.release();
     untrap();
   }
 }

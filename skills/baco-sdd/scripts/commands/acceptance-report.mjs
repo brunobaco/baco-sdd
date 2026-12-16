@@ -2,6 +2,7 @@ import { writeFileSync, existsSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { deliveryDir, readPlanHeader, computeDeliveryScope, latestVerdict, deliveryKnownIds, builtOutOfScopeDetail, describeBuilt, isPortraitEra, ENT_ID } from '../lib/delivery.mjs';
 import { orphansOf } from './trace.mjs';
+import { requiresFix } from '../lib/verdict.mjs';
 import { revParse, isAncestor, diffQuiet, showFile, refExists, tagTarget } from '../lib/git.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { manualPendingRule, provenancePathspecs, parseYamlSubset, resolveConfig } from '../lib/config.mjs';
@@ -494,7 +495,7 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
   if (pending.manual.length) risks.push(`- ${T('acceptance.risks.pending', { items: pending.manual.map((id) => `${id} (${T('acceptance.pending.manual')})`).join(', ') })}`);
   if (pending.auto.length) risks.push(`- ${T('acceptance.risks.pending', { items: pending.auto.map((id) => `${id} (${T('acceptance.pending.auto')})`).join(', ') })}`);
   for (const f of verdict?.findings ?? []) {
-    if (f.severity === 'sugestão') continue;
+    if (!requiresFix(f)) continue;
     risks.push(`- ${T('acceptance.risks.finding', { severity: f.severity, where: f.location ? T('acceptance.risks.at', { location: f.location }) : '', text: f.text })}`);
   }
   for (const o of items) {

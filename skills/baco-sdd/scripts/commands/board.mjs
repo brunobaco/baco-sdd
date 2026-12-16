@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { githubProject } from '../lib/config.mjs';
 import { fold, headings, readText, tables } from '../lib/markdown.mjs';
-import { isAncestor, refExists, showFile } from '../lib/git.mjs';
+import { git, isAncestor, refExists, showFile } from '../lib/git.mjs';
+import { acquireQueue } from '../lib/queue.mjs';
 
 export const usage = 'baco board <ENT-NNN> [--apply] [--applied "<issue-url>=<status>"]... [--all] [--json] [--cwd <dir>]';
 
@@ -12,8 +13,7 @@ const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', p
 
 const ISSUE_URL = /https:\/\/github\.com\/[^\s/<>()`|\]]+\/[^\s/<>()`|\]]+\/issues\/\d+/;
 const TASK_FILE = /^([A-Z]+-\d+)\.md$/;
-// Fix tasks of phase 7 (created by import-verdict or the internal review) are not published.
-const UNPUBLISHED = /^(FIX|INT)-/;
+const CORRECTION = /^(FIX|INT)-/;
 const clean = (s) => String(s ?? '').replace(/[`*]/g, '').trim().replace(/^_+|_+$/g, '');
 
 // Every issue of a task file, in order: the URL of the row `| Issue | <url> |` first, then each issue
@@ -151,17 +151,20 @@ export function gitMergedTasks(root, entId, ids) {
 }
 
 // Pure mapping from the parsed delivery to the board items, the parent first. A task gives one item
-// per issue (`urls`, or the single `url`), all with the task's state; an issue already on the list
-// (listed by two tasks) keeps its first item.
-export function boardItems({ parentUrl, tasks, started, merged, andamento, registro, status, gitMerged = new Set() }) {
+// per issue (`urls`, or the single `url`) or one draft. A repeated issue keeps its first item.
+export function boardItems({ parentUrl, tasks, started, reviewing, merged, andamento, registro, status, gitMerged = new Set() }) {
   const items = [];
   const anyTask = tasks.some((t) => andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id));
   if (parentUrl) {
-    const state = merged ? 'merged' : started || anyTask ? 'started' : 'published';
+    const state = merged ? 'merged' : reviewing ? 'review' : started || anyTask ? 'started' : 'published';
     items.push({ kind: 'parent', task: null, url: parentUrl, state, status: status[state] });
   }
   for (const t of tasks) {
     const state = merged ? 'merged' : taskState(t.id, andamento, registro, gitMerged);
+    if (t.draft) {
+      items.push({ kind: 'draft', task: t.id, state, status: status[state], ...t.draft });
+      continue;
+    }
     for (const url of t.urls ?? [t.url]) {
       if (items.some((it) => it.url === url)) continue;
       items.push({ kind: 'task', task: t.id, url, state, status: status[state] });
@@ -175,17 +178,17 @@ export function boardItems({ parentUrl, tasks, started, merged, andamento, regis
 // that same target holds the delivery's plano.md in its tree. A delivery branch with no commit of its
 // own (never built, plan not committed) is contained in the integration just by being cut from it, so
 // containment alone is not proof of a merge.
-function deliveryMerged(root, config, entId, planPath) {
+export function deliveryMerged(root, config, entId, planPath, matches = () => true) {
   const heads = [`refs/heads/baco/${entId}`, `refs/tags/entrega/${entId}`].filter((r) => refExists(r, root));
   const branchNames = [config.branches?.integration, config.branches?.main].filter((b) => typeof b === 'string' && b);
   const targets = branchNames
     .flatMap((b) => [`refs/heads/${b}`, `refs/remotes/origin/${b}`])
     .filter((r) => refExists(r, root));
-  return heads.some((h) => targets.some((t) => isAncestor(h, t, root) && showFile(t, planPath, root) !== null));
+  return heads.some((h) => matches(h) && targets.some((t) => isAncestor(h, t, root) && showFile(t, planPath, root) !== null));
 }
 
 function ghRun(args, root) {
-  const r = spawnSync(process.env.BACO_GH || 'gh', args, { cwd: root, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync(process.env.BACO_GH || 'gh', args, { cwd: root, encoding: 'utf8', timeout: 30000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) return { ok: false, error: r.error.message, stdout: '' };
   if (r.status !== 0) return { ok: false, error: String(r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status ?? r.signal}`, stdout: r.stdout ?? '' };
   return { ok: true, stdout: r.stdout ?? '' };
@@ -395,13 +398,164 @@ export function applyBoardChanges(changes, project, root) {
   return { applied, failed };
 }
 
-function readRecord(path) {
+// The stable marker goes in the body so a title edit or a lost local record cannot create a duplicate.
+const draftKey = (item) => /<!-- baco-board: (\S+) -->/.exec(item?.content?.body ?? '')?.[1];
+const DRAFT_FIELDS = `field(name: $field) {
+  ... on ProjectV2SingleSelectField { id options { id name } }
+}`;
+const DRAFT_CARD = `id
+  content { ... on DraftIssue { body } ... on Issue { body } }
+  fieldValueByName(name: $field) {
+    ... on ProjectV2ItemFieldSingleSelectValue { name }
+  }`;
+const DRAFT_ITEMS_QUERY = `query($project: ID!, $field: String!, $cursor: String) {
+  node(id: $project) {
+    ... on ProjectV2 {
+      ${DRAFT_FIELDS}
+      items(first: 100, after: $cursor, archivedStates: [ARCHIVED, NOT_ARCHIVED]) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${DRAFT_CARD} }
+      }
+    }
+  }
+}`;
+const KNOWN_DRAFTS_QUERY = `query($project: ID!, $field: String!, $cards: [ID!]!) {
+  node(id: $project) { ... on ProjectV2 { ${DRAFT_FIELDS} } }
+  cards: nodes(ids: $cards) {
+    ... on ProjectV2Item { project { id } ${DRAFT_CARD} }
+  }
+}`;
+
+function projectJson(args, root) {
+  const res = ghRun(['project', ...args, '--format', 'json'], root);
+  if (!res.ok) throw new Error(`${args[0]}: ${res.error}`);
+  return JSON.parse(res.stdout);
+}
+
+function readDraftGraphql(query, projectId, fieldName, extra, root) {
+  const res = ghRun(['api', 'graphql', '-f', `query=${query}`, '-f', `project=${projectId}`, '-f', `field=${fieldName}`, ...extra], root);
+  if (!res.ok) throw new Error(`read-back: ${res.error}`);
+  const parsed = JSON.parse(res.stdout);
+  if (parsed?.errors?.length || !parsed?.data?.node) throw new Error('read-back: incomplete Project response');
+  return parsed.data;
+}
+
+function readKnownDraftItems(items, projectId, fieldName, root) {
+  const found = new Map();
+  let field;
+  for (let start = 0; start < items.length; start += 100) {
+    const ids = items.slice(start, start + 100).flatMap(({ cardId }) => ['-F', `cards[]=${cardId}`]);
+    const data = readDraftGraphql(KNOWN_DRAFTS_QUERY, projectId, fieldName, ids, root);
+    if (!Array.isArray(data.cards)) throw new Error('read-back: missing Project items');
+    field = data.node.field;
+    for (const card of data.cards) {
+      const key = draftKey(card);
+      if (key && card?.project?.id === projectId) found.set(key, card);
+    }
+  }
+  return { cards: found, field };
+}
+
+function readDraftItems(changes, projectId, fieldName, root) {
+  const wanted = new Set(changes.map((it) => it.key));
+  const cards = new Map();
+  let cursor, field;
+  do {
+    const data = readDraftGraphql(DRAFT_ITEMS_QUERY, projectId, fieldName, cursor ? ['-f', `cursor=${cursor}`] : [], root);
+    const page = data.node.items;
+    if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== 'boolean') {
+      throw new Error('read-back: incomplete Project items response');
+    }
+    field = data.node.field;
+    for (const card of page.nodes) {
+      const key = draftKey(card);
+      if (wanted.has(key)) cards.set(key, card);
+    }
+    const next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    if (page.pageInfo.hasNextPage && (!next || next === cursor)) throw new Error('read-back: invalid Project items cursor');
+    cursor = next;
+  } while (cursor && cards.size < wanted.size);
+  return { cards, field };
+}
+
+function applyDraftChanges(changes, project, root) {
+  const failed = [];
+  const applied = [];
+  const edited = [];
+  const failure = ({ task: item, key, status }, error) => ({ item, key, status, error });
+  const success = ({ task: item, key, status }, cardId) => ({ item, key, status, cardId });
+  const projectArgs = [String(project.number), '--owner', project.owner];
+  const projectId = projectJson(['view', ...projectArgs], root).id;
+  if (!projectId) throw new Error('missing project ID');
+  const known = readKnownDraftItems(changes.filter((it) => it.cardId), projectId, project.field, root);
+  const unmatched = changes.filter((it) => !known.cards.has(it.key));
+  const scanned = unmatched.length ? readDraftItems(unmatched, projectId, project.field, root) : null;
+  const cards = new Map([...known.cards, ...(scanned?.cards ?? [])]);
+  const field = scanned?.field ?? known.field;
+  for (const it of changes) {
+    try {
+      const existing = cards.get(it.key);
+      if (existing?.fieldValueByName?.name === it.status) {
+        applied.push(success(it, existing.id));
+        continue;
+      }
+      const optionId = field?.options?.find((option) => option.name === it.status)?.id;
+      if (!field?.id || !optionId) throw new Error(`missing field or option: ${project.field} = ${it.status}`);
+      const cardId = existing
+        ? existing.id
+        : projectJson(['item-create', ...projectArgs, '--title', it.title, '--body', it.body], root).id;
+      if (!cardId) throw new Error('missing project item ID');
+      const moved = ghRun(['project', 'item-edit', '--id', cardId, '--project-id', projectId, '--field-id', field.id, '--single-select-option-id', optionId], root);
+      if (!moved.ok) throw new Error(moved.error);
+      edited.push({ it, cardId });
+    } catch (error) {
+      failed.push(failure(it, error.message));
+    }
+  }
+  if (!edited.length) return { applied, failed };
+  try {
+    const verified = readKnownDraftItems(edited, projectId, project.field, root);
+    for (const { it, cardId } of edited) {
+      const card = verified.cards.get(it.key);
+      const actual = card?.fieldValueByName?.name;
+      if (card?.id === cardId && actual === it.status) applied.push(success(it, cardId));
+      else failed.push(failure(it, `read-back: expected "${it.status}", got "${actual ?? '-'}"`));
+    }
+  } catch (error) {
+    for (const { it } of edited) failed.push(failure(it, error.message));
+  }
+  return { applied, failed };
+}
+
+async function syncDraftChanges(changes, project, root, entId) {
+  // Lock across manual calls, the background hook, and linked worktrees of this repository.
+  // A second caller that already planned the same draft reads the board again after taking the lock.
+  let lock;
+  try {
+    const lockBase = join(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root), 'baco-board');
+    mkdirSync(lockBase, { recursive: true });
+    lock = await acquireQueue({ owner: { root, layer: entId }, lockDir: join(lockBase, `${entId}.lock`), timeoutMs: 2000, pollMs: 100 });
+    return applyDraftChanges(changes, project, root);
+  } catch (error) {
+    return { applied: [], failed: changes.map((it) => ({ item: it.task, key: it.key, status: it.status, error: error.message })) };
+  } finally {
+    lock?.release();
+  }
+}
+
+function readRecord(path, project) {
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
-    return data && typeof data.applied === 'object' && data.applied !== null ? data.applied : {};
-  } catch {
-    return {};
-  }
+    if (data.project?.owner === project.owner && data.project?.number === project.number && (data.project?.field ?? 'Status') === project.field) return data;
+  } catch { /* Missing or unreadable record: verify again. */ }
+  return {};
+}
+
+function saveRecord(path, project, applied, drafts) {
+  const temp = `${path}.${process.pid}.tmp`;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(temp, JSON.stringify({ project: { owner: project.owner, number: project.number, field: project.field }, applied, drafts }, null, 2) + '\n');
+  renameSync(temp, path);
 }
 
 export async function run(args, ctx) {
@@ -417,29 +571,43 @@ export async function run(args, ctx) {
   }
 
   const tasks = [];
+  const corrections = [];
   const missing = [];
   const taskDir = join(dir, 'tarefas');
-  const names = existsSync(taskDir) ? readdirSync(taskDir).filter((n) => TASK_FILE.test(n) && !UNPUBLISHED.test(n)) : [];
+  const names = existsSync(taskDir) ? readdirSync(taskDir).filter((n) => TASK_FILE.test(n)) : [];
   names.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   for (const name of names) {
     const id = TASK_FILE.exec(name)[1];
-    const urls = taskIssues(readText(join(taskDir, name)));
+    const path = join(taskDir, name);
+    const md = readText(path);
+    const urls = taskIssues(md);
     if (urls.length) tasks.push({ id, urls });
+    else if (CORRECTION.test(id)) corrections.push({ id, path, title: headings(md).find((h) => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() });
     else missing.push(id);
   }
   const progressPath = join(dir, 'progresso.md');
   const progressMd = existsSync(progressPath) ? readText(progressPath) : '';
   const parentUrl = parentIssue(progressMd);
   const { andamento, registro, started } = readProgress(progressMd);
+  const reviewing = /^\s*[-*]\s+\*\*revisao da entrega:\*\*\s+`?em andamento`?\s*$/m.test(fold(progressMd));
   const planPath = relative(ctx.root, join(dir, 'plano.md')).split(sep).join('/');
   const merged = deliveryMerged(ctx.root, ctx.config, entId, planPath);
-  const gitMerged = merged ? new Set() : gitMergedTasks(ctx.root, entId, tasks.map((t) => t.id));
-  const items = boardItems({ parentUrl, tasks, started, merged, andamento, registro, status: project.status, gitMerged });
+  const gitMerged = gitMergedTasks(ctx.root, entId, [...(merged ? [] : tasks), ...corrections].map((it) => it.id));
+  for (const { id, path, title } of corrections) {
+    if (!parentUrl || !(andamento.has(id) || registro.has(id) || gitMerged.has(id))) continue;
+    const key = `${parentUrl}/${entId}/${id}`;
+    tasks.push({ id, draft: {
+      key,
+      title: `${entId} ${id}${title ? ` | ${title}` : ''}`.slice(0, 200),
+      body: `${parentUrl}\n\n\`${relative(ctx.root, path).split(sep).join('/')}\`\n\n<!-- baco-board: ${key} -->`,
+    } });
+  }
+  const items = boardItems({ parentUrl, tasks, started, reviewing, merged, andamento, registro, status: project.status, gitMerged });
 
   // --applied <url>=<status>: the conductor set that column and read it back.
   const recordPath = join(ctx.root, '.baco', 'logs', `quadro-${entId}.json`);
   const recordRel = `.baco/logs/quadro-${entId}.json`;
-  const applied = readRecord(recordPath);
+  const { applied = {}, drafts = {} } = readRecord(recordPath, project);
   const columns = Object.values(project.status);
   const updates = [];
   for (const a of appliedArgs) {
@@ -452,26 +620,34 @@ export async function run(args, ctx) {
   }
   if (updates.length) {
     for (const [url, status] of updates) applied[url] = status;
-    mkdirSync(join(ctx.root, '.baco', 'logs'), { recursive: true });
-    writeFileSync(recordPath, JSON.stringify({ project: { owner: project.owner, number: project.number }, applied }, null, 2) + '\n');
+    saveRecord(recordPath, project, applied, drafts);
   }
 
   for (const it of items) {
-    it.recorded = applied[it.url] ?? null;
+    it.recorded = (it.kind === 'draft' ? drafts[it.key]?.status : applied[it.url]) ?? null;
     it.change = args.flags.all === true || it.recorded !== it.status;
   }
   const changes = items.filter((it) => it.change);
-  const multi = new Set(tasks.filter((t) => t.urls.length > 1).map((t) => t.id));
+  const multi = new Set(tasks.filter((t) => t.urls?.length > 1).map((t) => t.id));
   const label = (task, url) => (task ? issueLabel(task, url, multi.has(task)) : entId);
-  const command =(it) => `gh project item-edit ${project.number} --owner ${project.owner} --url ${it.url} --field "${project.field}" --value "${it.status}"`;
+  const command = (it) => it.kind === 'draft'
+    ? `baco board ${entId} --apply`
+    : `gh project item-edit ${project.number} --owner ${project.owner} --url ${it.url} --field "${project.field}" --value "${it.status}"`;
 
   if (args.flags.apply === true) {
-    const { applied: moved, failed } = changes.length ? applyBoardChanges(changes, project, ctx.root) : { applied: [], failed: [] };
-    if (moved.length) {
-      for (const m of moved) applied[m.url] = m.status;
-      mkdirSync(join(ctx.root, '.baco', 'logs'), { recursive: true });
-      writeFileSync(recordPath, JSON.stringify({ project: { owner: project.owner, number: project.number }, applied }, null, 2) + '\n');
+    const { applied: moved, failed } = applyBoardChanges(changes.filter((it) => it.kind !== 'draft'), project, ctx.root);
+    const draftChanges = changes.filter((it) => it.kind === 'draft').map((it) => ({ ...it, cardId: drafts[it.key]?.cardId }));
+    if (draftChanges.length) {
+      const synced = await syncDraftChanges(draftChanges, project, ctx.root, entId);
+      moved.push(...synced.applied);
+      failed.push(...synced.failed);
+      for (const f of synced.failed) delete drafts[f.key];
     }
+    for (const m of moved) {
+      if (m.key) drafts[m.key] = { status: m.status, cardId: m.cardId };
+      else applied[m.url] = m.status;
+    }
+    if (moved.length || draftChanges.length) saveRecord(recordPath, project, applied, drafts);
     const messages = [{ key: 'board.summary', params: { ent: entId, owner: project.owner, number: project.number, total: items.length, changes: changes.length } }];
     if (!parentUrl) messages.push({ key: 'board.parent_missing' });
     if (missing.length) messages.push({ key: 'board.tasks_missing', params: { tasks: missing.join(', ') } });
@@ -519,7 +695,7 @@ export async function run(args, ctx) {
   if (missing.length) messages.push({ key: 'board.tasks_missing', params: { tasks: missing.join(', ') } });
   for (const it of changes) messages.push({ key: 'board.change', params: { item: label(it.task, it.url), status: it.status, command: command(it) } });
   if (updates.length) messages.push({ key: 'board.recorded', params: { n: updates.length, path: recordRel } });
-  if (changes.length) messages.push({ key: 'board.next', params: { ent: entId } });
+  if (changes.some((it) => it.kind !== 'draft')) messages.push({ key: 'board.next', params: { ent: entId } });
   return {
     code: 0,
     data: {

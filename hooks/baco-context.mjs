@@ -66,6 +66,9 @@ try {
     const root = bacoRoot(cwd);
     if (root) {
       let text = hook.compact ? NOTE + AFTER_COMPACT : NOTE;
+      if (hook.host === 'codex' && hook.session) {
+        text += ` Use codex:${hook.session} as the conductor identifier for this conversation and for cost measurement.`;
+      }
       try {
         const problems = harnessFileProblems(root, loadConfig(root));
         if (problems.length) text += harnessNote(problems);

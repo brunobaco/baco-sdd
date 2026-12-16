@@ -314,6 +314,55 @@ test('warns when the layer wrote no JUnit XML; an updated XML counts as written'
   assert.doesNotMatch(r.stderr, /api[^\n]*JUnit/);
 });
 
+const PARALLEL_SH = `set -eu
+name=$1
+peer=$2
+mkdir -p .baco/logs
+touch ".baco/logs/$name.ready"
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  [ ! -f ".baco/logs/$peer.ready" ] || break
+  sleep 0.1
+done
+[ -f ".baco/logs/$peer.ready" ]
+printf '<testsuite><testcase name="%s"/></testsuite>' "$name" > "$BACO_JUNIT_DIR/results.xml"
+`;
+
+test('parallel groups overlap, keep separate JUnit reports and return results in layer order', async () => {
+  const dir = await makeRepo({
+    ...config('tests:\n  unit: "sh fx/group.sh unit lint"\n  lint: "sh fx/group.sh lint unit"\n  parallel: [[unit, lint]]\n'),
+    'fx/group.sh': PARALLEL_SH,
+  });
+  const r = await cli(dir, ['--all', '--json']);
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  assert.deepEqual(JSON.parse(r.stdout).runs.map(({ layer, junitWritten }) => [layer, junitWritten]), [['unit', true], ['lint', true]]);
+  assert.match(read(dir, '.baco/junit/unit@results.xml'), /name="unit"/);
+  assert.match(read(dir, '.baco/junit/lint@results.xml'), /name="lint"/);
+  assert.equal(stampOf(dir).passed, true);
+});
+
+test('parallel runs keep the other layer result on failure and reject missing reports', async () => {
+  for (const [exit, expected] of [[1, 1], [0, 65]]) {
+    const dir = await makeRepo({
+      ...config(`tests:\n  unit: "exit ${exit}"\n  rules: "sh fx/proof.sh"\n  parallel: [[unit, rules]]\n`),
+      'fx/proof.sh': `echo '<testsuite><testcase name="rule"/></testsuite>' > "$BACO_JUNIT_DIR/result.xml"\n`,
+    });
+    const r = await cli(dir, ['--all', '--json']);
+    assert.equal(r.code, expected, r.stderr + r.stdout);
+    assert.equal(stampOf(dir).passed, false);
+    assert.match(read(dir, '.baco/junit/rules@result.xml'), /name="rule"/);
+  }
+});
+
+test('parallel groups cannot admit layers in the machine or database queue', async () => {
+  for (const queue of ['  database: { lint: shared }\n', '  queue: [lint]\n']) {
+    const dir = await makeRepo(config(`tests:\n  unit: "exit 1"\n  lint: "exit 1"\n  parallel: [[unit, lint]]\n${queue}`));
+    const r = await cli(dir, ['--all', '--json']);
+    assert.equal(r.code, 65, r.stderr + r.stdout);
+    assert.match(r.stdout, /tests\.parallel/);
+    assert.ok(!existsSync(join(dir, STAMP)));
+  }
+});
+
 test('queue: an e2e layer waits for a live holder and gives up after BACO_QUEUE_TIMEOUT (65); other layers do not wait', async () => {
   const dir = await makeRepo(config('tests:\n  unit: "touch unit-ran"\n  e2e_web: "touch e2e-ran"\n'));
   const tmp = tmpQ();
@@ -540,6 +589,69 @@ test('battery stamp: a re-run of one layer with files, without --quick, on the s
   await cli(dir, ['--layer', 'api', '--', 'tests/soma.test.js']);
   s = stampOf(dir);
   assert.equal(s.reruns.length, 1);
+});
+
+test('filtered re-runs record their own JUnit without replacing the complete battery reports', async () => {
+  const dir = await batteryRepo();
+  assert.equal((await cli(dir, ['--all'])).code, 1);
+  const canonical = '.baco/junit/api.xml';
+  const original = read(dir, canonical);
+  assert.match(original, /<failure/);
+  const r = await cli(dir, ['--layer', 'api', '--json', '--', 'tests/soma.test.js']);
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  const [run] = JSON.parse(r.stdout).runs;
+  assert.equal(run.junitWritten, true);
+  assert.equal(read(dir, canonical), original);
+  assert.deepEqual(run.junitReports.map((path) => read(dir, path)), [PASSING_XML]);
+  assert.deepEqual(stampOf(dir).reruns[0].passed, ['[CA-001] soma dois números']);
+});
+
+test('a quick layer after the full battery preserves proof for the other profiles', async () => {
+  const dir = await makeRepo({
+    ...config('tests:\n  unit: "sh fx/test.sh full"\ntests_quick:\n  unit: "sh fx/test.sh quick"\n'),
+    'fx/test.sh': `mkdir -p .baco/junit
+echo "<testsuite><testcase name='$1'/></testsuite>" > .baco/junit/unit.xml
+`,
+  });
+  assert.equal((await cli(dir, ['--all'])).code, 0);
+  const r = await cli(dir, ['--layer', 'unit', '--quick', '--json']);
+  assert.equal(r.code, 0);
+  assert.match(read(dir, '.baco/junit/unit.xml'), /full/);
+  assert.match(read(dir, JSON.parse(r.stdout).runs[0].junitReports[0]), /quick/);
+  assert.deepEqual(stampOf(dir).reruns, []);
+});
+
+test('filtered failures and previously passing tests now skipped invalidate a complete battery', async () => {
+  const dir = await makeRepo({
+    ...config('tests:\n  unit: "sh fx/test.sh"\n'),
+    'fx/pass.xml': '<testsuite><testcase name="A"/></testsuite>',
+    'fx/skip.xml': '<testsuite><testcase name="A"><skipped/></testcase></testsuite>',
+    'fx/test.sh': 'mkdir -p .baco/junit\ncase "$1" in fail) exit 1;; skip) cp fx/skip.xml .baco/junit/unit.xml;; *) cp fx/pass.xml .baco/junit/unit.xml;; esac\n',
+  });
+  assert.equal((await cli(dir, ['--all'])).code, 0);
+  assert.equal((await cli(dir, ['--layer', 'unit', '--quick', '--', 'fail'])).code, 1);
+  assert.equal((await cli(dir, ['--layer', 'unit', '--', 'skip'])).code, 0);
+  const { passed, reruns } = stampOf(dir);
+  assert.equal(passed, true);
+  assert.deepEqual(reruns.map(({ exit, invalidated }) => [exit, invalidated]), [[1, true], [0, true]]);
+  const reports = readdirSync(join(dir, '.baco/junit')).filter((file) => file.endsWith('.xml'));
+  assert.deepEqual(reports.map((file) => read(dir, `.baco/junit/${file}`)).sort(), [read(dir, 'fx/pass.xml'), read(dir, 'fx/skip.xml')].sort());
+  assert.equal((await cli(dir, ['--all'])).code, 0);
+  assert.deepEqual(stampOf(dir).reruns, []);
+  assert.deepEqual(readdirSync(join(dir, '.baco/junit')).filter((file) => file.endsWith('.xml')), ['unit.xml']);
+});
+
+test('a filtered run on changed code keeps the old battery available without feeding it to the next trace', async () => {
+  const dir = await batteryRepo();
+  assert.equal((await cli(dir, ['--all'])).code, 1);
+  const oldXml = read(dir, '.baco/junit/api.xml');
+  commit(dir, { 'src/app.js': 'changed\n' }, 'change code');
+  assert.equal((await cli(dir, ['--layer', 'api', '--', 'file.js'])).code, 0);
+  assert.equal(read(dir, '.baco/junit/api.xml'), PASSING_XML);
+  assert.ok(!existsSync(join(dir, '.baco/junit/unit.xml')));
+  const backup = readdirSync(join(dir, '.baco/junit')).find((file) => file.startsWith('.baco-before-filter-'));
+  assert.equal(read(dir, `.baco/junit/${backup}/api.xml`), oldXml);
+  assert.deepEqual(stampOf(dir).reruns, []);
 });
 
 test('resolveQueueBase: shared /tmp when writable, the session TMPDIR when a sandbox makes /tmp read-only', async () => {

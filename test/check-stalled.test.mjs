@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { rmSync, utimesSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeRepo } from './helpers/tmprepo.mjs';
@@ -36,6 +37,47 @@ test('local finish stops alerts without changing tracked files and expires on ne
   writeFileSync(file, prog({ proximo: 'nova tarefa' }));
   utimesSync(file, old, old);
   assert.equal(await check(), 2);
+});
+
+test('a merged snapshot waiting for the person stays quiet, new progress wakes it up', async t => {
+  const path = 'docs/entregas/ENT-001-app/progresso.md';
+  const dir = await makeRepo({
+    [path]: prog(), 'docs/entregas/ENT-001-app/plano.md': '# Plan',
+    '.baco/config.yaml': 'language: pt-BR\nbranches:\n  main: main\n  integration: develop\n',
+  }, t);
+  const git = (...args) => execFileSync('git', args, { cwd: dir });
+  const check = async () => {
+    const old = new Date(Date.now() - 3600000);
+    utimesSync(join(dir, path), old, old);
+    return main(['check-stalled', '--cwd', dir], capture().io);
+  };
+  git('switch', '-qc', 'baco/ENT-001');
+  git('commit', '--allow-empty', '-qm', 'delivery');
+  assert.equal(await check(), 2);
+  git('branch', 'develop');
+  assert.equal(await check(), 0);
+  git('tag', 'entrega/ENT-001');
+  git('switch', '-q', 'develop');
+  git('branch', '-d', 'baco/ENT-001');
+  assert.equal(await check(), 0);
+  writeFileSync(join(dir, path), prog({ proximo: 'retomada' }));
+  assert.equal(await check(), 2);
+});
+
+test('stalled notices only identify the current conductor on every host', async t => {
+  const path = 'docs/entregas/ENT-001-app/progresso.md';
+  const dir = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n', [path]: prog() }, t);
+  for (const host of ['claude', 'codex', 'antigravity']) {
+    const url = '/portal/?chat=' + host + '%3Aabc&de=demo';
+    const field = '[current](' + url + ') (antes: [previous](/portal/?chat=codex%3Axyz))';
+    writeFileSync(join(dir, path), prog({ conversa: field }));
+    const old = new Date(Date.now() - 3600000);
+    utimesSync(join(dir, path), old, old);
+    const { io, out } = capture();
+    assert.equal(await main(['check-stalled', '--json', '--cwd', dir], io), 2);
+    assert.equal(JSON.parse(out.stdout).deliveries[0].conductor, url);
+    assert.equal(parseRetomada(prog({ conversa: field })).conductor, field);
+  }
 });
 
 test('parseRetomada extracts status, autonomous flag, conductor conversation and next step', () => {

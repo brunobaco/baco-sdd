@@ -6,7 +6,7 @@
 
 BACO-SDD takes a product need from idea to verified delivery, with the specification (spec) as the contract. It conducts the work in phases, stops at human decisions, and proves with tests that what was asked was built.
 
-It is a portable skill in the open Agent Skills format, paired with a zero-dependency Node verification engine and a Claude Code plugin that adds commands, dedicated agents, and automatic guards. The full experience runs through the Claude Code plugin. On Antigravity, BACO generates its own native plugin with subagents and guards. On other tools (Codex and any tool supporting Agent Skills), the skill runs with the same phases and engine, without the plugin guards. See [Where it works](#where-it-works) for a feature-by-feature breakdown.
+BACO-SDD pairs an Agent Skills package with a zero-dependency Node verification engine. Plugins for Claude Code, Antigravity and Codex add commands, agents and guards. See [Where it works](#where-it-works).
 
 Version 1.14.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v1.14.0), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
 
@@ -107,7 +107,7 @@ The "Enforced by" column states where each guard comes from: **engine** (works i
 | Independent cross-tool review | Who wrote the code never reviews it. The delivery PR is reviewed preferably by another AI tool (such as Codex or Antigravity, read-only), without seeing the delivery records. The answer is imported straight from the reviewer's file, never edited by the conductor, and is rejected if stale, from another round, or missing what was checked. | engine (import) and method (reviewer isolation) |
 | Tool check before planning | An AI tool only enters a plan after passing a short check on this machine, in the mode and sandbox it will use, verifying reading, writing, network, local port, and that BACO's command rules loaded. If rules did not load, it does not build. | method |
 | Sandbox per AI tool | Each tool works in a configured sandbox: `protegida`, `rede` (default), or `livre`. In `rede`, Codex writes only in the task folder with network and local ports, and Claude Code writes only in the project folder and reaches only approved domains. Antigravity accepts `protegida` (its default), `rede`, and `livre`, all built from BACO rules: in `protegida` and `rede`, a hook refuses writes outside the task folder. See [AI tool sandboxes](#ai-tool-sandboxes). | tool |
-| Codex command rules | BACO installs `.codex/rules/baco.rules`, denying `sudo`, `git push`, `git commit`, `git reset --hard`, `rm -rf`, and `gh` in any sandbox. Only the conductor commits and pushes. It is a command filter, not a wall: a command hidden inside a script can slip past. | tool (Codex rules) |
+| Codex command rules | The main checkout uses `conductor.rules` at `.codex/rules/baco.rules`. External implementation worktrees use the stricter `baco.rules`, also denying `git commit`, `git push` and `gh`. Only the conductor commits and pushes. | tool (Codex rules) |
 | Clean install proof | The skeleton task proves clean install and tests in a fresh worktree, so a missing compiler or system library surfaces in the first task. Reviewers verify by running, or mark as not verified. | method |
 | Acceptance validator | Before the report, an agent checks that the proof behind each criterion matches what the criterion says, reading test bodies and running them when in doubt. | method (`acceptance-validator` role) |
 | Accepted ADRs are immutable | An accepted ADR is never rewritten: a new decision becomes a new ADR superseding the old one, with a link. | method |
@@ -197,21 +197,21 @@ Everything is plain text, readable by people and any AI tool, even without BACO 
 
 Requirements: git and Node 22 or newer on the machine, plus an AI tool that works inside the project folder with terminal access. Web or desktop chat apps without terminal, git, and Node cannot run the engine.
 
-| Feature | Claude Code with plugin | Claude Code skill-only | Antigravity with generated plugin | Codex and others |
-|---|---|---|---|---|
-| Phases, gates, document templates | yes | yes | yes | yes |
-| Verification engine (all guards marked "engine") | yes | yes | yes | yes |
-| `/baco:*` commands | yes | no, ask in plain text | ask by name ("baco executar ENT-001") | no, ask in plain text |
-| Dedicated agents with model, effort, and tool limits (read-only reviewers) | yes, 18 agents | no, generic subagents | yes, 18 subagents, conductor's model, no per-role effort | tool-dependent; without subagents, roles run inline with warning |
-| Automatic edit block on `main` and `develop` | yes | no, prose and `check-branch` only | yes | no, prose and `check-branch` only |
-| Guard against writes outside the project | yes | no | yes | no |
-| Autonomous execution guard (`autonomy-guard`: blocks questions and mid-run stops) | yes | no | yes | no |
-| Auto-detects BACO projects on start, checks harness files, and warns on new version | yes | no | yes | no |
-| Conversation size warning and post-compaction re-read | yes | no | warning only | no, uses the tool's own indicator |
-| Real cost measurement (`cost measure`) | yes | yes | yes | Codex and OpenCode yes; others no |
-| Updating | `claude plugin update baco@baco-sdd` | copy folder again | regenerate plugin | copy folder again |
+| Feature | Claude Code with plugin | Claude Code skill-only | Antigravity with generated plugin | Codex plugin | Other or skill-only |
+|---|---|---|---| --- |---|
+| Phases, gates, document templates | yes | yes | yes | yes | yes |
+| Verification engine (all guards marked "engine") | yes | yes | yes | yes | yes |
+| `/baco:*` commands | yes | no, ask in plain text | ask by name ("baco executar ENT-001") | `$baco:<name>` skills | no, ask in plain text |
+| Dedicated agents | yes, 18 agents | no, generic subagents | yes, 18 subagents, conductor's model, no per-role effort | 18 TOML profiles, per-role effort | tool-dependent; without subagents, roles run inline with warning |
+| Automatic edit block on `main` and `develop` | yes | no, prose and `check-branch` only | yes | yes, `apply_patch` | no, prose and `check-branch` only |
+| Guard against writes outside the project | yes | no | yes | yes | no |
+| Autonomous execution guard (`autonomy-guard`: blocks questions and mid-run stops) | yes | no | yes | yes, covered tools only | no |
+| Auto-detects BACO projects on start, checks harness files, and warns on new version | yes | no | yes | yes | no |
+| Conversation size warning and post-compaction re-read | yes | no | warning only | yes | no, uses the tool's own indicator |
+| Real cost measurement (`cost measure`) | yes | yes | yes | yes | Codex and OpenCode yes; others no |
+| Updating | `claude plugin update baco@baco-sdd` | copy folder again | regenerate plugin | regenerate and check trust | copy folder again |
 
-Tested end to end in Claude Code with the plugin in two setups: Codex reviewing the PR read-only, and Codex building in `rede` with Claude conducting and reviewing (also in `rede`). On Antigravity, the plugin hooks, read-only review, and a test build task were verified in live sessions, still without a full end-to-end delivery conducted or built by it. On other tools the skill follows the Agent Skills format without its own end-to-end run.
+Tested end to end in Claude Code with the plugin in two setups: Codex reviewing the PR read-only, and Codex building in `rede` with Claude conducting and reviewing (also in `rede`). On Antigravity, the plugin hooks, read-only review, and a test build task were verified in live sessions, still without a full end-to-end delivery conducted or built by it. A supervised Codex run covered implementation, task review and cost measurement. Hook enforcement requires approval in `/hooks` and depends on the events exposed by the client. On other tools the skill follows the Agent Skills format without its own end-to-end run.
 
 ## Installing in Claude Code (plugin, recommended)
 
@@ -246,6 +246,18 @@ node baco-sdd/tools/antigravity.mjs
 The plugin is written to `~/.gemini/config/plugins/baco` (or another folder via `--dest <folder>`), with all 18 roles as `baco-<role>` subagents, commands as `baco-<name>` skills, and the 6 protection hooks. Validate with `antigravity plugin validate ~/.gemini/config/plugins/baco`. To update, run `git pull` in the repository and run the same command again; it only overwrites a folder it generated itself. Open a new conversation after generating.
 
 In Antigravity, `/baco-executar` does not expand as a slash command: ask by name, for example "baco executar ENT-001". Subagents inherit the main conversation's model (the locator uses the lighter tier), since Antigravity does not accept per-subagent model or effort.
+
+## Installing in Codex
+
+From this checkout, use the Codex account that will conduct deliveries.
+
+```sh
+node tools/install-codex.mjs
+```
+
+This registers the local `baco-sdd-local` marketplace and installs `baco-*.toml` profiles under `$CODEX_HOME/agents` (default `~/.codex/agents`). Exit code 2 means hooks need review. Inspect the BACO entries in `/hooks`, trust the ones you recognize, rerun the installer and open a new conversation. Updates can require another review. Project trust for command rules is separate.
+
+Try `$baco:status` or `$baco:executar ENT-001`. Roles inherit the model by default. The locator uses a read-only sandbox. Other roles follow their file contracts and the conductor inspects changes. Guards depend on client event coverage. With hooks inactive, check the branch and files before editing and monitor context manually.
 
 ## Installing the skill (Codex, Antigravity, and others)
 

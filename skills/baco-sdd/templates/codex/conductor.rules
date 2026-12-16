@@ -1,0 +1,34 @@
+# Regras do condutor na raiz do projeto (.codex/rules/baco.rules).
+# O plano e as aprovações continuam valendo para cada operação.
+# Na pasta de um implementador externo, use o modelo específico baco.rules.
+
+prefix_rule(
+    pattern = ["sudo"],
+    decision = "forbidden",
+    justification = "BACO: sudo não é permitido.",
+    match = [["sudo", "-n", "true"], ["sudo", "apt", "install", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f"]],
+    decision = "forbidden",
+    justification = "BACO: envio forçado pode apagar trabalho alheio.",
+    match = [["git", "push", "--force", "origin", "main"], ["git", "push", "-f"]],
+    not_match = [["git", "push", "origin", "baco/example"]],
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "BACO: reset --hard apaga trabalho sem volta.",
+    match = [["git", "reset", "--hard", "HEAD~1"]],
+    not_match = [["git", "reset", "HEAD", "arquivo"]],
+)
+
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr", "-Rf", "-rF", "-fR", "-FR", "-RF"]],
+    decision = "forbidden",
+    justification = "BACO: rm -rf não é permitido; apague arquivo por arquivo.",
+    match = [["rm", "-rf", "pasta"], ["rm", "-fr", "/"]],
+    not_match = [["rm", "arquivo.txt"]],
+)

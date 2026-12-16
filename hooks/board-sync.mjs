@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, githubProject } from '../skills/baco-sdd/scripts/lib/config.mjs';
+import { shellWrites } from '../skills/baco-sdd/scripts/lib/shellwrites.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
 import { readHookInput, quietAnswer } from './host.mjs';
 
@@ -169,8 +170,22 @@ export function runBoardSyncWorker({ entId, root, execFn = spawnSync, maxRounds 
   return rounds;
 }
 
-export function maybeSyncBoard(hook, { spawnFn = spawn, nowFn = () => Date.now(), ttlMs = DEFAULT_LOCK_TTL_MS, maxLogBytes = MAX_LOG_BYTES } = {}) {
+export function maybeSyncBoard(hook, options) {
   if (!hook || hook.subagent()) return false;
+  let paths = hook.patchPaths ?? [hook.filePath];
+  if (hook.host === 'codex' && hook.tool === 'Bash' && hook.command) {
+    paths = shellWrites(hook.command).targets
+      .filter(t => !t.expands && !t.glob && !t.tilde && (!t.afterCd || isAbsolute(t.value)))
+      .map(t => t.value);
+  }
+  let scheduled = false;
+  for (const filePath of new Set(paths)) {
+    if (syncFile({ cwd: hook.cwd, filePath }, options)) scheduled = true;
+  }
+  return scheduled;
+}
+
+function syncFile(hook, { spawnFn = spawn, nowFn = () => Date.now(), ttlMs = DEFAULT_LOCK_TTL_MS, maxLogBytes = MAX_LOG_BYTES } = {}) {
   const entId = extractDeliveryFromPath(hook.filePath);
   if (!entId) return false;
   // Derive project root from the edited file path, never blindly from cwd.

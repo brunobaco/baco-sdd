@@ -335,7 +335,10 @@ Object.assign(messages['pt-BR'], {
   'verdict.reason.no_line': 'Não encontrei a linha VEREDITO.',
   'verdict.reason.unknown_value': 'Valor de VEREDITO desconhecido: "{value}".',
   'verdict.reason.malformed_finding': 'Achado mal formado: {line}',
-  'verdict.reason.contradictory': 'O veredito "aprovado" veio com achado crítico ou importante, o que é contraditório. Peça ao revisor para escolher "ajustes" ou remover o achado.',
+  'verdict.reason.contradictory': 'O veredito "aprovado" veio com achado que exige correção. Peça ao revisor para conferir o veredito e os achados.',
+  'verdict.reason.missing_impact': 'Falta indicar o impacto (promessa, fluxo, risco, prova ou fora) neste achado importante: {line}',
+  'verdict.reason.inconsistent_impact': 'A gravidade "{severity}" é incompatível com o impacto "{impact}".',
+  'verdict.reason.no_required_fix': 'O veredito "{verdict}" veio só com achados opcionais. Peça ao revisor para conferir o veredito e os achados.',
   'verdict.reason.no_findings': 'O veredito "{verdict}" veio sem achados.',
   'verdict.reason.no_scope': 'A resposta não traz a seção "## O que foi conferido" com pelo menos uma frase dizendo o que o revisor olhou. Peça a ele que responda de novo com essa seção preenchida.',
   'handoff.h.reminder': 'Responda agora somente no formato obrigatório acima.',
@@ -381,7 +384,10 @@ Object.assign(messages.en, {
   'verdict.reason.no_line': 'No VEREDITO line found.',
   'verdict.reason.unknown_value': 'Unknown VEREDITO value: "{value}".',
   'verdict.reason.malformed_finding': 'Malformed finding: {line}',
-  'verdict.reason.contradictory': 'Verdict "aprovado" came with a critical or important finding, which is contradictory. Ask the reviewer to choose "ajustes" or remove the finding.',
+  'verdict.reason.contradictory': 'Verdict "aprovado" came with a finding that requires a fix. Ask the reviewer to check the verdict and the findings.',
+  'verdict.reason.missing_impact': 'This important finding lacks an impact label (promessa, fluxo, risco, prova or fora): {line}',
+  'verdict.reason.inconsistent_impact': 'Severity "{severity}" conflicts with impact "{impact}".',
+  'verdict.reason.no_required_fix': 'Verdict "{verdict}" came with optional findings only. Ask the reviewer to check the verdict and the findings.',
   'verdict.reason.no_findings': 'Verdict "{verdict}" came with no findings.',
   'verdict.reason.no_scope': 'The answer has no "## O que foi conferido" section with at least one sentence on what the reviewer looked at. Ask for the answer again with that section filled in.',
   'handoff.h.reminder': 'Reply now only in the mandatory format above.',
@@ -603,6 +609,8 @@ Object.assign(messages['pt-BR'], {
   'runtests.passed': 'Camada {layer}: passou ({seconds} s).',
   'runtests.failed': 'Camada {layer}: falhou (código {exit}, {seconds} s).',
   'runtests.no_junit': '[baco] Aviso: a camada {layer} não gravou relatório JUnit em {dir}; o motor não enxerga esses testes. Ajuste o comando para gravar o XML nessa pasta.',
+  'runtests.parallel_no_junit': 'A camada {layer} deve gravar seu XML na pasta indicada por BACO_JUNIT_DIR.',
+  'runtests.filtered_junit': 'Relatórios do filtro em {layer}: {files}.',
   'runtests.unknown_layer': 'Camada de testes desconhecida: {layer}. Camadas configuradas: {layers}.',
   'runtests.no_command': 'A camada {layer} não tem comando em {section}.',
   'runtests.no_layers': 'Nenhuma camada de testes configurada em tests (.baco/config.yaml).',
@@ -635,6 +643,8 @@ Object.assign(messages.en, {
   'runtests.passed': 'Layer {layer}: passed ({seconds} s).',
   'runtests.failed': 'Layer {layer}: failed (exit {exit}, {seconds} s).',
   'runtests.no_junit': '[baco] Warning: layer {layer} wrote no JUnit report in {dir}; the engine cannot see those tests. Make the command write its XML there.',
+  'runtests.parallel_no_junit': 'Layer {layer} must write its XML to the folder set by BACO_JUNIT_DIR.',
+  'runtests.filtered_junit': 'Filtered reports for layer {layer}: {files}.',
   'runtests.unknown_layer': 'Unknown test layer: {layer}. Configured layers: {layers}.',
   'runtests.no_command': 'Layer {layer} has no command in {section}.',
   'runtests.no_layers': 'No test layer configured in tests (.baco/config.yaml).',
@@ -927,7 +937,7 @@ Object.assign(messages.en, {
 // 1.2.0: GitHub Project board that mirrors the delivery's tasks.
 Object.assign(messages['pt-BR'], {
   'board.not_configured': 'Nenhum quadro do GitHub Project configurado (github.project, com github em tracker): nada a espelhar.',
-  'board.summary': 'Quadro {owner}/{number}, entrega {ent}: {total} issue(s), {changes} para atualizar.',
+  'board.summary': 'Quadro {owner}/{number}, entrega {ent}. {total} cartão(ões), {changes} para atualizar.',
   'board.parent_missing': 'Aviso: o progresso.md não tem a linha "Issue mãe" com o endereço da issue da entrega; ela fica fora do quadro.',
   'board.tasks_missing': 'Aviso: tarefa(s) sem a linha "Issue" no arquivo da tarefa, fora do quadro: {tasks}.',
   'board.change': '- {item} -> {status}: {command}',
@@ -947,7 +957,7 @@ Object.assign(messages['pt-BR'], {
 
 Object.assign(messages.en, {
   'board.not_configured': 'No GitHub Project board configured (github.project, with github in tracker): nothing to mirror.',
-  'board.summary': 'Board {owner}/{number}, delivery {ent}: {total} issue(s), {changes} to update.',
+  'board.summary': 'Board {owner}/{number}, delivery {ent}: {total} card(s), {changes} to update.',
   'board.parent_missing': 'Warning: progresso.md has no "Issue mãe" line with the delivery issue URL; it stays off the board.',
   'board.tasks_missing': 'Warning: task(s) with no "Issue" row in the task file, off the board: {tasks}.',
   'board.change': '- {item} -> {status}: {command}',
@@ -1034,6 +1044,7 @@ Object.assign(messages['pt-BR'], {
   'mergecheck.battery.target_moved': '{ref} recebeu commits que não estão em {branch}; traga o destino para a entrega e rode a bateria de novo.',
   'mergecheck.battery.failed': 'a bateria falhou e falta passar em duas novas execuções só do que falhou, sem falhar em nenhuma: {tests}.',
   'mergecheck.battery.failed_again': 'falhou de novo ao rodar só o que falhou, então é falha real (corrija o código ou o teste antes da junção): {tests}.',
+  'mergecheck.battery.filtered_adverse': 'o teste filtrado mudou o resultado da bateria em {layers}; confira o relatório do filtro e rode a bateria completa de novo após resolver o problema.',
   'mergecheck.battery.ok': 'passou no commit {head} ({seconds} s), sem mudança de código depois.',
   'mergecheck.battery.ok_flaky': 'passou no commit {head} depois de rodar de novo só o que falhou; viram pendência (falha instável): {tests}.',
   'mergecheck.verdict.approved': 'o veredito aprovado ({file}) ainda vale para o código.',
@@ -1119,6 +1130,7 @@ Object.assign(messages.en, {
   'mergecheck.battery.target_moved': '{ref} received commits that are not in {branch}; bring the target into the delivery and run the battery again.',
   'mergecheck.battery.failed': 'the battery failed and still needs to pass in two re-runs of only what failed, failing in none: {tests}.',
   'mergecheck.battery.failed_again': 'failed again when only what failed re-ran, so it is a real failure (fix the code or the test before the merge): {tests}.',
+  'mergecheck.battery.filtered_adverse': 'a filtered run changed the battery result in {layers}; check the filtered report and rerun the full battery after resolving the issue.',
   'mergecheck.battery.ok': 'passed on commit {head} ({seconds} s), no code change since.',
   'mergecheck.battery.ok_flaky': 'passed on commit {head} after re-running only what failed; these become pending items (flaky failure): {tests}.',
   'mergecheck.verdict.approved': 'the approved verdict ({file}) still holds for the code.',
@@ -1356,8 +1368,8 @@ Object.assign(messages['pt-BR'], {
   'hrun.resumed': '{id}: ação negada ({actions}); retomada pelo BACO na mesma conversa ({n} de {max}). Continua rodando.',
   'hrun.switched': '{id}: a conta {from} de {harness} ficou sem cota. A mesma chamada recomeçou na conta {to}. Continua rodando.',
   'hrun.switched_login': '{id}: a conta {from} de {harness} está sem login (lista do fim); a mesma chamada recomeçou na conta {to}. Continua rodando.',
-  'hrun.conclude': 'Ratoeira: conclua estas conversas numa chamada só (conversa, acao "concluir", links abaixo), na mesma resposta da tua próxima ação. Links: {links}',
-  'hrun.conclude_de': 'Ratoeira: conclua estas conversas numa chamada só (conversa, acao "concluir", links abaixo), na mesma resposta da tua próxima ação, completando cada de= com o de= do teu link (linha (esta) de conversa listar ativas). Links: {links}',
+  'hrun.conclude': 'Conclua em lote (conversa, acao "concluir", links abaixo). Só após sucesso, inclua --closed {batch} no próximo wait. Links: {links}',
+  'hrun.conclude_de': 'Conclua em lote (conversa, acao "concluir", complete cada de= com o do seu link em conversa listar ativas). Só após sucesso, inclua --closed {batch} no próximo wait. Links: {links}',
 });
 Object.assign(messages.en, {
   'cmd.harness-run.summary': 'Call another AI tool in the background (start) and wait for its answer, already read, resumed or moved to another account (wait)',
@@ -1391,8 +1403,8 @@ Object.assign(messages.en, {
   'hrun.resumed': '{id}: action denied ({actions}); BACO resumed it in the same conversation ({n} of {max}). Still running.',
   'hrun.switched': '{id}: account {from} of {harness} ran out of quota. The same call restarted on account {to}. Still running.',
   'hrun.switched_login': '{id}: account {from} of {harness} is not logged in (end-of-run list); the same call restarted on account {to}. Still running.',
-  'hrun.conclude': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action. Links: {links}',
-  'hrun.conclude_de': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action, completing each de= with the de= of your own link (the (esta) row of conversa listar ativas). Links: {links}',
+  'hrun.conclude': 'Conclude in one call (conversa, action "concluir", links below). Only after success, include --closed {batch} on the next wait. Links: {links}',
+  'hrun.conclude_de': 'Conclude in one call (conversa, action "concluir", fill each de= from your own link in conversa listar ativas). Only after success, include --closed {batch} on the next wait. Links: {links}',
 });
 
 // ci-wait: one blocking call per CI wait, with one short line back.

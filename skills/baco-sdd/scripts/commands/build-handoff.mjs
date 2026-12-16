@@ -12,6 +12,7 @@ import { mergeTraces } from './acceptance-report.mjs';
 import { parseJUnit } from '../lib/junit.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { t } from '../lib/messages.mjs';
+import { VERDICT_IMPACT_MARKER } from '../lib/verdict.mjs';
 
 export const usage = 'baco build-handoff <ENT-NNN> [--mode pacote|repositorio|pr] [--dest <dir>] [--pr <url|number>] [--qa <path>]... [--trace <file.json>]... [--junit <file.xml>]... [--adr <path>]... [--json] [--cwd <dir>]';
 
@@ -151,6 +152,7 @@ export function renderPrHandoff({ entId, pr = null, request, answer, sinceRef = 
     `# ${title}`,
     [T('handoff.pr.mode'), pr ? T('handoff.pr.pr', { pr }) : T('handoff.pr.no_pr'), T('handoff.pr.request', { path: request }), T('handoff.pr.answer', { path: answer })].map((l) => `- ${l}`).join('\n'),
     `## ${T('handoff.h.how')}\n\n${T('handoff.pr.how', { id: entId })}`,
+    VERDICT_IMPACT_MARKER,
   ].join('\n\n') + '\n';
 }
 
