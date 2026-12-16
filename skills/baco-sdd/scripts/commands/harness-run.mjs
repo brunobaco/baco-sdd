@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
 import { harnessTool } from '../lib/config.mjs';
-import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil } from '../lib/accounts.mjs';
+import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
+import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
+import { compareEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
@@ -55,7 +57,7 @@ const CODEX_SANDBOX = {
 };
 const CODEX_RULES = join(SCRIPTS, '..', 'templates', 'codex', 'baco.rules');
 // The program names of each covered tool, in the order they are looked for on the PATH.
-const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'] };
+export const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'] };
 // The agent name of each tool in a Ratoeira conversation link.
 const RATOEIRA_AGENT = { antigravity: 'antigravity', codex: 'codex', 'claude-code': 'claude' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -70,7 +72,7 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const readText = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 
 // The first executable of `names` on the PATH, folder by folder (the first folder wins).
-function findBinary(names, env) {
+export function findBinary(names, env) {
   for (const dir of String(env.PATH ?? '').split(delimiter).filter(Boolean)) {
     for (const name of names) {
       const p = join(dir, name);
@@ -152,6 +154,7 @@ function launch(st) {
   // Codex writes its last message itself (-o) and its log to stdout and stderr; the others answer on stdout.
   st.launch = { bin: st.bin, argv: argvOf(st), cwd: st.folder, env, stdout: st.tool === 'codex' ? st.log : st.raw, stderr: st.log, exit: st.exit };
   st.status = 'running';
+  st.attemptAt = new Date().toISOString();
   st.pid = null;
   writeState(st);
   const child = spawn(process.execPath, [RUNNER, stateFile(st)], { detached: true, stdio: 'ignore', cwd: st.folder });
@@ -224,8 +227,24 @@ async function startOne(c, ctx, root) {
   if (v.ent) {
     try { costFile = join(deliveryDir(root, ctx.config, v.ent), 'custo.md'); } catch { return refuse('hrun.no_delivery', { ent: v.ent }); }
   }
+  // The effort the plan approved for the task against the one this call runs with: never a silent change.
+  let planned = null;
+  const plannedTask = v.ent ? TASK_IN.exec(v.note ?? '')?.[1] : null;
+  if (plannedTask) {
+    try {
+      const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
+      planned = plannedFor(planCell(md), [v.harness, toolName, tool], tool);
+    } catch { planned = null; }
+  }
+  const effort = compareEffort({ planned, tool, model: v.model, effort: v.effort });
+  if (!effort.ok) return refuse('hrun.effort_differs', { task: plannedTask, planned: effort.planned, effective: effort.effective, harness: v.harness });
   const bin = findBinary(BINARIES[tool], env);
   if (!bin) return refuse('hrun.no_binary', { names: BINARIES[tool].join(' / ') });
+
+  // Where the tool offers it, read the quota before choosing, so the first call does not find out the hard way.
+  if (tool === 'antigravity') {
+    try { checkAccounts({ config: ctx.config, harness: v.harness, model: v.model, bin, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date(), stopAtFirstOk: true }); } catch { /* falls back to the marks only */ }
+  }
 
   let picked;
   try {
@@ -265,8 +284,12 @@ async function startOne(c, ctx, root) {
   };
   mkdirSync(st.dir, { recursive: true });
   launch(st);
-  const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid };
-  return { code: 0, data, messages: [{ key: 'hrun.started', params: { id: st.id, agent: st.agent, harness: st.harness, account: st.account } }] };
+  const effective = { model: st.model, effort: effort.effective };
+  const plannedText = planned ? [planned.model, planned.effort].filter(Boolean).join(', ') : null;
+  const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid, effective, planned };
+  const messages = [{ key: 'hrun.started', params: { id: st.id, agent: st.agent, harness: st.harness, account: st.account } }];
+  if (plannedText) messages.push({ key: 'hrun.effective', params: { model: effective.model, effort: effective.effort ?? '?', planned: plannedText } });
+  return { code: 0, data, messages };
 }
 
 function readCalls(args, ctx) {
@@ -362,6 +385,40 @@ function addUsage(st, u) {
   if (typeof u.seconds === 'number' && st.usage.seconds === null) st.usage.seconds = u.seconds;
 }
 
+// What one finished attempt says about its account, from the answer of a call already made (no extra
+// call): a call that wrote its answer verifies the account for the model; a quota or login failure
+// drops that check (the mark itself was written above); a failure counts the attempt and the seconds
+// it took as lost. Codex also tells how much is left in its session file: a window at 100 percent marks
+// the account until that window resets. Never stops the run: the state file is a hint.
+function recordAttempt(st, ctx, { outcome, failure, conversation, now, exit, notes }) {
+  if (!st.account) return;
+  const ended = Date.parse(exit?.at ?? '');
+  const started = Date.parse(st.attemptAt ?? '');
+  const seconds = Number.isFinite(ended) && Number.isFinite(started) && ended >= started ? (ended - started) / 1000 : 0;
+  const base = { harness: st.harness, account: st.account, model: st.model, now };
+  const bad = outcome === 'failed' || outcome === 'empty';
+  if (outcome !== 'written') {
+    recordAccountState(ctx.root, { ...base, failed: bad, seconds: bad ? seconds : 0, cleared: failure === 'quota' || failure === 'login' });
+    return;
+  }
+  let remaining = null;
+  if (st.tool === 'codex') {
+    const env = ctx.env ?? process.env;
+    const home = st.accountEnv?.CODEX_HOME || env.CODEX_HOME || join(env.BACO_HOME || env.HOME || '', '.codex');
+    const limits = codexRateLimitsOf(home, conversation, now);
+    if (limits) {
+      remaining = limits.remaining;
+      if (limits.blocked) {
+        const mark = markSpent(ctx.root, { harness: st.harness, account: st.account, model: st.model, until: limits.until, now });
+        if (mark.warning) notes.push(mark.warning);
+        recordAccountState(ctx.root, { ...base, cleared: true });
+        return;
+      }
+    }
+  }
+  recordAccountState(ctx.root, { ...base, ok: true, remaining });
+}
+
 // Reads what one finished attempt left and decides: resume, next account, or final.
 async function settle(st, ctx) {
   const env = ctx.env ?? process.env;
@@ -424,6 +481,7 @@ async function settle(st, ctx) {
   }
   const quota = failure === 'quota';
   const login = failure === 'login';
+  recordAttempt(st, ctx, { outcome, failure, conversation, now, exit, notes });
 
   // A denial before any answer: resume the same conversation, at most twice; it is not concluded.
   if (outcome === 'denied' && !st.verify && st.resumes < MAX_RESUMES && conversation) {
