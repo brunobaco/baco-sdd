@@ -613,6 +613,26 @@ test('harness-run: a Claude Code implementer (another tool conducting) runs in i
   assert.ok(allowed.includes('Bash(node *)'), 'the test command runs through node');
 });
 
+test('Codex refuses delivery and protected branches and leaves strict rules after a task switch', async () => {
+  const config = withBuilder('codex', 'rede') + '\nbranches:\n  protected: [baco/ENT-001-T-003]\n';
+  const dir = await project({ '.baco/config.yaml': config });
+  const task = taskOf(dir, 'T-001');
+  const change = branch => execFileSync('git', ['switch', '-q', '-c', branch], { cwd: task });
+  const start = () => baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard',
+    '--model', 'modelo-codex', '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task], { json: false });
+  assert.equal((await start()).code, 0);
+  change('baco/ENT-001-T-002');
+  const w = await wait(dir);
+  assert.equal(w.data.finished[0].cleaned, false);
+  assert.deepEqual(readFileSync(join(task, '.codex/rules/baco.rules')), readFileSync(join(SKILL_ROOT, 'templates/codex/baco.rules')));
+  for (const branch of ['baco/ENT-001', 'develop', 'baco/ENT-001-T-003']) {
+    change(branch);
+    const refused = await start();
+    assert.equal(refused.code, 1, branch);
+    assert.match(refused.text, /branch de tarefa/);
+  }
+});
+
 test('Codex prepares and restores only a linked worktree of this project, never a link or the main checkout', async () => {
   const conductor = readFileSync(join(SKILL_ROOT, 'templates/codex/conductor.rules'));
   const strict = readFileSync(join(SKILL_ROOT, 'templates/codex/baco.rules'));

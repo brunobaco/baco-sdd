@@ -110,6 +110,9 @@ function runCase(c, env) {
 
 export async function run(args, ctx) {
   if (args._.length) return { code: 64, messages: [{ key: 'verify.usage', params: { usage } }] };
+  if (!['autonomy', 'write', 'branch'].some(name => existsSync(join(HOOKS, name + '-guard.mjs')))) {
+    return { code: 2, data: { ok: false, reason: 'no_hooks', total: 0, mismatches: 0, cases: [] }, messages: [{ key: 'verify.no_hooks' }] };
+  }
   const lang = ctx.lang ?? 'pt-BR';
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'baco-verify-')));
   try {
@@ -118,8 +121,8 @@ export async function run(args, ctx) {
     writeFileSync(join(s.project, '.baco', 'config.yaml'), 'language: pt-BR\n');
     writeFileSync(join(s.project, 'docs', 'entregas', 'ENT-001-verificacao', 'progresso.md'), progress);
     const env = {
-      ...process.env, HOME: s.home, TMPDIR: s.home, BACO_RATOEIRA: '0', BACO_ROLE_CALL: '',
-      GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+      HOME: s.home, XDG_CONFIG_HOME: s.home, TMPDIR: s.home, BACO_RATOEIRA: '0', BACO_ROLE_CALL: '',
     };
     const git = (...a) => execFileSync('git', ['-c', 'user.name=Baco Verify', '-c', 'user.email=verify@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: s.project, env, stdio: 'ignore' });
     git('init', '-q', '-b', 'main');

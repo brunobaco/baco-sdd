@@ -58,8 +58,14 @@ export function extensionChain(root, stamp, config) {
     if (ext.base !== head) return fail('base');
     if (typeof ext.head !== 'string' || !SHA_RE.test(ext.head) || !commitExists(root, ext.head)) return fail('head');
     if (ext.passed !== true || !Array.isArray(ext.layers) || !Array.isArray(ext.files)) return fail('shape');
-    const ran = new Map(ext.layers.filter((l) => l && typeof l === 'object').map((l) => [l.layer, l]));
-    if (!layers.length || layers.some((l) => ran.get(l)?.exit !== 0)) return fail('layers');
+    const ran = new Set();
+    for (const l of ext.layers) {
+      if (l?.exit !== 0 || ran.has(l.layer) || !Array.isArray(l.passed) ||
+          !Array.isArray(l.failed) || l.failed.length ||
+          !Array.isArray(l.reports) || !l.reports.some(r => typeof r === 'string' && r.trim())) return fail('layers');
+      ran.add(l.layer);
+    }
+    if (!layers.length || layers.some(l => !ran.has(l))) return fail('layers');
     const changes = codeChanges(root, ext.base, ext.head, config);
     if (changes === null) return fail('git');
     const real = changes.map((c) => c.path);
@@ -71,14 +77,17 @@ export function extensionChain(root, stamp, config) {
   return { ok: true, head, extensions: list };
 }
 
-// Battery failures a passing extension re-ran: `${layer}\0${name}` for every test name an
-// extension's layer lists in `passed`.
+// Index the latest proof per failure. A list of names alone only proves a
+// failure whose original report did not identify a file.
 export function resolvedByExtensions(extensions) {
-  const out = new Set();
+  const out = new Map();
   for (const ext of extensions ?? []) {
     for (const l of Array.isArray(ext?.layers) ? ext.layers : []) {
       if (l?.exit !== 0 || !Array.isArray(l.passed)) continue;
-      for (const name of l.passed) if (typeof name === 'string') out.add(`${l.layer}\0${name}`);
+      for (const name of l.passed) if (typeof name === 'string') out.set(`${l.layer}\0${name}\0`, ext);
+      for (const f of Array.isArray(l.resolved) ? l.resolved : []) {
+        if (f?.file && l.passed.includes(f.name)) out.set(`${l.layer}\0${f.name}\0${f.file}`, ext);
+      }
     }
   }
   return out;

@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { testLayers, layerCommand, queuedLayers, smokeCommand, affectedCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
-import { parseJUnit } from '../lib/junit.mjs';
+import { caseFile, caseKey, parseJUnit } from '../lib/junit.mjs';
 import { codePathspecs, codeChanges, extensionChain, fullPathMatches, SHA_RE } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
@@ -313,7 +313,8 @@ function recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDi
   const layers = extension.steps.map(({ layer }) => {
     const r = runs.find((x) => x.layer === layer);
     const p = proofs.get(layer);
-    return { layer, command: r.command, exit: 0, seconds: r.seconds, passed: p.passed, failed: [], reports: p.written.map((f) => named(layer, f)) };
+    return { layer, command: r.command, exit: 0, seconds: r.seconds, passed: p.passed, failed: [],
+      resolved: p.resolved, reports: p.written.map((f) => named(layer, f)) };
   });
   const record = {
     at: new Date().toISOString(), base: extension.base, head: extension.head, files: extension.files,
@@ -379,7 +380,7 @@ function matchesBattery(root, stampBase, stamp, config) {
 // `--affected`: the plan of the extension of the battery stamp to HEAD, or why it is refused (the
 // battery then runs whole with --all). Preconditions: a valid stamp whose tree was clean and whose
 // chain of extensions holds, a clean tree now, no adverse filtered run recorded, the same layers as
-// the battery, every battery failure named with its file. The code diff from the last proven head
+// the battery, every battery failure named. The code diff from the last proven head
 // must have no deleted file and no tests.full_paths match, and every layer needs tests.affected.
 // Each layer's command gets the changed files plus the files of its battery failures as arguments.
 function planAffected(ctx, junitDirRel) {
@@ -406,7 +407,7 @@ function planAffected(ctx, junitDirRel) {
   const unproven = [];
   for (const l of stamp.layers) {
     const list = l.exit === 0 ? [] : (Array.isArray(l.failures) ? l.failures : []);
-    const named = list.every((f) => f && typeof f.name === 'string' && f.name && typeof f.file === 'string' && f.file);
+    const named = list.every((f) => f && typeof f.name === 'string' && f.name && (f.file == null || typeof f.file === 'string'));
     if (l.exit !== 0 && (!list.length || !named)) unproven.push(l.layer);
     else failed.set(l.layer, list);
   }
@@ -423,12 +424,12 @@ function planAffected(ctx, junitDirRel) {
   if (missing.length) return refuse('no_command', { layers: missing.join(', ') });
   const steps = layers.map((layer) => {
     const failures = failed.get(layer);
-    const failedFiles = [...new Set(failures.map((f) => f.file))].sort();
+    const failedFiles = [...new Set(failures.map((f) => f.file).filter(Boolean))].sort();
     const args = [...new Set([...files, ...failedFiles])];
     return {
       layer, fast: false,
       command: `${affectedCommand(ctx.config, layer)} ${args.map(shellQuote).join(' ')}`,
-      affected: { failedFiles, expected: [...new Set(failures.map((f) => f.name))] },
+      affected: { failedFiles, expected: failures },
     };
   });
   return { steps, stamp, base: chain.head, head, files, count: chain.extensions.length };
@@ -574,8 +575,11 @@ export async function run(args, ctx) {
       const written = [...junitSnapshot(stage).keys()].sort();
       const cases = junitCases(stage, written);
       const failures = failuresOf(cases);
-      const passed = [...new Set(cases.filter((c) => c.status === 'passed').map((c) => c.name))];
-      const missing = affected.expected.filter((n) => !passed.includes(n) || failures.some((f) => f.name === n));
+      const passing = cases.filter((c) => c.status === 'passed');
+      const passed = [...new Set(passing.map((c) => c.name))];
+      const keys = new Set(passing.map(caseKey));
+      const missing = affected.expected.filter(f => f.file ? !keys.has(caseKey(f)) : !passed.includes(f.name))
+        .map(f => f.file ? f.name + ' (' + f.file + ')' : f.name);
       const skipped = cases.filter((c) => c.status === 'skipped');
       const earlier = skipped.length ? junitCases(junitDir, [...before.keys()]) : [];
       const lost = [...new Set(skipped.filter((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname)).map((c) => c.name))];
@@ -597,7 +601,7 @@ export async function run(args, ctx) {
         if (!failures.length && r.output !== null && r.output.trim()) layerMessages.push({ key: 'runtests.output_tail', params: { layer, lines: TAIL_LINES, text: lastLines(r.output, TAIL_LINES) } });
       }
       if (logRel) layerMessages.push({ key: 'runtests.log', params: { layer, path: logRel } });
-      return { code: proven ? 0 : 1, result, affected: { stage, written, passed }, messages: layerMessages };
+      return { code: proven ? 0 : 1, result, affected: { stage, written, passed, resolved: affected.expected }, messages: layerMessages };
     }
     async function runLayer({ layer, command: base, fast }) {
       const layerMessages = [];
@@ -659,7 +663,8 @@ export async function run(args, ctx) {
       return { code: exit === 0 ? 0 : 1, result, names, messages: layerMessages };
     }
     const proofs = new Map();
-    for (const batch of batches(planned.steps, groups)) {
+    // Affected commands may write directly to the same top-level XML files.
+    for (const batch of batches(planned.steps, extension ? new Map() : groups)) {
       const results = await Promise.allSettled(batch.map(extension ? runAffected : runLayer));
       for (const step of results) {
         if (step.status === 'rejected') throw step.reason;
@@ -683,7 +688,7 @@ export async function run(args, ctx) {
           // A layer that did not run (queue or spawn error) is recorded with exit null: never a pass.
           const layers = planned.steps.map(({ layer }) => {
             const r = runs.find((x) => x.layer === layer);
-            return r ? { layer, exit: r.exit, seconds: r.seconds, failures: r.failures.map((f) => ({ name: f.name, file: f.file ?? null })) }
+            return r ? { layer, exit: r.exit, seconds: r.seconds, failures: r.failures.map((f) => ({ name: f.name, file: f.file || caseFile(f) })) }
               : { layer, exit: null, seconds: 0, failures: [] };
           });
           writeStamp(ctx.root, {

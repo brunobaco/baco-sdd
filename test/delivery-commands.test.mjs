@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
@@ -57,6 +57,18 @@ test('task-close commits only the review, creates a merge commit, cleans stubs, 
   assert.equal(existsSync(wt), false);
   assert.deepEqual(r.data.runs.map(x => [x.layer, x.quick]), [['unit', true]]);
   assert.match(read(root, '.baco/logs/eventos-ENT-001.jsonl'), /task-close/);
+});
+
+test('task-close refuses an uncommitted approval older than the task code before committing it', async t => {
+  const { root, wt, close } = await task(t);
+  const head = revParse('HEAD', root), tip = revParse('HEAD', wt);
+  const time = Number(git(['log', '-1', '--format=%ct'], wt));
+  utimesSync(join(wt, report), time - 1, time - 1);
+  assert.equal((await close()).code, 4);
+  assert.equal(revParse('HEAD', root), head);
+  assert.equal(revParse('HEAD', wt), tip);
+  utimesSync(join(wt, report), time, time);
+  assert.equal((await close()).code, 0);
 });
 
 test('task-close refuses an uncommitted task file and does not touch the main checkout on another branch', async t => {
@@ -143,7 +155,7 @@ test('fix-wave groups by file and criterion transitively, deduplicates, classifi
   const r = await wave();
   assert.equal(r.code, 0, r.err);
   assert.equal(git(['status', '--porcelain'], root), before);
-  assert.deepEqual(r.data.groups.map(x => x.ids), [['FIX-01', 'FIX-02', 'FIX-03'], ['INT-01']]);
+  assert.deepEqual(r.data.groups.map(x => x.ids), [['FIX-01', 'FIX-02', 'FIX-03', 'INT-01'], ['INT-02']]);
   assert.equal(r.data.groups[0].class, 'arriscada');
   assert.equal(r.data.pending[0].reason, 'unknown_criterion');
   for (let i = 0; i < 2; i++) {
@@ -151,9 +163,10 @@ test('fix-wave groups by file and criterion transitively, deduplicates, classifi
     assert.equal(applied.code, 0, applied.err);
     assert.deepEqual(applied.data.groups, r.data.groups);
   }
-  assert.equal(read(root, tasks + '/FIX-01.md').match(/Também apontado por:/g).length, 2);
-  assert.match(read(root, tasks + '/INT-01.md'), /Origem:\*\* revisão final 01, achado 3/);
-  assert.equal(existsSync(join(root, tasks, 'INT-02.md')), false);
+  assert.equal(read(root, tasks + '/FIX-01.md').match(/Também apontado por:/g).length, 1);
+  assert.match(read(root, tasks + '/INT-01.md'), /repeated criterion/);
+  assert.match(read(root, tasks + '/INT-02.md'), /Origem:\*\* revisão final 01, achado 3/);
+  assert.equal(existsSync(join(root, tasks, 'INT-03.md')), false);
   for (const g of r.data.groups) {
     const folder = join(root, g.worktree);
     assert.equal(git(['branch', '--show-current'], folder), g.branch);
@@ -161,12 +174,58 @@ test('fix-wave groups by file and criterion transitively, deduplicates, classifi
   }
 });
 
-test('fix-wave keeps separate final reports, ignores old FIX tasks and groups a bridge without changing order', async t => {
+test('fix-wave preserves distinct critical findings even with a shared criterion or location', async t => {
+  const root = await project(t);
+  write(root, tasks + '/FIX-01.md', '- **Gravidade:** importante\n- **Cita:** CA-001\n- **Local:** a.js:1\n');
+  write(root, final, findings + '- [crítico] [cita: CA-001] b.js:1 - other file\n' +
+    '- [crítico] [cita: CA-002] a.js:1 - other criterion\n- [crítico] [cita: CA-001] missing location\n');
+  const r = await cli(root, 'fix-wave', 'ENT-001', '--final', final, '--apply');
+  assert.deepEqual(r.data.groups[0].ids, ['FIX-01', 'INT-01', 'INT-02', 'INT-03']);
+  assert.match(read(root, tasks + '/INT-01.md'), /Gravidade:\*\* crítico[\s\S]*other file/);
+});
+
+test('split PR verdicts feed both the open wave and the conference after integration', async t => {
+  const root = await project(t);
+  const h = await cli(root, 'build-handoff', 'ENT-001', '--mode', 'pr');
+  for (const file of ['a.js', 'b.js']) {
+    writeFileSync(h.data.answer, findings + '- [crítico] [impacto: risco] ' + file + ':1 - issue\n## O que foi conferido\n' + file + '\n');
+    const r = await cli(root, 'import-verdict', 'ENT-001', h.data.answer);
+    assert.equal(r.code, 0, r.err);
+  }
+  const wave = await cli(root, 'fix-wave', 'ENT-001');
+  for (const id of ['FIX-01', 'FIX-02']) git(['branch', 'baco/ENT-001-' + id], root);
+  const next = await cli(root, 'build-handoff', 'ENT-001');
+  assert.deepEqual({ wave: wave.data.groups.flatMap(g => g.ids), conference: next.data.conference },
+    { wave: ['FIX-01', 'FIX-02'], conference: ['FIX-01', 'FIX-02'] });
+  assert.deepEqual((await cli(root, 'fix-wave', 'ENT-001')).data.groups, []);
+});
+
+test('conference keeps a split fix omitted from an earlier check and falls back to unmerged branches for missing provenance', async t => {
+  const root = await project(t);
+  const h = await cli(root, 'build-handoff', 'ENT-001', '--mode', 'pr');
+  for (const file of ['a.js', 'b.js']) {
+    writeFileSync(h.data.answer, findings + '- [crítico] ' + file + ':1 - issue\n');
+    assert.equal((await cli(root, 'import-verdict', 'ENT-001', h.data.answer)).code, 0);
+  }
+  const next = await cli(root, 'build-handoff', 'ENT-001');
+  write(root, rev + '/handoff-02.md', read(root, rev + '/handoff-02.md').replace('conferencia FIX-01 FIX-02', 'conferencia FIX-02'));
+  assert.equal(next.code, 0);
+  writeFileSync(h.data.answer, approved + '## Conferência\n- [resolvido] FIX-02 b.js:1 - checked\n');
+  assert.equal((await cli(root, 'import-verdict', 'ENT-001', h.data.answer)).code, 0);
+  for (const id of ['FIX-01', 'FIX-02']) git(['branch', 'baco/ENT-001-' + id], root);
+  assert.deepEqual((await cli(root, 'build-handoff', 'ENT-001')).data.conference, ['FIX-01']);
+  write(root, rev + '/veredito-04.md', '<!-- baco:parsed {"verdict":"ajustes"} -->\n');
+  write(root, tasks + '/FIX-03.md', '- **Origem:** veredito-04, achado 1\n- **Gravidade:** crítico\n');
+  assert.deepEqual((await cli(root, 'build-handoff', 'ENT-001')).data.conference, ['FIX-03']);
+});
+
+test('fix-wave keeps separate final reports, ignores merged FIX tasks and groups a bridge without changing order', async t => {
   const root = await project(t);
   const a = rev + '/revisao-final-02-back-end.md', b = rev + '/revisao-final-02-front-end.md';
   write(root, a, findings + '- [crítico] a.js:2 - first\n');
   write(root, b, findings + '- [crítico] b.js:3 - second\n- [crítico] a.js:4,b.js:6 - bridge\n');
   write(root, rev + '/veredito-02.md', approved);
+  git(['branch', 'baco/ENT-001-FIX-01'], root);
   write(root, tasks + '/FIX-01.md', '- **Origem:** veredito-01, achado 1\n- **Gravidade:** crítico\n');
   const r = await cli(root, 'fix-wave', 'ENT-001', '--final', a, '--final', b, '--apply');
   assert.equal(r.code, 0, r.err);

@@ -7,7 +7,9 @@ import { dirname } from 'node:path';
 import { readText } from '../lib/markdown.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readQa } from '../lib/qa.mjs';
-import { parseJUnit, idsInTitle, mergeReportCases } from '../lib/junit.mjs';
+import { caseFile, normFile, parseJUnit, idsInTitle, mergeReportCases } from '../lib/junit.mjs';
+
+export { caseFile };
 
 export const usage = 'baco trace --spec <spec.md> --qa <qa.md> [--junit <file.xml>]... [--delivery ENT-NNN] [--ca <CA-ID>[,<CA-ID>...]]... [--out <file.json>] [--json] [--cwd <dir>]';
 
@@ -20,18 +22,6 @@ function aggregate(cases) {
 
 const MANUAL = { aprovado: 'manual_ok', reprovado: 'manual_fail' };
 
-const CODE_EXT = /\.(?:m?[jt]sx?|c[jt]s|py|rb|go|java|kt|cs|php|swift|dart|ya?ml|feature)$/i;
-const normFile = (p) => String(p).trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-// The test file a JUnit case names: its `file` attribute, or a classname that is a path (Playwright
-// and Vitest put the file there; node:test puts `test`). Null when the runner names no file.
-export function caseFile(c) {
-  for (const v of [c?.file, c?.classname]) {
-    if (typeof v !== 'string' || v.trim() === '') continue;
-    const p = normFile(v);
-    if (p.includes('/') || CODE_EXT.test(p)) return p;
-  }
-  return null;
-}
 // Same file, allowing either side to be relative to a deeper folder (Playwright names the file from
 // its test folder, the QA from the repo root; node may give an absolute path).
 const sameFile = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);

@@ -260,6 +260,57 @@ test('battery failures re-run in the extension of their layer; passing there res
   assert.match(affectedLog(other, 'api'), /args=src\/app\.js tests\/soma\.test\.js/);
 });
 
+test('affected requires the failing file, accepts classname and uses just the name for an unknown file', async () => {
+  const script = SCRIPT.replace("then n='[CA-001] soma'", "then f=tests/other.test.js; n='[CA-001] soma'");
+  const dir = await repo(CONFIG(), { 'fx/t.sh': script });
+  await cli(dir, ['--all'], { env: { FAIL_FULL: 'api' } });
+  const original = read(dir, STAMP);
+  commit(dir, { 'src/app.js': 'changed' }, 'fix');
+  const r = await cli(dir, ['--affected']);
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(read(dir, STAMP), original);
+  commit(dir, { 'fx/t.sh': SCRIPT.replaceAll('file=', 'classname=') }, 'report by class');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+  const stamp = JSON.parse(original);
+  stamp.layers[1].failures[0].file = null;
+  writeFileSync(join(dir, STAMP), JSON.stringify(stamp));
+  commit(dir, { 'tests/soma.test.js': 'changed' }, 'fix without a recorded path');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+});
+
+test('affected recognizes a battery file reported only in classname', async () => {
+  const dir = await repo(CONFIG(), { 'fx/t.sh': SCRIPT.replaceAll('file=', 'classname=') });
+  await cli(dir, ['--all'], { env: { FAIL_FULL: 'api' } });
+  commit(dir, { 'src/app.js': 'changed' }, 'fix');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+  assert.match(affectedLog(dir, 'api'), /failed=tests\/soma\.test\.js/);
+});
+
+test('affected requires a name even when the battery gives no file', async () => {
+  const dir = await repo();
+  await cli(dir, ['--all'], { env: { FAIL_FULL: 'api' } });
+  const stamp = stampOf(dir);
+  stamp.layers[1].failures = [{ name: '', file: null }];
+  writeFileSync(join(dir, STAMP), JSON.stringify(stamp));
+  commit(dir, { 'src/app.js': 'changed' }, 'fix');
+  const r = await cli(dir, ['--affected']);
+  assert.equal(r.code, 65);
+  assert.match(r.stdout + r.stderr, /nome/);
+  assert.doesNotMatch(r.stdout + r.stderr, /nome e o arquivo/);
+});
+
+test('affected serializes parallel layers that share direct XML and restores the battery', async () => {
+  const script = SCRIPT.replace('  cases=""', '  if [ "$layer" = unit ]; then sleep 0.3; touch .baco/logs/unit-done; else test -f .baco/logs/unit-done || exit 7; fi\n  cases=""');
+  const dir = await repo(CONFIG('  parallel: [[unit, api]]\n'), { 'fx/t.sh': script });
+  assert.equal((await cli(dir, ['--all'])).code, 0);
+  const original = read(dir, '.baco/junit/unit@unit.xml');
+  commit(dir, { 'src/app.js': 'changed' }, 'fix');
+  const r = await cli(dir, ['--affected'], { env: { DIRECT: '1' } });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(read(dir, '.baco/junit/unit@unit.xml'), original);
+  assert.deepEqual(stampOf(dir).extensions[0].layers.map(l => l.reports.length), [1, 1]);
+});
+
 test('a chain of two extensions; a broken chain is refused', async () => {
   const dir = await repo();
   await cli(dir, ['--all']);
@@ -291,6 +342,11 @@ test('extensionChain: a recorded file list that is not the real diff, or a full_
   const s = stampOf(dir);
   const cfg = loadConfig(dir);
   assert.equal(extensionChain(dir, s, cfg).ok, true);
+  for (const bad of [{ failed: ['ran src/app.js'] }, { failed: ['other'] }, { reports: [] }, { reports: undefined }]) {
+    const broken = structuredClone(s);
+    Object.assign(broken.extensions[0].layers[0], bad);
+    assert.equal(extensionChain(dir, broken, cfg).ok, false, JSON.stringify(bad));
+  }
   assert.equal(extensionChain(dir, { ...s, extensions: [{ ...s.extensions[0], files: [] }] }, cfg).ok, false);
   assert.equal(extensionChain(dir, { ...s, extensions: [{ ...s.extensions[0], passed: false }] }, cfg).ok, false);
   assert.equal(extensionChain(dir, { ...s, extensions: [{ ...s.extensions[0], layers: s.extensions[0].layers.slice(1) }] }, cfg).ok, false);
@@ -337,6 +393,19 @@ test('a quick run on the extended code keeps the complete and the extension repo
   assert.equal(read(dir, '.baco/junit/api.xml'), full);
   assert.equal(read(dir, '.baco/junit/.baco-extension-001@api@api-affected.xml'), ext);
   assert.notEqual(JSON.parse(r.stdout).runs[0].junitReports[0], '.baco/junit/api.xml', 'the quick report is kept apart');
+});
+
+test('mergeReportCases preserves same-named failures in other files and accepts a classname as the file', () => {
+  const cases = parseJUnit('<testcase name="x" file="a.js"><failure/></testcase><testcase name="x" file="b.js"><failure/></testcase>');
+  const pass = parseJUnit('<testcase name="x" classname="a.js"/>');
+  const merged = mergeReportCases([{ file: 'all.xml', cases }, { file: '.baco-extension-001@unit@x.xml', cases: pass }]);
+  assert.deepEqual(merged, [cases[1], ...pass]);
+});
+
+test('mergeReportCases uses the name alone when the original classname is not a file', () => {
+  const cases = parseJUnit('<testcase name="x" classname="test"><failure/></testcase>');
+  const pass = parseJUnit('<testcase name="x" file="a.js"/>');
+  assert.deepEqual(mergeReportCases([{ file: 'all.xml', cases }, { file: '.baco-extension-001@unit@x.xml', cases: pass }]), pass);
 });
 
 test('mergeReportCases: a later extension wins; filtered files and tests the extension did not run stay', () => {
@@ -395,6 +464,31 @@ test('merge-check: a stamp extended to the tip is ok and says what was reused; a
   const broken = await batteryCond(dir);
   assert.equal(broken.ok, false);
   assert.equal(broken.reason, 'extension_broken');
+});
+
+test('merge-check requires file evidence for a named battery failure with a file', async () => {
+  const dir = await deliveryRepo({ FAIL_FULL: 'api' });
+  commit(dir, { 'src/app.js': 'fixed' }, 'fix');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+  const stamp = stampOf(dir);
+  stamp.layers[1].failures[0].file = 'tests/other.test.js';
+  writeFileSync(join(dir, STAMP), JSON.stringify(stamp));
+  assert.equal((await batteryCond(dir)).reason, 'failed');
+});
+
+test('merge-check counts a repeat failure after an extension, including a quick filtered run', async () => {
+  const dir = await deliveryRepo({ FAIL_FULL: 'api' });
+  const fail = args => cli(dir, ['--layer', 'api', ...args, '--', 'tests/soma.test.js'], { env: { FAIL_FULL: 'api' } });
+  assert.equal((await fail([])).code, 1);
+  commit(dir, { 'src/app.js': 'fixed' }, 'fix');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+  assert.equal((await batteryCond(dir)).reason, 'ok_extended');
+  const resolved = read(dir, STAMP);
+  for (const args of [[], ['--quick']]) {
+    writeFileSync(join(dir, STAMP), resolved);
+    assert.equal((await fail(args)).code, 1);
+    assert.equal((await batteryCond(dir)).reason, 'failed_again');
+  }
 });
 
 test('merge-check: without extensions the battery reading is unchanged', async () => {

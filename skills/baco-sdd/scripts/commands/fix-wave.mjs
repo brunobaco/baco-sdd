@@ -21,10 +21,9 @@ function existing(dir, id) {
   const body = readText(join(dir, id + '.md'));
   const cited = parseId(task.cite?.toUpperCase());
   const criterion = cited?.kind === 'CA' ? cited.id : null;
-  const branch = /^\|\s*Branch\s*\|\s*`?(baco\/ENT-\d{3}-(?:FIX|INT)-\d+)/m.exec(body)?.[1];
   const risk = task.severity === 'crítico' || /^- \*\*Impacto:\*\* risco|^\|\s*Classe\s*\|\s*`?arriscada/im.test(body);
   const mechanical = /^\|\s*Classe\s*\|\s*`?mecânica/im.test(body);
-  return { ...task, body, branch, risk, mechanical, criterion, location: locationOf(task.location) };
+  return { ...task, body, risk, mechanical, criterion, location: locationOf(task.location) };
 }
 
 // A task can bridge several previously disjoint groups. Preserve the input order
@@ -66,14 +65,20 @@ export async function run(args, ctx) {
   const rev = join(delivery, 'revisao');
   const unsafe = path => failure(65, 'wave.unsafe', { path });
   if (!safePath(root, dir) || !safePath(root, rev)) return unsafe(delivery);
-  const latest = numberedFiles(rev, 'veredito').at(-1)?.name.slice(0, -3);
+  const branches = new Set(localBranches(root));
+  const checkout = worktrees(root);
+  const isOpen = task => {
+    const branch = task.branch ?? 'baco/' + ent + '-' + task.id;
+    return !branches.has(branch) || checkout.some(w => w.branch === branch) ||
+      !isAncestor('refs/heads/' + branch, 'refs/heads/baco/' + ent, root);
+  };
   const tasks = [];
   for (const prefix of ['FIX', 'INT']) {
     for (const { name } of numberedFiles(dir, prefix)) {
       const path = join(dir, name);
       if (!safePath(root, path)) return unsafe(path);
       const task = existing(dir, name.slice(0, -3));
-      if (prefix === 'FIX' && latest && !task.origin?.startsWith(latest + ',')) continue;
+      if (prefix === 'FIX' && !isOpen(task)) continue;
       if (!task.severity) return failure(1, 'wave.invalid', { path });
       tasks.push(task);
     }
@@ -101,8 +106,8 @@ export async function run(args, ctx) {
       const origin = source + ', achado ' + index + (match?.[2] ? ' (' + match[2].slice(1) + ')' : '');
       const criterion = finding.cite?.criterion;
       const location = locationOf(finding.location);
-      const fix = tasks.find(x => x.id.startsWith('FIX-') &&
-        ((location && x.location === location) || (criterion && x.criterion === criterion)));
+      const fix = tasks.find(x => x.id.startsWith('FIX-') && location && x.location === location &&
+        (!criterion || !x.criterion || x.criterion === criterion));
       if (fix) {
         const line = '- **Também apontado por:** ' + origin;
         if (!fix.body.split('\n').includes(line)) {
@@ -121,13 +126,8 @@ export async function run(args, ctx) {
     }
   }
 
-  const branches = new Set(localBranches(root));
-  const checkout = worktrees(root);
-  const open = tasks.filter(task => {
-    const branch = task.branch ?? 'baco/' + ent + '-' + task.id;
-    return !branches.has(branch) || checkout.some(w => w.branch === branch) ||
-      !isAncestor('refs/heads/' + branch, 'refs/heads/baco/' + ent, root);
-  });
+  // Keep closed INT origins until now so replaying a report never creates them again.
+  const open = tasks.filter(task => task.id.startsWith('FIX-') || isOpen(task));
   const groups = groupTasks(open, ent, relative(root, dir));
   // The branch records which group actually closed an INT, even when the next
   // verdict replaces the group's leading FIX.
