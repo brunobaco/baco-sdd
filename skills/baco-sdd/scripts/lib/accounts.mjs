@@ -48,7 +48,7 @@ export function classifyFailure(text) {
   if (LOGIN.test(text)) return 'login';
   if (/\bhit your (?:daily|weekly|monthly) limit\b/i.test(text)) return 'quota';
   for (const line of text.split('\n').reverse()) {
-    if (/issue with the selected model/i.test(line)) return 'model';
+    if (/issue with the selected model|invalid model selection|model \S+ is not recognized/i.test(line)) return 'model';
     if (!INVALID.test(line)) continue;
     if (/effort|reasoning[._ -]?level/i.test(line)) return 'effort';
     if (/model/i.test(line)) return 'model';
