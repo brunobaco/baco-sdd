@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
-import { currentBranch, diffNames, diffPatch, mergeBase, refExists, revParse, showFile } from '../lib/git.mjs';
+import { currentBranch, diffNames, diffPatch, git, isAncestor, mergeBase, refExists, revParse, showFile } from '../lib/git.mjs';
 import { idsInTitle } from '../lib/junit.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { readQa, qaPathFor } from '../lib/qa.mjs';
@@ -359,6 +359,28 @@ function scanRange(from, fromText, head, headText, isTestFile, allowed, cwd) {
   if (!changed) return findings;
   const getContent = (side, p) => showFile(side === 'base' ? from : head, p, cwd);
   return [...findings, ...scanTestDiff(diffPatch(from, head, null, cwd), isTestFile, allowed, getContent)];
+}
+
+// Mode enxuto, an approved verdict after which only tests changed (merge-check and acceptance-report):
+// `from` is an ancestor of `head`, every path changed between them (inside `pathspecs`, default the
+// whole tree outside `<docs_root>/entregas/**`; renames count as both paths) is a test file by the
+// `tests.patterns` of the config at `from` and of the current config, and the guard's scan of that
+// range finds nothing, with no ID allowed. { ok: true, files } or { ok: false, reason: 'not_ancestor' |
+// 'not_tests' | 'guard', files? }. That the changed tests pass is not proven here: the full battery on
+// the tip and the current traces are their own conditions.
+export function testOnlyChange({ from, head, root, config, pathspecs = null }) {
+  if (!isAncestor(from, head, root)) return { ok: false, reason: 'not_ancestor' };
+  const docsRoot = String(config.docs_root ?? 'docs').replace(/\/+$/, '');
+  const specs = pathspecs ?? ['.', `:(exclude)${docsRoot}/entregas/**`];
+  const out = git(['-c', 'core.quotepath=off', 'diff', '--name-only', '--no-renames', from, head, '--', ...specs], root);
+  const files = out ? out.split('\n').filter(Boolean) : [];
+  const fromText = showFile(from, CONFIG_PATH, root);
+  const headText = showFile(head, CONFIG_PATH, root);
+  const matchers = [...new Set([...testsSection(fromText).patterns, ...config.tests.patterns])].map(globToRegExp);
+  const isTestFile = (p) => matchers.some((re) => re.test(p));
+  if (!files.every(isTestFile)) return { ok: false, reason: 'not_tests', files };
+  if (scanRange(from, fromText, head, headText, isTestFile, new Set(), root).length) return { ok: false, reason: 'guard', files };
+  return { ok: true, files };
 }
 
 // Where the task started: merge-base of head with `--task-base`, or, without the flag, with the

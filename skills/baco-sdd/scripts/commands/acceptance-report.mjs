@@ -5,7 +5,8 @@ import { orphansOf } from './trace.mjs';
 import { requiresFix } from '../lib/verdict.mjs';
 import { revParse, isAncestor, diffQuiet, showFile, refExists, tagTarget } from '../lib/git.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
-import { manualPendingRule, provenancePathspecs, parseYamlSubset, resolveConfig } from '../lib/config.mjs';
+import { manualPendingRule, provenancePathspecs, parseYamlSubset, resolveConfig, reviewMode } from '../lib/config.mjs';
+import { testOnlyChange } from './guard-tests.mjs';
 import { readQa, resolveSpecialistKind } from '../lib/qa.mjs';
 import { readText, normalizeText, headings, tables, fold } from '../lib/markdown.mjs';
 import { readWaiver } from '../lib/waiver.mjs';
@@ -282,12 +283,13 @@ const normPath = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^(\.\/)+/, 
 // R19: the evidence must be about the code being merged and this delivery, and must cover every
 // spec of the plan. Returns { blockers, specsNotTraced }.
 // `isCurrent(sha)` decides whether a recorded head still describes the code (default: equals head).
-export function provenanceBlockers({ traces, verdict, head, entId, planSpecs, isCurrent = (h) => h === head }) {
+// `verdictHolds(verdict)`: whether the verdict still describes the code; default, its reviewed head is current.
+export function provenanceBlockers({ traces, verdict, head, entId, planSpecs, isCurrent = (h) => h === head, verdictHolds = null }) {
   const blockers = [];
   const current = (h) => typeof h === 'string' && h !== '' && isCurrent(h);
   if (traces.some((tr) => !current(tr.head))) blockers.push('merge.stale_trace');
   if (traces.some((tr) => tr.delivery !== entId)) blockers.push('merge.trace_other_delivery');
-  if (verdict && !current(verdict.reviewedHead)) blockers.push('merge.stale_verdict');
+  if (verdict && !(verdictHolds ? verdictHolds(verdict) : current(verdict.reviewedHead))) blockers.push('merge.stale_verdict');
   const traced = new Set(traces.map((tr) => normPath(tr.spec?.path)));
   const specsNotTraced = planSpecs.map((s) => s.path).filter((p) => !traced.has(normPath(p)));
   if (!planSpecs.length) blockers.push('merge.no_plan_specs');
@@ -343,6 +345,20 @@ export function freshnessCheck({ head, root, config, git = { isAncestor, diffQui
     if (!seen.has(h)) seen.set(h, check(h));
     return seen.get(h);
   };
+}
+
+// Whether the latest verdict still describes the code at `head`: its reviewed head is current (R26),
+// or, in mode enxuto only, it is `aprovado` and only tests changed since, with no weakening
+// (`testOnlyChange`, with the same paths R26 counts). { holds, testsOnly?, files? }; a git error is
+// not holding. The changed tests passing is proven by the current traces and the full battery.
+export function verdictHolds({ verdict, isCurrent, head, root, config }) {
+  const h = verdict?.reviewedHead;
+  if (typeof h === 'string' && h && isCurrent(h)) return { holds: true };
+  if (reviewMode(config) !== 'enxuto' || verdict?.verdict !== 'aprovado' || typeof h !== 'string' || !/^[0-9a-f]{7,64}$/.test(h)) return { holds: false };
+  try {
+    const r = testOnlyChange({ from: h, head, root, config, pathspecs: provenancePathspecs(config, ignoreAt(h, root, showFile)) });
+    return r.ok ? { holds: true, testsOnly: true, files: r.files } : { holds: false };
+  } catch { return { holds: false }; }
 }
 
 const cell = (v) => String(v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
@@ -596,7 +612,7 @@ export async function run(args, ctx) {
     // A waiver of the external review follows the same "current" rule as a verdict (R26).
     const recorded = readWaiver(join(dir, 'revisao'));
     waiver = recorded ? { ...recorded, current: isCurrent(recorded.head) } : null;
-    prov = provenanceBlockers({ traces, verdict, head, entId, planSpecs, isCurrent });
+    prov = provenanceBlockers({ traces, verdict, head, entId, planSpecs, isCurrent, verdictHolds: (v) => verdictHolds({ verdict: v, isCurrent, head, root: ctx.root, config: ctx.config }).holds });
   } catch (e) {
     if (!(e instanceof ProvenanceIgnoreError)) throw e;
     return { code: 65, data: {}, messages: [{ key: 'acceptance.provenance_ignore_failed', params: { message: e.message } }] };
