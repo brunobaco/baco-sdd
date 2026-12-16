@@ -45,3 +45,50 @@ When multiple tasks run in parallel on a memory-constrained machine, running hea
 With a complete battery recorded in this checkout, a quick run or a run with arguments after `--` on the same clean code preserves the original XML in `tests.junit_dir`. The filtered XML goes into a subdirectory, listed in the summary and in `runs[].junitReports` with `--json`. Pass those paths with `baco trace --junit <file>` to inspect only that run. A filtered failure or a skip of a previously executed test is also made visible to the default trace. A failed process with no failing case still blocks `baco merge-check`, as do new test failures or the loss of previously executed evidence to a skip. Only two passing re-runs of the same failed test can support the existing flaky-test exception. A new full battery clears the additional filtered failure and skip reports from the top level.
 
 When the code changed, the previous XML is kept in a backup subdirectory of `tests.junit_dir` and the current filtered XML is published for the new code. In a task checkout with no battery stamp, filtered reports continue to go to the top level so the task's ordinary trace can read them. Keep the entire report directory ignored by Git.
+
+## Battery extended by diff: `tests.affected` and `tests.full_paths`
+
+After the full battery, a fix commit can be proven without running every layer again: `baco run-tests --affected` runs, per layer, only the tests related to the code files changed since the last proven commit (the battery's, or its last extension's), plus the tests that failed in the full battery, and on a pass records an extension of the stamp ([delivery.md](delivery.md), section 1A). It is optional: without `tests.affected` for every layer, nothing changes and the conductor runs `--all`.
+
+```yaml
+tests:
+  unit: 'npx vitest run --reporter=junit --outputFile=.baco/junit/unit.xml'
+  e2e: 'PLAYWRIGHT_JUNIT_OUTPUT_FILE=.baco/junit/e2e.xml npx playwright test --reporter=junit'
+  affected:
+    unit: 'npx vitest related --run --passWithNoTests --reporter=junit --outputFile="$BACO_JUNIT_DIR/unit.xml"'
+    e2e: 'sh scripts/e2e-afetados.sh'
+  full_paths: [src/auth/**, src/permissoes/**, src/tenant.ts]
+```
+
+Contract of a `tests.affected.<layer>` command (run with `sh -c` at the repo root, like the other layers, with `.baco/local.env` loaded and the layer's queue and database locks):
+
+1. Arguments: the engine appends, shell-quoted, the changed code files (repo-relative, the same rule as the stamp: everything except `<docs_root>/entregas/**` and Markdown under `docs_root`) and then the files of the tests of this layer that failed in the full battery, as their JUnit `file` attribute says.
+2. Environment: `BACO_AFFECTED_BASE` (the commit already proven), `BACO_AFFECTED_HEAD` (the commit being proven), `BACO_AFFECTED_FILES` (the changed files, one per line), `BACO_AFFECTED_FAILED` (the failed test files of this layer, one per line) and `BACO_JUNIT_DIR`.
+3. It runs the layer's whole browser and profile set, the same as `tests.<layer>`, never the quick form: the extension stands in for the full battery.
+4. It writes its JUnit XML into `$BACO_JUNIT_DIR`, even when no test is related (an empty suite is fine: use `--passWithNoTests`, `--pass-with-no-tests` or the runner's equivalent so that case exits 0). A report written straight into `tests.junit_dir` is moved by the engine, and the complete reports are put back byte for byte.
+5. It must run every test of the arguments that failed in the battery: the engine refuses the extension when one of those tests is not in the report as passed, when anything fails, when a test that passed before is now skipped, or when no report was written.
+
+Examples (verify against the project's tool and version, and run once by hand to confirm a test file given as argument runs):
+- Vitest: `vitest related --run <files>` runs the tests that import the files, through static imports only; a test file given runs itself.
+- Jest: `npx jest --findRelatedTests --passWithNoTests --ci --reporters=jest-junit` with `JEST_JUNIT_OUTPUT_DIR="$BACO_JUNIT_DIR"`.
+- Playwright: browser tests seldom import the product code, so no tool can map a product file to them. A wrapper that runs only the given test files when every changed file is an e2e file, and the whole layer otherwise, is the safe shape:
+
+```sh
+#!/bin/sh
+# scripts/e2e-afetados.sh: e2e tests related to the files BACO passes.
+set -eu
+export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$BACO_JUNIT_DIR/e2e.xml"
+for f in "$@"; do
+  case "$f" in
+    e2e/*) ;;
+    *) exec npx playwright test --reporter=junit ;;
+  esac
+done
+exec npx playwright test --reporter=junit --pass-with-no-tests "$@"
+```
+
+`tests.full_paths` lists globs (repo-relative; `**`, `*`, `?` and `{a,b}`; an entry without wildcards also covers its folder) whose change always needs the whole battery: `--affected` refuses and the conductor runs `--all`. The engine always applies its defaults, and the project's entries are added to them; a project cannot remove a default. The defaults cover migrations (`**/migrations/**`, `**/migration/**`, `**/db/migrate/**`, `**/schema.prisma`), dependency manifests and lockfiles of the common ecosystems (`package.json`, the npm, pnpm, yarn and bun lockfiles, Python, Go, Rust, Ruby, PHP and JVM build files), test runner and build configuration (`vitest.config.*`, `vite.config.*`, `playwright.config.*`, `jest.config.*`, `cypress.config.*`, `conftest.py`, `tsconfig*.json` and similar), committed `.env*` files, Dockerfiles and compose files, and `.baco/config.yaml`. The project adds its sensitive paths: login, permissions, data isolation between customers, payment, anything where a regression far from the changed file would be expensive. A deleted or renamed code file also refuses the extension.
+
+The trade-off: the proof after a small fix takes minutes instead of the whole battery, but a regression in a test not linked to the changed files escapes until the CI on the final commit (which still runs the whole quick suite as the safety net, and the full one on the integration merge with `test_runs.ci_full: merge`) or homologation. `tests.full_paths` is what keeps that risk away from the paths where it matters most.
+
+Evidence: the complete battery XML stays in `tests.junit_dir` untouched. Each layer of a recorded extension N adds its reports at the top as `.baco-extension-NNN@<layer>@<file>.xml`; `baco trace` and `baco build-handoff` read them with the complete ones, and a test an extension ran counts by its latest result (the reports of a filtered run, `.baco-filtered-*`, still count in full). A failed extension keeps its reports in a `.baco-affected-*` subfolder, listed in the summary, and offers nothing to trace. A new full battery removes both.

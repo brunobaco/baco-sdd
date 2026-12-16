@@ -239,6 +239,24 @@ Every command of the project must run without asking anything: a command that wa
 
 Each command must write its own JUnit report, and machine-specific paths and variables go in `.baco/local.env`: follow [test-commands.md](test-commands.md) when you confirm the commands. Do not change `tests.patterns` unless the project's tests live outside the defaults (`*.test.*`, `*.spec.*`, `e2e/`, `.maestro/`).
 
+Then offer the battery extended by diff (`tests.affected`, `tests.full_paths`) as a last follow-up, only when the project has test layers:
+
+> Pergunta [N] de [total] · Comandos de teste (continuação)
+>
+> O que é: no fim de cada entrega eu rodo a bateria completa (todos os testes, em todos os navegadores). Se depois dela entrar uma correção pequena, hoje eu rodo tudo de novo. Com um comando extra por tipo de teste, eu passo a rodar só os testes ligados aos arquivos que a correção mudou, mais os que tinham falhado, e aproveito o resto da bateria que já passou.
+>
+> Por que importa: a prova depois de uma correção pequena cai de horas para minutos. O risco é um erro aparecer num teste que não tem ligação com os arquivos mudados e só ser pego pela verificação automática do GitHub no commit final ou no teste da pessoa. Para diminuir esse risco, eu sempre rodo tudo quando a correção mexe em migração do banco, nas dependências, na configuração dos testes ou nas pastas que você marcar como sensíveis (login, permissões, separação dos dados de cada cliente, pagamento).
+>
+> Opções:
+> (a) usar: eu proponho o comando de cada tipo de teste [comandos propostos] e as pastas sensíveis [pastas detectadas], e confiro com você.
+> (b) não usar: depois de qualquer correção eu rodo a bateria completa de novo.
+>
+> Minha recomendação: [a opção e o motivo ligado a este projeto: (a) quando a bateria completa é longa, (b) quando ela leva poucos minutos ou o projeto mexe com dinheiro ou dados sensíveis em toda parte].
+>
+> Padrão: (b) não usar.
+
+With (a), write `tests.affected.<layer>` for every layer of `tests` (a layer without it makes the engine refuse the extension) following the contract in [test-commands.md](test-commands.md), "Battery extended by diff", and `tests.full_paths` with the project's sensitive paths only: the engine always adds its defaults, and a project cannot remove one. Confirm each command once by hand, with the user's consent, when the project already has tests.
+
 **7B. Start the app** (`app.smoke`)
 
 > Pergunta [N] de [total] · Comando que liga o sistema

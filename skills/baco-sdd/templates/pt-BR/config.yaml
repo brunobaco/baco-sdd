@@ -55,6 +55,14 @@ tests:
   # uma espera a outra terminar. Sem esta linha, entram na fila as camadas cujo nome começa com "e2e".
   # queue: [e2e_web]
   # database: { unit: testes, e2e_web: testes }  # camadas que compartilham um banco usam o mesmo nome local, sem credenciais
+  # Depois da bateria completa, uma correção pequena pode rodar só os testes ligados aos arquivos
+  # mudados (baco run-tests --affected), um comando por camada; sem ele, roda tudo de novo.
+  # affected:
+  #   unit: "npx vitest related --run --passWithNoTests --reporter=junit --outputFile=$BACO_JUNIT_DIR/unit.xml"
+  #   e2e_web: "sh scripts/e2e-afetados.sh"
+  # Caminhos que sempre pedem a bateria inteira, somados aos padrões do BACO (migrações,
+  # dependências, configuração dos testes): por exemplo login e permissões.
+  # full_paths: [src/auth/**, src/permissoes/**]
 
 # Versão rápida dos comandos, usada durante as tarefas (baco run-tests --quick): por exemplo,
 # só um navegador. A bateria completa, com todos os navegadores, roda uma vez no fim da entrega.
