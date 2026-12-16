@@ -1,5 +1,10 @@
 # Histórico de mudanças
 
+## Ainda não lançado
+
+- O motor guarda os encerramentos pendentes de conversas auxiliares do Claude Code, Antigravity e Codex. Uma interrupção durante a troca de conta permite recuperar o lote na próxima espera. A confirmação vale só para as conversas do lote.
+- O vigia reconhece o progresso já integrado enquanto a entrega aguarda conferência e volta a monitorar quando o progresso muda. Os avisos recebem apenas o destino da conversa atual.
+
 ## 1.19.0 (2026-12-14)
 
 - **Recuperação de cotas, créditos e falhas:** `classifyFailure` e `quotaUntil` em `accounts.mjs` identificam falta de créditos, erro de login, modelo ou esforço inválido e tempo relativo de espera (`resets in ...`), com rotação por família de modelo dentro da mesma entrada de `harnesses` em `harness-run`, `harness-answer` e `baco account`.

@@ -66,7 +66,7 @@ test('a merged snapshot waiting for the person stays quiet, new progress wakes i
 
 test('stalled notices only identify the current conductor on every host', async t => {
   const path = 'docs/entregas/ENT-001-app/progresso.md';
-  const dir = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' , [path]: prog() }, t);
+  const dir = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n', [path]: prog() }, t);
   for (const host of ['claude', 'codex', 'antigravity']) {
     const url = '/portal/?chat=' + host + '%3Aabc&de=demo';
     const field = '[current](' + url + ') (antes: [previous](/portal/?chat=codex%3Axyz))';

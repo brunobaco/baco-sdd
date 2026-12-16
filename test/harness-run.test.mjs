@@ -344,6 +344,28 @@ test('harness-run: killing wait after a quota switch does not lose the first con
   }
 });
 
+test('harness-run: the sweep respects run filters and keeps the overflow for the next batch', async () => {
+  const dir = await project();
+  const queue = join(dir, '.baco', 'logs', 'harness-run', '.conclude-' + (process.getuid?.() ?? 'local'));
+  mkdirSync(queue, { recursive: true });
+  for (let i = 0; i < 61; i++) {
+    writeFileSync(join(queue, i.toString(16).padStart(16, '0')),
+      JSON.stringify({ id: 'run-' + i, chat: 'codex%3Aexample-' + i }));
+  }
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const filtered = await wait(dir, ['--id', 'run-60']);
+    assert.deepEqual(filtered.data.conclude, ['/portal/?chat=codex%3Aexample-60&de=']);
+    const first = await wait(dir);
+    assert.equal(first.data.conclude.length, 60);
+    const last = await wait(dir, ['--closed', first.data.concludeBatch]);
+    assert.deepEqual(last.data.conclude, filtered.data.conclude);
+    assert.deepEqual((await wait(dir, ['--closed', last.data.concludeBatch])).data.conclude, []);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
 test('harness-run: final sweep, overlapping batches and acknowledgements only affect the listed sessions', async () => {
   resetCalls();
   const dir = await project();
