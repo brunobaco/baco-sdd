@@ -57,11 +57,13 @@ export const DEFAULTS = {
   // `importante` open is merged with the findings as pending items (seguir) or waits for the person (parar).
   // focus: the project's review focus, `always` (classes every review looks at) and `suggestion`
   // (classes whose finding is a `sugestão` unless it touches an `always` item); final_rounds_max: the
-  // internal final review runs whole once, then at most (N-1) delta rounds.
+  // internal final review runs whole once, then at most (N-1) delta rounds. mode: enxuto (lean review:
+  // an `importante` is a fix only when it cites a criterion or an `always` item; one fix wave, then a
+  // scoped conferência; default external_rounds_max 2) or completo (absent key: today's behavior).
   review: {
     external_rounds_max: 3, task_rounds: { mechanical: 2, standard: 3, risky: 4 },
     last_round_importante: 'seguir', pr: { reviewer: 'agente', auto_fix: true },
-    focus: { always: [], suggestion: [] }, final_rounds_max: 2,
+    focus: { always: [], suggestion: [] }, final_rounds_max: 2, mode: 'completo',
   },
   // AI tools (harnesses) available to the project, by name: `models` maps the BACO levels (forte,
   // medio, leve) to that tool's model names; `implementers` allows it to run implementers when it is
@@ -304,6 +306,13 @@ const HARNESS_LEVELS = ['forte', 'medio', 'leve'];
 const HARNESS_SANDBOXES = ['protegida', 'rede', 'livre'];
 const PR_REVIEWERS = ['agente', 'pessoa', 'ambos'];
 const LAST_ROUND_IMPORTANTE = ['seguir', 'parar'];
+export const REVIEW_MODES = ['enxuto', 'completo'];
+// Rounds of the external review in mode enxuto when the project did not set them: one full review and
+// one conferência.
+const LEAN_EXTERNAL_ROUNDS = 2;
+
+// `review.mode` of a resolved config: `enxuto` or `completo` (anything else, or absent).
+export const reviewMode = (config) => (config?.review?.mode === 'enxuto' ? 'enxuto' : 'completo');
 const TASK_SPLITS = ['funcionalidade', 'front-back'];
 export const ROLE_NAMES = ['implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer'];
 
@@ -578,6 +587,15 @@ function normalizeReview(review, warnings) {
       warnings.push({ key: 'config.last_round_importante_invalid', params: { value: String(last) } });
       out.last_round_importante = 'parar';
     }
+  }
+  // `mode`: enxuto or completo; another value is completo (today's behavior) with a warning. In enxuto
+  // a missing `external_rounds_max` is 2 (a full review and a conferência).
+  if (review.mode !== undefined && review.mode !== null && !REVIEW_MODES.includes(review.mode)) {
+    warnings.push({ key: 'config.review_mode_invalid', params: { value: String(review.mode) } });
+    out.mode = 'completo';
+  }
+  if (out.mode === 'enxuto' && (review.external_rounds_max === undefined || review.external_rounds_max === null)) {
+    out.external_rounds_max = LEAN_EXTERNAL_ROUNDS;
   }
   if (review.task_rounds !== undefined && review.task_rounds !== null) {
     if (!isPlainObject(review.task_rounds)) {

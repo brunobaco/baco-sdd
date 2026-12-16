@@ -39,7 +39,7 @@ export async function run(args, ctx) {
     return { code: 65, data: {}, messages: [{ key: 'prverdict.answer_stale', params: { path: answerRel } }] };
   }
   const requireImpact = committedHandoff.trimEnd().endsWith(`\n${VERDICT_IMPACT_MARKER}`);
-  const result = importVerdictText(readText(answer), entId, ctx, { requireScope: true, requireImpact, source: 'agent' });
+  const result = importVerdictText(readText(answer), entId, ctx, { requireScope: true, requireImpact, source: 'agent', handoffText: committedHandoff });
   if (result.code === 0 || result.code === 3) result.data = { ...result.data, answer: answerRel };
   return result;
 }

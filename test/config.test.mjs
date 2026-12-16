@@ -481,7 +481,7 @@ test('harnesses: an invalid sandbox falls back to protegida (the strictest) with
 test('review.pr: defaults are agente and auto_fix true; valid values load', () => {
   const rest = {
     task_rounds: { mechanical: 2, standard: 3, risky: 4 }, last_round_importante: 'seguir', pr: { reviewer: 'agente', auto_fix: true },
-    focus: { always: [], suggestion: [] }, final_rounds_max: 2,
+    focus: { always: [], suggestion: [] }, final_rounds_max: 2, mode: 'completo',
   };
   assert.deepEqual(DEFAULTS.review, { external_rounds_max: 3, ...rest });
   assert.deepEqual(loadConfig(rootWith('review:\n  external_rounds_max: 2\n')).review, { external_rounds_max: 2, ...rest });
@@ -503,6 +503,22 @@ test('review.pr: an invalid reviewer falls back to pessoa (the most human) with 
   assert.deepEqual(scalar.review.pr, { reviewer: 'pessoa', auto_fix: true });
   assert.deepEqual(scalar.warnings, [{ key: 'config.pr_reviewer_invalid', params: { value: 'agente' } }]);
   for (const lang of ['pt-BR', 'en']) assert.match(t(lang, 'config.pr_reviewer_invalid', { value: 'robo' }), /robo.*pessoa/s);
+});
+
+// review.mode: enxuto (lean review) or completo; absent keeps today's behavior.
+test('review.mode: absent is completo; enxuto lowers the default external rounds to 2; an invalid value is completo with a warning', () => {
+  assert.equal(loadConfig(rootWith('review:\n  final_rounds_max: 2\n')).review.mode, 'completo');
+  const lean = loadConfig(rootWith('review:\n  mode: enxuto\n'));
+  assert.equal(lean.review.mode, 'enxuto');
+  assert.equal(lean.review.external_rounds_max, 2);
+  assert.deepEqual(lean.warnings, []);
+  assert.equal(loadConfig(rootWith('review:\n  mode: enxuto\n  external_rounds_max: 4\n')).review.external_rounds_max, 4);
+  assert.equal(loadConfig(rootWith('review:\n  mode: completo\n')).review.external_rounds_max, 3);
+  const bad = loadConfig(rootWith('review:\n  mode: rapido\n'));
+  assert.equal(bad.review.mode, 'completo');
+  assert.equal(bad.review.external_rounds_max, 3);
+  assert.deepEqual(bad.warnings, [{ key: 'config.review_mode_invalid', params: { value: 'rapido' } }]);
+  for (const lang of ['pt-BR', 'en']) assert.match(t(lang, 'config.review_mode_invalid', { value: 'rapido' }), /rapido.*completo/s);
 });
 
 // review.last_round_importante: what happens to a task whose last fix round ends with only `importante` open.

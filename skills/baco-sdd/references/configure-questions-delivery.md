@@ -209,6 +209,24 @@ Write the list under `qa.specialist`. A security or permission check never goes 
 
 (a) -> `false`; (b) -> `true`. Later, when a spec or an ADR brings an AI call, the conductor sets it to `true` and tells the person ([project-bootstrap.md](project-bootstrap.md)).
 
+**12A. How the reviews work** (`review.mode`, `enxuto` or `completo`; absent is `completo`; asked right before question 12, whose default depends on it; in a new project the template already writes `enxuto`)
+
+> Pergunta [N] de [total] · Jeito de revisar
+>
+> O que é: depois que todas as tarefas ficam prontas, a entrega passa por uma revisão nossa e por uma revisão de fora, feita por outra IA. Aqui você escolhe como essas revisões e as correções se organizam.
+>
+> Por que importa: no jeito completo, cada correção volta para uma revisão inteira, e em entregas reais isso fez a parte depois das tarefas ocupar mais da metade do tempo. No jeito enxuto, as duas revisões rodam juntas, as correções vão numa leva só, e depois uma conferência olha só o que foi corrigido. Um problema médio só vira correção quando aponta um critério de aceite da entrega ou um item que você mandou olhar sempre; o resto fica anotado como pendência para você ver no fim.
+>
+> Opções:
+> (a) enxuto: termina mais rápido e gasta menos; os pontos médios sem ligação com um critério ficam para você decidir no fim.
+> (b) completo: revisa tudo de novo a cada correção; mais lento e mais caro, para quando você prefere esse rigor em toda volta.
+>
+> Minha recomendação: [(a), a não ser que o projeto mexa com dinheiro ou dado sensível e você prefira o rigor de (b) em toda volta].
+>
+> Padrão: (a) enxuto num projeto novo; num projeto que já existia, ele continua no completo até você escolher.
+
+(a) -> `enxuto`; (b) -> `completo`. With `enxuto`, the default of question 12 is 2 (the review and the conferência); with `completo`, 3. When the person keeps that default, write no `external_rounds_max` line, so the default follows the mode. What changes is in [review.md](review.md), section 2A.
+
 **27. Cleanup commands at delivery closeout** (`cleanup.commands`, a list of shell commands, default empty; optional)
 
 > Pergunta [N] de [total] · Limpeza ao encerrar uma entrega

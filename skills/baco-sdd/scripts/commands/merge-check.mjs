@@ -7,7 +7,7 @@ import { manualPendingRule, githubProject } from '../lib/config.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { readText, headings, tables, fold } from '../lib/markdown.mjs';
 import { readWaiver } from '../lib/waiver.mjs';
-import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError } from './acceptance-report.mjs';
+import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError, verdictHolds } from './acceptance-report.mjs';
 import { run as boardRun } from './board.mjs';
 import { STAMP_FILE, codePathspecs } from './run-tests.mjs';
 import { extensionChain, resolvedByExtensions } from '../lib/battery.mjs';
@@ -196,12 +196,14 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   return { ok: true, reason: 'ok', params: { head, seconds } };
 }
 
-function verdictCondition({ revDir, progress, isCurrent, config, lang }) {
+function verdictCondition({ revDir, progress, isCurrent, config, lang, tip, root }) {
   const verdict = latestVerdict(revDir);
   if (verdict) {
     const files = numberedFiles(revDir, 'veredito');
     const file = files[files.length - 1].name;
-    if (!(typeof verdict.reviewedHead === 'string' && isCurrent(verdict.reviewedHead))) return { reason: 'stale', params: { verdict: verdict.verdict, file } };
+    // Mode enxuto: an aprovado after which only tests changed, unweakened, still holds (verdictHolds).
+    const held = verdictHolds({ verdict, isCurrent, head: tip, root, config });
+    if (!held.holds) return { reason: 'stale', params: { verdict: verdict.verdict, file } };
     if (verdict.verdict === 'aprovado') {
       // With `ambos`, the agent reviews first and the person last: the aprovado that counts is the person's.
       // The footer's `source`: `person` (import-verdict), `agent` (import-pr-verdict); none: unknown.
@@ -209,6 +211,7 @@ function verdictCondition({ revDir, progress, isCurrent, config, lang }) {
         const who = t(lang, `mergecheck.verdict.source.${verdict.source === 'agent' ? 'agent' : 'unknown'}`);
         return { reason: 'needs_person', params: { file, who } };
       }
+      if (held.testsOnly) return { ok: true, reason: 'approved_tests_only', params: { file, files: held.files.join(', ') } };
       return { ok: true, reason: 'approved', params: { file } };
     }
     if (progress !== null && exit3Decided(progress, file)) {
@@ -268,7 +271,7 @@ function acceptanceCondition({ read, root, dir, revDir, config, target, entId, t
   const recorded = readWaiver(revDir);
   const waiver = recorded ? { ...recorded, current: isCurrent(recorded.head) } : null;
   const merged = mergeTraces(read.traces);
-  const prov = provenanceBlockers({ traces: read.traces, verdict, head: tip, entId, planSpecs, isCurrent });
+  const prov = provenanceBlockers({ traces: read.traces, verdict, head: tip, entId, planSpecs, isCurrent, verdictHolds: (v) => verdictHolds({ verdict: v, isCurrent, head: tip, root, config }).holds });
   const scopeCheck = planScopeBlockers({
     root, planText, config, trace: merged,
     ...planApprovalInputs({ root, config, dir, entId, ref: tip, fromRef: true, planText }),
@@ -434,7 +437,7 @@ export async function run(args, ctx) {
   try {
     const isCurrent = freshnessCheck({ head: tip, root: ctx.root, config: ctx.config });
     results.battery = batteryCondition({ root: ctx.root, config: ctx.config, tip, branch, target, read });
-    results.verdict = verdictCondition({ revDir, progress, isCurrent, config: ctx.config, lang: ctx.lang });
+    results.verdict = verdictCondition({ revDir, progress, isCurrent, config: ctx.config, lang: ctx.lang, tip, root: ctx.root });
     results.manual = manualCondition({ read: traces, config: ctx.config, target, isCurrent });
     results.acceptance = acceptanceCondition({ read: traces, root: ctx.root, dir, revDir, config: ctx.config, target, entId, tip, isCurrent, lang: ctx.lang });
   } catch (e) {
