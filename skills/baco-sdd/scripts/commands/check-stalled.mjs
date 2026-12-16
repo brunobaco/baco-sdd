@@ -1,8 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { deliveryMerged } from './board.mjs';
+import { showFile } from '../lib/git.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { localFinish } from '../lib/activity.mjs';
-import { fold, headings, readText } from '../lib/markdown.mjs';
+import { fold, headings, normalizeText, readText } from '../lib/markdown.mjs';
 
 export const usage = 'baco check-stalled [ENT-NNN] [--minutes <n>] [--finish-local] [--json] [--cwd <dir>]';
 
@@ -124,16 +126,24 @@ export async function run(args, ctx) {
       return { code: 0, data: { delivery: id, localFinish: true }, messages: [{ key: 'stalled.finished', params: { id } }] };
     }
     if (localFinish(ctx.root, id, progressPath)) continue;
-    const info = parseRetomada(readText(progressPath));
+    const progress = readText(progressPath);
+    const info = parseRetomada(progress);
     if (!info.autonomous || !/^(?:rodando|parado para conversa nova)(?:\b|$)/.test(info.status ?? '')) continue;
     projectActivity ??= Math.max(0, ...ACTIVITY_DIRS.map((d) => newestMtime(join(ctx.root, d), ACTIVITY_DEPTH)));
     const mtimeMs = Math.max(statSync(progressPath).mtimeMs, projectActivity);
     const idleMinutes = Math.max(0, Math.floor((nowMs - mtimeMs) / 60000));
     if (idleMinutes >= minutes) {
+      // A protected target may still say "running" until acceptance. Only
+      // suppress the exact merged snapshot, never a resumed reconciliation.
+      const base = relative(ctx.root, dir).split(sep).join('/');
+      try {
+        if (deliveryMerged(ctx.root, ctx.config, id, base + '/plano.md', ref =>
+          normalizeText(showFile(ref, base + '/progresso.md', ctx.root)) === progress)) continue;
+      } catch { /* Without merge evidence keep the alert. */ }
       stalled.push({
         delivery: id,
         idleMinutes,
-        conductor: info.conductor,
+        conductor: info.conductor?.match(/^\[[^\]]*\]\(([^)]+)\)/)?.[1] ?? info.conductor,
         nextStep: info.nextStep,
         updatedAt: new Date(mtimeMs).toISOString(),
       });

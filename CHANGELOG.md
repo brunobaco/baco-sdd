@@ -7,6 +7,8 @@
 - O quadro mostra a revisão da entrega e um cartão por correção aceita. A sincronização reaproveita os cartões já criados.
 - O condutor pode iniciar e aguardar várias chamadas em um comando. O prazo vale para o grupo e o motor devolve os resultados parciais.
 - Camadas independentes de testes podem rodar em paralelo. Execuções rápidas ou filtradas no mesmo código preservam os relatórios da bateria completa. Uma nova falha continua impedindo a aprovação.
+- O motor guarda os encerramentos pendentes de conversas auxiliares do Claude Code, Antigravity e Codex. Uma interrupção durante a troca de conta permite recuperar o lote na próxima espera. A confirmação vale só para as conversas do lote.
+- O vigia reconhece o progresso já integrado enquanto a entrega aguarda conferência e volta a monitorar quando o progresso muda. Os avisos recebem apenas o destino da conversa atual.
 
 ## 1.19.0 (2026-12-14)
 

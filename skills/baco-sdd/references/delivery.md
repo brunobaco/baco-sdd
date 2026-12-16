@@ -192,4 +192,6 @@ Ask the person, in one question at the end, only for the rest, each with your re
 
 ## 8. Closing the phase
 
+In the Ratoeira, before reporting completion, run `baco harness-run wait --max 0 --de <de>` without an ID filter. Include `--closed <batch>` for a previously confirmed batch. If links remain, conclude them as described in [ambientes.md](ambientes.md) and repeat with the confirmed batch until the queue is empty. Never acknowledge a failed or partial close. Report unresolved closures if the tool is unavailable.
+
 Use the fixed shape of [implementation.md](implementation.md), section 11, "Shape of the message" (what was delivered, where it is, what waits for the person, decisions the person may want to change, pending items, cost). Tell the user in plain pt-BR what was delivered, which criteria were left out of this delivery (`fora desta entrega`, always listed in plain words whenever any exist), what stayed pending (never citing a pending item by ID or number alone: explain each one in plain words right in the report, keeping specialist QA scenarios out of chat reports and summaries) and the PR or merge state, with each reviewer's model and effort in the table, separating **proposto**, **alterado** and **verificado** (the engine's exit 0 and CI are verification). Next phase: [reconciliation.md](reconciliation.md); the catalog changes only there.
