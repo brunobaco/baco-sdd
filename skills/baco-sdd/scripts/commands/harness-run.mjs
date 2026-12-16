@@ -137,7 +137,8 @@ function launch(st) {
   st.exit = `${base}.exit.json`;
   if (st.tool === 'claude-code') st.sessionId = randomUUID();
   const env = { ...st.accountEnv, ...(st.tool === 'claude-code' ? { CLAUDE_CODE_ENTRYPOINT: 'baco-sdd' } : {}) };
-  if (st.tool === 'codex') env.BACO_ROLE_CALL = '1';
+  // Every role call is marked, so the session-start hook never gives it the conductor's notes.
+  env.BACO_ROLE_CALL = '1';
   // Codex writes its last message itself (-o) and its log to stdout and stderr; the others answer on stdout.
   st.launch = { bin: st.bin, argv: argvOf(st), cwd: st.folder, env, stdout: st.tool === 'codex' ? st.log : st.raw, stderr: st.log, exit: st.exit };
   st.status = 'running';

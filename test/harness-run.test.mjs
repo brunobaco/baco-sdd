@@ -42,7 +42,7 @@ if (args[0] === 'usage') {
   process.stdout.write(fs.readFileSync(file, 'utf8'));
   process.exit(0);
 }
-fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null }) + '\\n');
+fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null, role: process.env.BACO_ROLE_CALL || null }) + '\\n');
 const at = (f) => (args.indexOf(f) === -1 ? null : args[args.indexOf(f) + 1]);
 const p = at('-p') || args[args.length - 1] || '';
 const late = (f) => setTimeout(f, /LENTA/.test(p) ? 5000 : /DEMORA/.test(p) ? 1500 : 50);
@@ -504,6 +504,7 @@ test('harness-run: an Antigravity implementer gets its task folder prepared, the
   assert.equal(w.data.finished[0].outcome, 'written', w.text);
   const [call] = calls();
   assert.equal(call.cwd, task);
+  assert.equal(call.role, '1', 'marked as a role call');
   assert.deepEqual(call.args, ['-p', withRules('implementer', 'Construa DEMORA'), '--settings', '.agents/baco-construcao.json', '--model', 'gemini-x-high', '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json']);
   assert.ok(!existsSync(join(task, '.agents')), 'cleaned at the end');
   assert.equal(w.data.finished[0].cleaned, true);
@@ -550,6 +551,7 @@ test('harness-run: a Claude Code reviewer runs with the read-only tools, its own
     const [call] = calls();
     assert.equal(call.bin, 'claude');
     assert.equal(call.entry, 'baco-sdd');
+    assert.equal(call.role, '1', 'marked as a role call, so the hooks never treat it as the conductor');
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.deepEqual(call.args.slice(0, 11), ['-p', 'Leia o pedido', '--model', 'sonnet', '--effort', 'medium', '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep,Bash', '--allowedTools']);
