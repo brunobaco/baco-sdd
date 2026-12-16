@@ -336,8 +336,7 @@ test('measure ENT --write: window from the plan start, section replaced on a new
   // Measuring again replaces the rows of the same stage.
   assert.equal((await call(dir, 'cost', 'measure', 'ENT-001', '--until', '2026-03-11T00:00:00Z', '--claude-dir', claude, '--no-codex', '--write')).code, 0);
   md = readFileSync(file, 'utf8');
-  assert.equal(md.match(/\| entrega \|/g).length, 2);
-  const s = JSON.parse((await call(dir, 'cost', 'summary', 'ENT-001', '--json')).stdout);
+  assert.equal(md.split('## Respostas do condutor')[0].match(/\| entrega \|/g).length, 2);  const s = JSON.parse((await call(dir, 'cost', 'summary', 'ENT-001', '--json')).stdout);
   assert.equal(s.total.runs, 1);
   assert.equal(s.measured.total.total, 3717);
   assert.equal(s.measured.conductor.total, 3597);
