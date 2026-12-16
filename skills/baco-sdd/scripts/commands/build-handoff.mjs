@@ -3,24 +3,62 @@ import { join, resolve, dirname, basename, relative, isAbsolute } from 'node:pat
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { deliveryDir, readPlanHeader, nextNumber, latestVerdict, ENT_ID } from '../lib/delivery.mjs';
+import { deliveryDir, readPlanHeader, nextNumber, latestVerdict, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
 import { git, diffPatch, diffQuiet, revParse } from '../lib/git.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { junitFiles } from './trace.mjs';
 import { mergeTraces } from './acceptance-report.mjs';
+import { readFindingTask } from './import-verdict.mjs';
 import { parseJUnit } from '../lib/junit.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { t } from '../lib/messages.mjs';
-import { VERDICT_IMPACT_MARKER } from '../lib/verdict.mjs';
+import { reviewMode } from '../lib/config.mjs';
+import { VERDICT_IMPACT_MARKER, alwaysFocus, reviewMarker } from '../lib/verdict.mjs';
 
-export const usage = 'baco build-handoff <ENT-NNN> [--mode pacote|repositorio|pr] [--dest <dir>] [--pr <url|number>] [--qa <path>]... [--trace <file.json>]... [--junit <file.xml>]... [--adr <path>]... [--json] [--cwd <dir>]';
+export const usage = 'baco build-handoff <ENT-NNN> [--mode pacote|repositorio|pr] [--dest <dir>] [--pr <url|number>] [--qa <path>]... [--trace <file.json>]... [--junit <file.xml>]... [--adr <path>]... [--check <FIX-NN|INT-NN|CI-NN>]... [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const template = (name) => fileURLToPath(new URL(`../../templates/pt-BR/${name}`, import.meta.url));
 const PROMPT_FILE = template('prompt-revisor.md');
 const REPO_PROMPT_FILE = template('prompt-revisor-repositorio.md');
 const PR_PROMPT_FILE = template('prompt-revisor-pr.md');
+const LEAN_PROMPT_FILE = template('prompt-revisor-enxuto.md');
+const CONFERENCE_PROMPT_FILE = template('prompt-conferencia.md');
+const CHECK_ID = /^(?:FIX|INT|CI)-\d+$/;
+
+// Mode enxuto. The findings a conferência checks: the FIX tasks the latest verdict created (their
+// `Origem` names it), then each `--check` (the internal review's INT tasks, a CI fix), in that order,
+// once each. { checks: [{ id, severity, location, text }] } or { error: id } for one that does not
+// exist or has no valid `Gravidade` line.
+function conferenceChecks(dir, revDir, extra) {
+  const files = numberedFiles(revDir, 'veredito');
+  const latest = files.length ? files[files.length - 1].name.replace(/\.md$/, '') : null;
+  const tasksDir = join(dir, 'tarefas');
+  const fromVerdict = latest && existsSync(tasksDir)
+    ? numberedFiles(tasksDir, 'FIX').map((f) => f.name.replace(/\.md$/, ''))
+      .filter((id) => new RegExp(`^- \\*\\*Origem:\\*\\* ${latest},`, 'm').test(readText(join(tasksDir, `${id}.md`))))
+    : [];
+  const checks = [];
+  for (const id of [...new Set([...fromVerdict, ...extra])]) {
+    const task = CHECK_ID.test(id) ? readFindingTask(tasksDir, id) : null;
+    if (!task?.severity) return { error: id };
+    checks.push(task);
+  }
+  return { checks };
+}
+
+// The reviewer prompt of a round in mode enxuto: the conferência (after an imported verdict) with the
+// findings it checks, or the mode's own prompt plus the citation rule. Both list the `always` items.
+function leanPrompt(basePrompt, { conference, checks, config, lang }) {
+  const focus = alwaysFocus(config);
+  const focusText = focus.length ? focus.map((f) => `- ${f}`).join('\n') : `- ${t(lang, 'handoff.lean.no_focus')}`;
+  if (!conference) return `${basePrompt.trim()}\n\n${readText(LEAN_PROMPT_FILE).replace('{{SEMPRE_OLHAR}}', focusText)}`;
+  const list = checks.length
+    ? checks.map((c) => `- ${c.id} (${c.severity})${c.location ? ` ${c.location}` : ''}: ${c.text}`).join('\n')
+    : t(lang, 'handoff.lean.no_checks');
+  return readText(CONFERENCE_PROMPT_FILE).replace('{{SEMPRE_OLHAR}}', focusText).replace('{{ACHADOS_A_CONFERIR}}', list);
+}
 const DEFINITION_KINDS = new Set(['RF', 'RN', 'RNF', 'INV', 'CA']);
 export const MODES = ['pacote', 'repositorio', 'pr'];
 
@@ -211,6 +249,20 @@ export async function run(args, ctx) {
   const base = sinceRef ?? baseRef;
   if (!base) return { code: 64, data: {}, messages: [{ key: 'handoff.no_base' }] };
   const round = nextNumber(revDir, 'handoff');
+  // Mode enxuto: every round after an imported verdict is a conferência of the findings fixed since.
+  // `--check` adds a finding of another source (INT, CI) and exists only in a conferência of mode enxuto.
+  const lean = reviewMode(ctx.config) === 'enxuto';
+  const checkFlag = args.flags.check;
+  const extraChecks = checkFlag === undefined ? [] : [].concat(checkFlag);
+  if (extraChecks.length && (!lean || !reviewed || extraChecks.some((c) => typeof c !== 'string'))) return usageError();
+  const conference = lean && Boolean(reviewed);
+  let checks = [];
+  if (conference) {
+    const found = conferenceChecks(dir, revDir, extraChecks.map((c) => c.trim().toUpperCase()));
+    if (found.error) return { code: 64, data: {}, messages: [{ key: 'handoff.lean.bad_check', params: { id: found.error } }] };
+    checks = found.checks;
+  }
+  const promptFor = (file) => (lean ? leanPrompt(readText(file), { conference, checks, config: ctx.config, lang: ctx.lang }) : readText(file));
 
   let dest = null;
   if (mode === 'repositorio') {
@@ -284,7 +336,7 @@ export async function run(args, ctx) {
     writeFileSync(extra.request, renderPrRequest({
       entId, round, baseSha: revParse(base, ctx.root), head, sinceRound, diffFile: inRepo(diffFile), answerFile: inRepo(extra.answer), specs, qa,
       adrs: adrs.map((a) => ({ ...a, path: rel(a.path) })), trace, failedCases, docsRoot, lang: ctx.lang,
-      reviewerPrompt: readText(PR_PROMPT_FILE),
+      reviewerPrompt: promptFor(PR_PROMPT_FILE),
     }));
     body = renderPrHandoff({ entId, pr, request: inRepo(extra.request), answer: inRepo(extra.answer), sinceRef, lang: ctx.lang });
   } else if (mode === 'repositorio') {
@@ -294,18 +346,21 @@ export async function run(args, ctx) {
     const repoAdrs = adrs.map((a) => ({ ...a, path: repoRelative(resolve(ctx.cwd, a.path), ctx.root) ?? a.path }));
     writeFileSync(join(dest, 'REVISAO.md'), renderReviewGuide({
       entId, round, baseSha: revParse(base, ctx.root), head, sinceRound, specs, adrs: repoAdrs, trace, failedCases, docsRoot,
-      lang: ctx.lang, reviewerPrompt: readText(REPO_PROMPT_FILE),
+      lang: ctx.lang, reviewerPrompt: promptFor(REPO_PROMPT_FILE),
     }));
     body = renderRepoHandoff({ entId, dest, sinceRef, lang: ctx.lang });
   } else {
     body = renderHandoff({
       entId, specs, diff, trace, failedCases, adrs, sinceRef, lang: ctx.lang,
-      reviewerPrompt: readText(PROMPT_FILE),
+      reviewerPrompt: promptFor(PROMPT_FILE),
     });
   }
   mkdirSync(revDir, { recursive: true });
-  writeFileSync(file, `<!-- baco:head ${head} -->\n${body}`);
+  // Mode enxuto goes on the second line: import-verdict reads the rules of the answer from there.
+  const marker = lean ? `${reviewMarker({ conference, checks: checks.map((c) => c.id) })}\n` : '';
+  writeFileSync(file, `<!-- baco:head ${head} -->\n${marker}${body}`);
   const messages = [{ key: 'handoff.written', params: { round, file } }];
+  if (conference) messages.push({ key: 'handoff.lean.conference', params: { ids: checks.length ? checks.map((c) => c.id).join(', ') : '-' } });
   if (mode === 'repositorio') messages.push({ key: 'handoff.exported', params: { dest } });
   if (mode === 'pr') {
     messages.push({ key: 'handoff.pr.written', params: extra });
@@ -313,5 +368,5 @@ export async function run(args, ctx) {
     const probe = spawnSync('git', ['check-ignore', '-q', '.baco/logs/revisao-pr/x.md'], { cwd: ctx.root, stdio: 'ignore' });
     if (probe.status === 1) messages.push({ key: 'handoff.pr.logs_not_ignored', params: { path: '.baco/logs/' } });
   }
-  return { code: 0, data: { file, round: Number(round), mode, dest, ...extra }, messages };
+  return { code: 0, data: { file, round: Number(round), mode, dest, ...extra, ...(conference ? { conference: checks.map((c) => c.id) } : {}) }, messages };
 }
