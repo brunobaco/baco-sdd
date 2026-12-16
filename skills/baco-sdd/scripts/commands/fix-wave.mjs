@@ -78,7 +78,8 @@ export async function run(args, ctx) {
       const path = join(dir, name);
       if (!safePath(root, path)) return unsafe(path);
       const task = existing(dir, name.slice(0, -3));
-      if (prefix === 'FIX' && !isOpen(task)) continue;
+      // A closed FIX stays known, so a finding it already took is never created again.
+      if (prefix === 'FIX' && !isOpen(task)) { task.closed = true; tasks.push(task); continue; }
       if (!task.severity) return failure(1, 'wave.invalid', { path });
       tasks.push(task);
     }
@@ -106,10 +107,12 @@ export async function run(args, ctx) {
       const origin = source + ', achado ' + index + (match?.[2] ? ' (' + match[2].slice(1) + ')' : '');
       const criterion = finding.cite?.criterion;
       const location = locationOf(finding.location);
-      const fix = tasks.find(x => x.id.startsWith('FIX-') && location && x.location === location &&
+      const line = '- **Também apontado por:** ' + origin;
+      const taken = tasks.find(x => x.closed && x.body.split('\n').includes(line));
+      if (taken) { duplicates.push({ id: taken.id, origin }); continue; }
+      const fix = tasks.find(x => x.id.startsWith('FIX-') && !x.closed && location && x.location === location &&
         (!criterion || !x.criterion || x.criterion === criterion));
       if (fix) {
-        const line = '- **Também apontado por:** ' + origin;
         if (!fix.body.split('\n').includes(line)) {
           fix.body = fix.origin ? fix.body.replace(/^(- \*\*Origem:\*\* .*)$/m, m => m + '\n' + line) : fix.body.trimEnd() + '\n' + line + '\n';
           writes.set(fix.id, fix.body);
@@ -127,7 +130,7 @@ export async function run(args, ctx) {
   }
 
   // Keep closed INT origins until now so replaying a report never creates them again.
-  const open = tasks.filter(task => task.id.startsWith('FIX-') || isOpen(task));
+  const open = tasks.filter(task => task.id.startsWith('FIX-') ? !task.closed : isOpen(task));
   const groups = groupTasks(open, ent, relative(root, dir));
   // The branch records which group actually closed an INT, even when the next
   // verdict replaces the group's leading FIX.

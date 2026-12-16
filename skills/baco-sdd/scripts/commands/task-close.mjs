@@ -80,7 +80,8 @@ export async function run(args, ctx) {
   const code = ['.', ':(exclude)' + relative(folder, dir) + '/**'];
   if (changed) {
     const lastCode = git(['log', '-1', '--format=%ct', '--', ...code], folder);
-    if (Number(lastCode) * 1000 > statSync(join(folder, report)).mtimeMs) {
+    // Commit times have whole seconds: a report written in the same second may predate the code.
+    if (Number(lastCode) >= Math.floor(statSync(join(folder, report)).mtimeMs / 1000)) {
       return failure(4, 'close.approval', { task, report }, data);
     }
     data.reportCommit = commitFiles(folder, [report], 'docs(' + task + '): record task review');

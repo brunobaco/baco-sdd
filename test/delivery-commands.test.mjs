@@ -44,6 +44,9 @@ async function task(t, fail = false) {
   git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wt], root);
   commit(wt, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum">' + (fail ? '<failure message="bad"/>' : '') + '</testcase></testsuite>' }, 'code');
   write(wt, report, approved);
+  // A review takes longer than a second; a report in the code commit's second is refused.
+  const time = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+  utimesSync(join(wt, report), time, time);
   return { root, wt, close: () => cli(root, 'task-close', 'T-001', '--ent', 'ENT-001') };
 }
 
@@ -67,7 +70,10 @@ test('task-close refuses an uncommitted approval older than the task code before
   assert.equal((await close()).code, 4);
   assert.equal(revParse('HEAD', root), head);
   assert.equal(revParse('HEAD', wt), tip);
-  utimesSync(join(wt, report), time, time);
+  // Same second as the code commit: the order is unknown, so it is refused.
+  utimesSync(join(wt, report), time + 0.5, time + 0.5);
+  assert.equal((await close()).code, 4);
+  utimesSync(join(wt, report), time + 1, time + 1);
   assert.equal((await close()).code, 0);
 });
 
@@ -172,6 +178,15 @@ test('fix-wave groups by file and criterion transitively, deduplicates, classifi
     assert.equal(git(['branch', '--show-current'], folder), g.branch);
     for (const file of g.files) assert.equal(read(folder, file), read(root, file));
   }
+  // The first group is merged and its folder removed: replaying the same report recreates nothing,
+  // not even the finding that only marked FIX-01 as "Também apontado por".
+  const first = r.data.groups[0];
+  git(['worktree', 'remove', '--force', join(root, first.worktree)], root);
+  git(['merge', '-q', '--no-ff', '--no-edit', first.branch], root);
+  const again = await wave();
+  assert.equal(again.code, 0, again.err);
+  assert.deepEqual(again.data.created, []);
+  assert.deepEqual(again.data.groups.map(x => x.ids), [['INT-02']]);
 });
 
 test('fix-wave preserves distinct critical findings even with a shared criterion or location', async t => {
