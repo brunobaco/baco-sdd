@@ -22,7 +22,7 @@ The catalog is the only source of the state of reality. After an evolution:
 - `Versão implementada` keeps what the code really has (for example `2.0 @ abc1234 (ENT-002)`), written only by the reconciliation phase through `baco catalog set <CODE> --implemented <version>@<sha>@<ENT-NNN>`;
 - `Versão validada` likewise stays at what was validated.
 
-Never move `Implementação` or `Validação` because the spec changed; `baco catalog get <CODE>` reads the row. Approved `2.1` with implemented `2.0` is a normal, honest state: the next delivery closes the distance.
+Never move `Implementação` or `Validação` because the spec changed; `baco catalog get <CODE>` reads the row. Approved `2.1` with implemented `2.0` is a normal, honest state: a later delivery can close the gap when selected.
 
 ## 3. Plan only the difference
 
@@ -42,7 +42,7 @@ Tests: the test of a CA **modified or removed in the spec** may be changed, beca
 
 ## 4. Spec changed along the way
 
-**Freeze.** With `planning.freeze_specs` on (default), a spec change after the plan is approved goes to the next delivery: the current delivery keeps the planned version, and the catalog shows the new version as ahead of `Versão implementada`. Only when the person decides to bring it in, asked once with the cost in plain words (which tasks reopen, which released tests change), does the rest of this section apply. With `freeze_specs: false`, it applies as written.
+**Freeze.** With `planning.freeze_specs` on (default), a spec change after the plan is approved remains a candidate for future planning. The current delivery keeps the planned version, and the catalog shows the new version as ahead of `Versão implementada`. Only when the person decides to bring it in, asked once with the cost in plain words (which tasks reopen, which released tests change), does the rest of this section apply. With `freeze_specs: false`, it applies as written.
 
 **Plan made, not yet executed.** The plan header records `**Specs:** path@version`. Run:
 

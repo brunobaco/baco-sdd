@@ -26,6 +26,8 @@ The [planner](roles/planner.md) **proposes the cut** from the roadmap and the de
 
 **Size limit.** Count the tasks the cut would need and the acceptance criteria in it. Above `planning.max_tasks` (default 8) or `planning.max_criteria` (default 60), propose splitting the delivery into two or more, each with a verifiable outcome, and say the numbers and the limit in the proposal; the person may keep the single delivery.
 
+**Previous findings.** Start from what a person should be able to do after release. Keep the tasks needed for that outcome together. Include an old issue only if explicitly selected by the person or required to deliver that outcome safely. In the latter case name the blocked behavior and why it cannot ship without the fix. A shared screen, file or spec is insufficient. Keep the rest in its existing record for a separate maintenance delivery. Do not resubmit the backlog at each plan gate.
+
 Ask the cut as one plain question, with your recommendation:
 
 > Proponho esta entrega: [nome], que deixa pronto [o que o usuário final consegue fazer, em palavras simples]. Fica de fora: [o que fica para depois]. Faz sentido assim, ou prefere uma entrega maior ou menor?
@@ -191,7 +193,7 @@ With exit 0 it may also warn `approve_plan.unmarked`: criteria of the plan specs
 
 Plan made, not yet executed, spec changed ([spec-change.md](spec-change.md), section 4). Replan **only the difference between the planned and the current version**:
 
-With `planning.freeze_specs` on (default), a spec change after the plan is approved is not replanned by default: it goes to the next delivery. Only when the person decides to bring it in, asked once with the cost (tasks reopened, tests released), do the steps below run ([spec-change.md](spec-change.md), section 4).
+With `planning.freeze_specs` on (default), record a spec change after approval as a candidate for later planning. It does not automatically enter the next plan. Only when the person decides to bring it in, asked once with the cost (tasks reopened, tests released), do the steps below run ([spec-change.md](spec-change.md), section 4).
 
 1. Read the planned version from the plan's `**Specs:**` header.
 2. Find the commit that holds that version of the spec: list the history with `git log --format=%h -- <spec path>` and, from the newest down, read the version of each with `git show <sha>:<spec path>` (metadata version line). Take the **newest commit whose version equals the planned one**. Do not use the plan's `**Base:**` blindly: the spec may have been approved after it. `--base auto` is for "what changed since the implemented version" (the incremental case above), not for this.

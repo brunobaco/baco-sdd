@@ -14,6 +14,7 @@ Purpose: turn approved specs into a delivery cut, tasks, lanes and QA automation
 - Templates [plano.md](../../templates/pt-BR/plano.md) and [tarefa.md](../../templates/pt-BR/tarefa.md) (for the task fields).
 
 ## Do
+- Keep the promised workflow usable end to end. An older pending item belongs in the cut only when explicitly requested or necessary for the safe operation of that workflow. Name that dependency. Leave unrelated items in their records for a separate maintenance delivery, even when they touch the same code.
 
 - For the current cut's screens with an approved UX sheet, check the pinned sources, write `**UX:**` in the plan, and map affected screen IDs and states to tasks and QA. Preserve the spec approval boundary ([ux.md](../ux.md)).
 - Measure and record the critical path after assigning lanes. Look for a stable contract that lets builders work independently, followed by proof across the real boundary when simulation is insufficient. Keep security and integrity dependencies.

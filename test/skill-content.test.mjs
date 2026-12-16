@@ -1143,7 +1143,7 @@ test('1.13.0 lean implementation, structural simplifier and concrete-case review
     assert.ok(fin.includes(p), `final-reviewer.md: "${p}" missing`);
   }
   const proto = ref('review-protocol.md');
-  for (const p of ['Quality of findings, tests and shortcuts', 'Concrete case required', 'Callers outside the diff and expected load', 'Cosmetic or fragile tests', '`importante`, never `sugestão`', 'Deliberate shortcuts (`shortcut:`)']) {
+  for (const p of ['Quality of findings, tests and shortcuts', 'Concrete case required', 'Callers outside the diff and expected load', 'Cosmetic or fragile tests', '`[impacto: prova]`', 'When the same claim already has valid proof, a cleanup is optional', '`[impacto: fora]`', 'Deliberate shortcuts (`shortcut:`)']) {
     assert.ok(proto.includes(p), `review-protocol.md: "${p}" missing`);
   }
   for (const role of ['task-reviewer.md', 'final-reviewer.md', 'pr-reviewer.md']) {
@@ -1254,6 +1254,14 @@ test('1.18.0 text rules: resume by section, MCP in a subagent, end summary shape
   }
 });
 
+test('planning keeps unrelated backlog out of the next business delivery', () => {
+  for (const name of ['roles/planner.md', 'planning.md']) {
+    assert.match(ref(name), /explicitly selected|explicitly requested/, name);
+    assert.match(ref(name), /maintenance delivery/, name);
+  }
+  assert.doesNotMatch(ref('planning.md'), /it goes to the next delivery/);
+});
+
 test('waiting is one blocking call per wait, never a polling loop, in every host', () => {
   assert.ok(skillMd().body.includes('wait for tests or CI with one blocking call, no polling loop'), 'SKILL.md: waiting rule');
   const dispatch = ref('dispatch.md');
@@ -1262,7 +1270,7 @@ test('waiting is one blocking call per wait, never a polling loop, in every host
     'Not `gh run watch` or `gh pr checks --watch`', 'make one new blocking call of the same kind',
     'never read the output file of a command the host moved to the background',
     'Claude Code: the Bash tool accepts a `timeout` of up to 600000 ms', 'Do not start a wait with `run_in_background`',
-    'Antigravity CLI and Codex: no notice when a background command ends', 'pass `--max` below it']) {
+    'WaitMsBeforeAsync', 'manage_task', 'start --calls <file.json> --wait', 'wait --all --id', 'write_stdin']) {
     assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
   }
   assert.ok(!/[–—]/.test(dispatch), 'dispatch.md: no em or en dash');
