@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -611,10 +611,47 @@ test('harness-run: a Claude Code implementer (another tool conducting) runs in i
   assert.ok(allowed.includes('Bash(node *)'), 'the test command runs through node');
 });
 
+test('Codex prepares and restores only a linked worktree of this project, never a link or the main checkout', async () => {
+  const conductor = readFileSync(join(SKILL_ROOT, 'templates/codex/conductor.rules'));
+  const strict = readFileSync(join(SKILL_ROOT, 'templates/codex/baco.rules'));
+  const file = '.codex/rules/baco.rules';
+  const start = (dir, task) => baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard',
+    '--model', 'modelo-codex', '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);
+  for (const files of [{}, { [file]: conductor }]) {
+    const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), ...files });
+    const task = taskOf(dir, 'T-002');
+    assert.equal((await start(dir, dir)).code, 1);
+    const s = await start(dir, task);
+    assert.equal(s.code, 0, s.text);
+    assert.deepEqual(readFileSync(join(task, file)), strict);
+    assert.equal((await start(dir, task)).code, 1, 'two workers cannot own the same temporary rules');
+    const w = await wait(dir);
+    assert.equal(w.data.finished[0].outcome, 'written', w.text);
+    assert.equal(w.data.finished[0].cleaned, true, w.text);
+    if (files[file]) assert.deepEqual(readFileSync(join(task, file)), conductor);
+    else assert.equal(existsSync(join(task, '.codex')), false);
+    assert.equal((await start(dir, taskOf(await project({ 'a.txt': 'a' }), 'T-003'))).code, 1);
+    assert.equal((await start(dir, task)).code, 0);
+    writeFileSync(join(task, file), 'changed');
+    const changed = await wait(dir);
+    assert.equal(changed.data.finished[0].outcome, 'failed');
+    assert.equal(changed.data.finished[0].cleaned, false);
+    assert.equal(readFileSync(join(task, file), 'utf8'), 'changed');
+    mkdirSync(join(task, '.codex/rules'), { recursive: true });
+    rmSync(join(task, file), { force: true });
+    symlinkSync(join(SKILL_ROOT, 'templates/codex/baco.rules'), join(task, file));
+    assert.equal((await start(dir, task)).code, 1);
+    assert.equal((await start(dir, join(dir, '.worktrees'))).code, 1);
+  }
+});
+
 test('harness-run: a Codex implementer runs in its task folder with the flags of its sandbox, and only with the template rules in its .codex/', async () => {
   resetCalls();
   const rules = readFileSync(join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'), 'utf8');
   const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), '.codex/rules/baco.rules': rules });
+  const refused = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex',
+    '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', dir]);
+  assert.equal(refused.code, 1, refused.text);
   const task = taskOf(dir, 'T-001');
   const s = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
     '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);

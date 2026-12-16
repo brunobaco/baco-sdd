@@ -15,7 +15,7 @@ export const COMMANDS = [
   'acceptance-report', 'cost', 'qa-evidence', 'waive-review', 'run-tests', 'queue-status', 'board',
   'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled', 'account', 'worktree-remove',
   'progress', 'harness-run', 'ci-wait',
-  'verify-guards',
+  'verify-guards', 'task-close', 'fix-wave', 'review-round',
 ];
 
 // Commands that only a person may run; the execution rules ask before each one.
@@ -113,7 +113,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     // The engine logs what it knows about the delivery itself (lib/events.mjs), with the person's
     // local time, so the conductor neither writes that to progresso.md nor asks the clock.
     const event = logCommandEvent(name, { _: rest, flags }, ctx, result);
-    if (event) messages.push({ key: 'event.logged', params: { time: event.local, file: event.rel } });
+    if (event && name !== 'task-close') messages.push({ key: 'event.logged', params: { time: event.local, file: event.rel } });
     const out = code >= 3 ? io.stderr : io.stdout;
     if (flags.json) {
       // Usage/environment errors are never silent: messages go to stderr and the first one is

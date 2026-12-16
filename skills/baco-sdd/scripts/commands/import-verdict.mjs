@@ -25,7 +25,7 @@ function fixFields(entId, name, finding, config) {
     `| Classe | \`${risky ? 'arriscada' : 'padrão'}\` |`,
     `| Nível/esforço | \`${m ? `${m.level}/${m.effort}` : risky ? 'forte/medio' : 'medio/medio'}\` |`,
     '| Harness e modelo | `o que o plano dá aos implementadores da classe` |',
-    '| Faixa | `FIX` |',
+    `| Faixa | \`${name.split('-')[0]}\` |`,
     `| Arquivos prováveis | \`${file ?? 'a definir pelo implementador'}\` |`,
     `| Branch | \`baco/${entId}-${name}\` |`,
     '| Dependências | `nenhuma` |',
@@ -39,25 +39,27 @@ function fixFields(entId, name, finding, config) {
 }
 
 // The header lines of a finding task (`tarefas/FIX-NN.md`, or an `INT-NN.md`/`CI-NN.md` the conductor
-// wrote with the same lines): { id, severity, location, text }, severity null when the file has no
+// wrote with the same lines): { id, severity, location, text, cite, origin }, severity null when the file has no
 // valid `Gravidade` line; null when the file does not exist.
 export function readFindingTask(tasksDir, id) {
   const file = join(tasksDir, `${id}.md`);
   if (!existsSync(file)) return null;
+  const lines = readText(file).split('\n');
   const field = (name) => {
-    const line = readText(file).split('\n').find((l) => fold(l).replace(/[*_`]/g, '').trim().startsWith(`- ${name}:`));
+    const line = lines.find((l) => fold(l).replace(/[*_`]/g, '').trim().startsWith(`- ${name}:`));
     return line ? line.replace(/^[^:]*:\s*/, '').replace(/^[*_`\s]+|[*_`\s]+$/g, '').trim() : null;
   };
   const sev = fold(field('gravidade') ?? '');
   const severity = sev.startsWith('critic') ? 'crítico' : sev.startsWith('importante') ? 'importante' : sev.startsWith('sugest') ? 'sugestão' : null;
   const location = field('local');
-  return { id, severity, location: location && location !== '—' && location !== '-' ? location : null, text: field('descricao') ?? id };
+  return { id, severity, location: location && location !== '—' && location !== '-' ? location : null,
+    text: field('descricao') ?? id, cite: field('cita'), origin: field('origem') };
 }
 
 // Mode enxuto: the acceptance criteria of the delivery (the plan's specs, without the ones marked
 // `fora desta entrega`) and the `always` focus items (plus `prompt injection` when the product calls
 // an AI model, as the plan adds it) that a mandatory `importante` may cite.
-function leanContext(ctx, dir) {
+export function leanContext(ctx, dir) {
   let planText = '';
   try { planText = readText(join(dir, 'plano.md')); } catch { /* no plan: no criterion can be cited */ }
   const scope = computeDeliveryScope({ root: ctx.root, planText, config: ctx.config });
@@ -135,17 +137,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
     mkdirSync(tasksDir, { recursive: true });
     const n = nextNumber(tasksDir, 'FIX');
     const name = `FIX-${n}`;
-    writeFileSync(join(tasksDir, `${name}.md`), [
-      `# ${name} | ${(f.title ?? f.text).slice(0, 60)}`,
-      `- **Origem:** veredito-${num}, ${f.origin}`,
-      `- **Gravidade:** ${f.severity}`,
-      ...(f.impact ? [`- **Impacto:** ${f.impact}`] : []),
-      ...(f.cite ? [`- **Cita:** ${citeText(f.cite)}`] : []),
-      `- **Local:** ${f.location ?? '—'}`,
-      `- **Descrição:** ${f.text}`,
-      '',
-      ...fixFields(entId, name, f, ctx.config),
-    ].join('\n'));
+    writeFileSync(join(tasksDir, `${name}.md`), findingTaskText(entId, name, f, `veredito-${num}, ${f.origin}`, ctx.config));
     fixes.push(`${name}.md`);
     messages.push({ key: 'verdict.fix_created', params: { file: `${name}.md` } });
   }
@@ -168,6 +160,20 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
     messages.push({ key: 'verdict.cycles', params: { round, max, decision: max + 1 } });
   }
   return { code: 0, data, messages };
+}
+
+export function findingTaskText(entId, name, f, origin, config) {
+  return [
+    `# ${name} | ${(f.title ?? f.text).slice(0, 60)}`,
+    `- **Origem:** ${origin}`,
+    `- **Gravidade:** ${f.severity}`,
+    ...(f.impact ? [`- **Impacto:** ${f.impact}`] : []),
+    ...(f.cite ? [`- **Cita:** ${citeText(f.cite)}`] : []),
+    `- **Local:** ${f.location ?? '—'}`,
+    `- **Descrição:** ${f.text}`,
+    '',
+    ...fixFields(entId, name, f, config),
+  ].join('\n');
 }
 
 export async function run(args, ctx) {
