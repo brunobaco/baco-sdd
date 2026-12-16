@@ -311,7 +311,7 @@ test('baco account list / pick / spent through the CLI', async (t) => {
     assert.equal(r.code, 0);
     let data = JSON.parse(r.stdout);
     assert.equal(data.source, 'ratoeira');
-    assert.deepEqual(data.accounts.map((a) => [a.id, a.state]), [['bbb', 'livre'], ['aaa', 'livre'], ['ccc', 'sem login'], ['eee', 'livre']]);
+    assert.deepEqual(data.accounts.map((a) => [a.id, a.state]), [['bbb', 'sem registro'], ['aaa', 'sem registro'], ['ccc', 'sem login'], ['eee', 'sem registro']]);
     r = await cli(['account', 'list', 'antigravity', '--cwd', root]);
     assert.equal(r.code, 0);
     assert.match(r.stdout, /bbb/);
@@ -322,7 +322,7 @@ test('baco account list / pick / spent through the CLI', async (t) => {
     assert.equal((await cli(['account', 'spent', 'antigravity', 'bbb', ...args])).code, 0);
     const list = async (model) => JSON.parse((await cli(['account', 'list', 'antigravity', '--model', model, '--json', '--cwd', root])).stdout);
     assert.equal((await list('claude-sonnet')).accounts[0].state, 'sem cota');
-    assert.equal((await list('gemini-pro')).accounts[0].state, 'livre');
+    assert.equal((await list('gemini-pro')).accounts[0].state, 'sem registro');
     assert.equal(JSON.parse((await cli(['account', 'pick', 'antigravity', ...args])).stdout).account, 'aaa');
     assert.equal((await cli(['account', 'pick', 'antigravity', '--model', '--cwd', root])).code, 64);
 

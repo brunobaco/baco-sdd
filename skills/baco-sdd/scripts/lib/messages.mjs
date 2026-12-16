@@ -1203,7 +1203,7 @@ Object.assign(messages.en, {
 // 1.16.0: rotation through the accounts of the same AI tool on headless calls (baco account).
 Object.assign(messages['pt-BR'], {
   'account.list': 'Contas de {tool} para {harness} (origem: {source}): {n}.',
-  'account.item_free': '- {id}{mark}: livre',
+  'account.item_free': '- {id}{mark}: sem registro de impedimento (não é cota conferida)',
   'account.item_spent': '- {id}{mark}: sem cota até {until}',
   'account.item_no_login': '- {id}{mark}: sem login',
   'account.invalid_model': 'A ferramenta recusou o modelo de {harness}. Confira o nome e o acesso da conta, corrija o modelo e repita a chamada. A cota ficou intacta.',
@@ -1230,7 +1230,7 @@ Object.assign(messages['pt-BR'], {
 });
 Object.assign(messages.en, {
   'account.list': 'Accounts of {tool} for {harness} (source: {source}): {n}.',
-  'account.item_free': '- {id}{mark}: free',
+  'account.item_free': '- {id}{mark}: no impediment on record (quota not checked)',
   'account.item_spent': '- {id}{mark}: out of quota until {until}',
   'account.item_no_login': '- {id}{mark}: not logged in',
   'account.invalid_model': 'The tool rejected the model for {harness}. Check the model name and account access, correct the model and retry. Quota was left unchanged.',
@@ -1254,6 +1254,26 @@ Object.assign(messages.en, {
   'answer.account_spent': 'Account {account} of {harness} ran out of quota and was marked. Run baco account pick {harness}{option} and repeat the same call with the new prefix; if it exits 2 (all out of quota), the work goes to the role\'s next reserve.',
   'answer.account_login': 'Account {account} of {harness} is not logged in. Ask the person to sign in again in the end-of-run summary. Run baco account pick {harness}{option} and repeat the same call with the new prefix; if it exits 2, the work goes to the role\'s next reserve.',
   'agytask.account': 'Before the call, run {pick} and put the prefix it prints right before antigravity, in the same command (cd <folder> && <prefix> antigravity -p ...); with no prefix, call as is.',
+});
+
+// 1.22.0: verified accounts (baco account check, list states, counters) and the effective effort of a call.
+Object.assign(messages['pt-BR'], {
+  'account.item_verified': '- {id}{mark}: verificada às {time} para o modelo {model}',
+  'account.item_lost': '  {id}: {failed} tentativa(s) com falha em {attempts}, {minutes} min perdidos',
+  'account.any_model': '(qualquer modelo)',
+  'account.check_done': 'Conferência de cota de {harness}: {verified} com cota, {spent} sem cota, {unchecked} sem resposta da ferramenta (ficam como estavam).',
+  'account.check_unsupported': 'A ferramenta {tool} ({harness}) não tem um jeito conferido de ler a cota sem gastá-la, ou falta o modelo ou o programa. Nada foi conferido; a conta só é verificada depois de uma chamada que dê certo.',
+  'hrun.effective': 'Efetivo: modelo {model}, esforço {effort}. Planejado: {planned}.',
+  'hrun.effort_differs': 'A tarefa {task} está planejada com esforço {planned} em {harness}, mas a chamada rodaria com {effective}. Nada foi chamado. Chame com o esforço do plano (--effort ou o sufixo do modelo no Antigravity) ou, para mudar o esforço, peça a aprovação de um plano novo.',
+});
+Object.assign(messages.en, {
+  'account.item_verified': '- {id}{mark}: checked at {time} for model {model}',
+  'account.item_lost': '  {id}: {failed} failed attempt(s) out of {attempts}, {minutes} min lost',
+  'account.any_model': '(any model)',
+  'account.check_done': 'Quota check of {harness}: {verified} with quota, {spent} without, {unchecked} the tool did not answer for (left as they were).',
+  'account.check_unsupported': 'The tool {tool} ({harness}) has no confirmed way to read quota without spending it, or the model or the program is missing. Nothing was checked; an account is verified only after a call that succeeds.',
+  'hrun.effective': 'Effective: model {model}, effort {effort}. Planned: {planned}.',
+  'hrun.effort_differs': 'Task {task} is planned at effort {planned} on {harness}, but the call would run at {effective}. Nothing was called. Call with the plan\'s effort (--effort, or the model name suffix on Antigravity) or, to change the effort, ask for approval of a new plan.',
 });
 
 Object.assign(messages['pt-BR'], {
