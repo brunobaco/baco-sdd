@@ -596,7 +596,7 @@ test('harness-answer with its output filtered or redirected is denied; plain, wi
 test('harness-run: wait with its output filtered is denied; start chained with anything is denied; both alone are allowed', async () => {
   const repo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' }));
   const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
-  for (const cmd of [`${B} harness-run wait | tail -5`, `${B} harness-run wait --max 540 2>&1 | grep concluir`, `$B harness-run wait > .baco/logs/w.txt`]) {
+  for (const cmd of [`${B} harness-run wait | tail -5`, `${B} harness-run wait --max 540 2>&1 | grep concluir`, `$B harness-run wait > .baco/logs/w.txt`, `${B} harness-run start --calls batch.json --wait > out.txt`]) {
     const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
     assert.equal(out?.permissionDecision, 'deny', cmd);
     assert.match(out.permissionDecisionReason, /harness-run wait/);

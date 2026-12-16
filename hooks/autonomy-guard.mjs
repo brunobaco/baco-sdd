@@ -242,7 +242,8 @@ function runsHarnessAnswer(segment) {
   while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
   if (engineCommandEnd(tokens, i, 'harness-answer') !== -1) return true;
   const after = engineCommandEnd(tokens, i, 'harness-run');
-  return after !== -1 && tokens[after] === 'wait';
+  return after !== -1 && (tokens[after] === 'wait' ||
+    (tokens[after] === 'start' && tokens.slice(after + 1).includes('--wait')));
 }
 
 // Redirections that hide stdout: `>`, `>>`, `1>`, `&>`, `>|` (with or without the file glued on);

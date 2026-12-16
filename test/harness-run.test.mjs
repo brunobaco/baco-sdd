@@ -545,6 +545,52 @@ test('harness-run: several calls start from one file; wait returns when the firs
   assert.deepEqual(second.data.finished.map((f) => f.answer), [join(dir, '.baco', 'logs', 'b.md')]);
 });
 
+test('start --wait collects the selected batch on all hosts without consuming another call', async () => {
+  resetCalls();
+  const dir = await project();
+  const other = await baco(dir, reader());
+  const list = join(dir, '.baco', 'logs', 'batch.json');
+  const calls = [['antigravity', 'gemini-x-high'], ['codex', 'modelo-codex'], ['claude-code', 'opus']];
+  writeFileSync(list, JSON.stringify(calls.map(([harness, model], n) => ({
+    harness, model, effort: 'medio', agent: 'task-reviewer', prompt: n ? 'DEMORA' : 'Leia', answer: `.baco/logs/${n}.md`,
+  }))));
+  const r = await baco(dir, ['harness-run', 'start', '--calls', list, '--wait', '--max', '20']);
+  assert.equal(r.code, 0, r.text);
+  assert.equal(r.data.runs.length, 3);
+  assert.equal(r.data.finished.length, 3);
+  assert.ok(r.data.finished.every(f => f.outcome === 'written'), r.text);
+  assert.deepEqual(r.data.running, []);
+  assert.deepEqual((await wait(dir)).data.finished.map(f => f.id), [other.data.runs[0].id]);
+});
+
+test('start --wait rejects malformed waits before launching and allows a bounded continuation', async () => {
+  resetCalls();
+  const dir = await project();
+  for (const args of [['--wait', 'no'], ['--wait', '--max', '3601'], ['--wait', '--id', 'other'], ['--wait', '--de']]) {
+    assert.equal((await baco(dir, reader(args))).code, 64);
+  }
+  assert.equal((await baco(dir, ['harness-run', 'wait', '--all'])).code, 64);
+  const first = await baco(dir, reader(['--prompt', 'DEMORA', '--wait', '--max', '0']));
+  assert.equal(first.code, 2);
+  assert.equal(first.data.running.length, 1);
+  const last = await wait(dir, ['--all', '--id', first.data.runs[0].id]);
+  assert.equal(last.code, 0);
+  assert.equal(last.data.finished.length, 1);
+  assert.equal((await wait(dir)).data.finished.length, 0);
+});
+
+test('wait --all returns partial results on deadline and never consumes them twice', async () => {
+  const dir = await project();
+  const fast = await baco(dir, reader());
+  const slow = await baco(dir, reader(['--prompt', 'LENTA']));
+  const r = await baco(dir, ['harness-run', 'wait', '--all', '--max', '2',
+    '--id', fast.data.runs[0].id, '--id', slow.data.runs[0].id]);
+  assert.equal(r.code, 2, r.text);
+  assert.deepEqual(r.data.finished.map(f => f.id), [fast.data.runs[0].id]);
+  assert.deepEqual(r.data.running.map(f => f.id), [slow.data.runs[0].id]);
+  assert.deepEqual((await wait(dir)).data.finished.map(f => f.id), [slow.data.runs[0].id]);
+});
+
 test('harness-run wait: time up with the call still running exits 2 in one line; a lost runner is a failure', async () => {
   resetCalls();
   const dir = await project();
@@ -615,7 +661,7 @@ test('harness-run: a call started before --note was required still gets a descri
 test('references: harness-run is the default way, per host, with batch concluding and the sandbox exception', () => {
   const ref = (f) => readFileSync(join(SKILL_ROOT, 'references', f), 'utf8');
   const amb = ref('ambientes.md');
-  for (const p of ['**The default way: `baco harness-run`, two responses per call.**', 'baco harness-run start --harness <harness entry> --agent <role>',
+  for (const p of ['**The default way: `baco harness-run`.**', 'baco harness-run start --harness <harness entry> --agent <role>',
     '`start --calls <file.json>`', 'baco harness-run wait [--max <seconds>]', 'no `sleep`, `until` or `pgrep` loops', 'Read its output whole',
     'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex: no hooks',
     'with Claude Code conducting, a Codex implementer', 'reviewer and implementer (an implementer on Codex or Claude Code only when another tool conducts',

@@ -17,9 +17,9 @@ import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
-export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--json] [--cwd <dir>]';
 
-// One call to another AI tool costs the conductor two responses: `start` (the account, the task
+// A call to another AI tool has two steps, combined by --wait: `start` (the account, the task
 // folder, the read rules, the call in the background) and `wait` (the answer, a resume, the next
 // account, the cleanup, the cost row and the Ratoeira conversations to conclude). The program and
 // its arguments are built here from the fixed shapes of ambientes.md, section 5; the conductor gives
@@ -274,7 +274,13 @@ function readCalls(args, ctx) {
   return list.map((c) => Object.fromEntries(Object.entries(c).map(([k, x]) => [k, typeof x === 'number' ? String(x) : x])));
 }
 
+const validWait = f =>
+  (f.max === undefined || (typeof f.max === 'string' && /^\d+$/.test(f.max.trim()) && Number(f.max) <= MAX_WAIT_SECONDS)) &&
+  (f.de === undefined || typeof f.de === 'string');
+
 async function start(args, ctx) {
+  const f = args.flags;
+  if (f.wait !== undefined && (f.wait !== true || !validWait(f) || f.id !== undefined || f.closed !== undefined)) return usageError();
   const calls = readCalls(args, ctx);
   if (!calls || args._.length) return usageError();
   // Only the call keys, each a text (a flag given without value arrives as `true`; twice, as a list).
@@ -300,6 +306,12 @@ async function start(args, ctx) {
       code = Math.max(code, r.code);
       refused.push(...(r.messages ?? []).map((m) => ({ key: m.key, params: m.params ?? {} })));
     }
+  }
+  // Leave partial launches visible immediately so the conductor can deal with a refusal.
+  if (f.wait && !refused.length && runs.length) {
+    const flags = { id: runs.map(r => r.id), all: true, max: f.max, de: f.de };
+    const result = await waitRuns({ _: [], flags }, ctx);
+    return { ...result, data: { runs, refused, ...result.data } };
   }
   return { code, data: { runs, refused }, messages };
 }
@@ -472,14 +484,10 @@ function finishedMessages(f) {
 async function waitRuns(args, ctx) {
   const f = args.flags;
   if (args._.length) return usageError();
-  let max = DEFAULT_WAIT_SECONDS;
-  if (f.max !== undefined) {
-    if (typeof f.max !== 'string' || !/^\d+$/.test(f.max.trim()) || Number(f.max) > MAX_WAIT_SECONDS) return usageError();
-    max = Number(f.max);
-  }
+  if (!validWait(f) || (f.all !== undefined && (f.all !== true || !f.id))) return usageError();
+  const max = Number(f.max ?? DEFAULT_WAIT_SECONDS);
   const ids = [].concat(f.id ?? []);
   if (ids.some((x) => typeof x !== 'string' || !NAME.test(x))) return usageError();
-  if (f.de !== undefined && typeof f.de !== 'string') return usageError();
   const de = f.de ?? '';
   const root = mainCheckout(ctx.root) ?? ctx.root;
   const dir = join(root, RUN_DIR);
@@ -500,7 +508,7 @@ async function waitRuns(args, ctx) {
       if (r.final) finished.push(r.result);
     }
     const left = deadline - Date.now();
-    if (finished.length || left <= 0 || !pending().length) break;
+    if ((!f.all && finished.length) || left <= 0 || !pending().length) break;
     await sleep(Math.min(POLL_MS, left));
   }
   const running = pending().map((s) => ({ id: s.id, agent: s.agent, harness: s.harness, startedAt: s.startedAt, attempt: s.attempt }));
@@ -512,7 +520,7 @@ async function waitRuns(args, ctx) {
   if (running.length) {
     messages.push({ key: finished.length ? 'hrun.still_running' : 'hrun.waiting', params: { n: running.length, ids: running.map((s) => s.id).join(', '), max } });
   }
-  return { code: finished.length ? 0 : 2, data: { finished, running, events, conclude }, messages };
+  return { code: running.length && (f.all || !finished.length) ? 2 : 0, data: { finished, running, events, conclude }, messages };
 }
 
 export async function run(args, ctx) {
