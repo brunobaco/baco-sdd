@@ -1356,8 +1356,8 @@ Object.assign(messages['pt-BR'], {
   'hrun.resumed': '{id}: ação negada ({actions}); retomada pelo BACO na mesma conversa ({n} de {max}). Continua rodando.',
   'hrun.switched': '{id}: a conta {from} de {harness} ficou sem cota. A mesma chamada recomeçou na conta {to}. Continua rodando.',
   'hrun.switched_login': '{id}: a conta {from} de {harness} está sem login (lista do fim); a mesma chamada recomeçou na conta {to}. Continua rodando.',
-  'hrun.conclude': 'Ratoeira: conclua estas conversas numa chamada só (conversa, acao "concluir", links abaixo), na mesma resposta da tua próxima ação. Links: {links}',
-  'hrun.conclude_de': 'Ratoeira: conclua estas conversas numa chamada só (conversa, acao "concluir", links abaixo), na mesma resposta da tua próxima ação, completando cada de= com o de= do teu link (linha (esta) de conversa listar ativas). Links: {links}',
+  'hrun.conclude': 'Conclua em lote (conversa, acao "concluir", links abaixo). Só após sucesso, inclua --closed {batch} no próximo wait. Links: {links}',
+  'hrun.conclude_de': 'Conclua em lote (conversa, acao "concluir", complete cada de= com o do seu link em conversa listar ativas). Só após sucesso, inclua --closed {batch} no próximo wait. Links: {links}',
 });
 Object.assign(messages.en, {
   'cmd.harness-run.summary': 'Call another AI tool in the background (start) and wait for its answer, already read, resumed or moved to another account (wait)',
@@ -1391,8 +1391,8 @@ Object.assign(messages.en, {
   'hrun.resumed': '{id}: action denied ({actions}); BACO resumed it in the same conversation ({n} of {max}). Still running.',
   'hrun.switched': '{id}: account {from} of {harness} ran out of quota. The same call restarted on account {to}. Still running.',
   'hrun.switched_login': '{id}: account {from} of {harness} is not logged in (end-of-run list); the same call restarted on account {to}. Still running.',
-  'hrun.conclude': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action. Links: {links}',
-  'hrun.conclude_de': 'Ratoeira: conclude these conversations in one call (conversa, action "concluir", links below), in the same response as your next action, completing each de= with the de= of your own link (the (esta) row of conversa listar ativas). Links: {links}',
+  'hrun.conclude': 'Conclude in one call (conversa, action "concluir", links below). Only after success, include --closed {batch} on the next wait. Links: {links}',
+  'hrun.conclude_de': 'Conclude in one call (conversa, action "concluir", fill each de= from your own link in conversa listar ativas). Only after success, include --closed {batch} on the next wait. Links: {links}',
 });
 
 // ci-wait: one blocking call per CI wait, with one short line back.

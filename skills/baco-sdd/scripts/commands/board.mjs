@@ -175,13 +175,13 @@ export function boardItems({ parentUrl, tasks, started, merged, andamento, regis
 // that same target holds the delivery's plano.md in its tree. A delivery branch with no commit of its
 // own (never built, plan not committed) is contained in the integration just by being cut from it, so
 // containment alone is not proof of a merge.
-function deliveryMerged(root, config, entId, planPath) {
+export function deliveryMerged(root, config, entId, planPath, matches = () => true) {
   const heads = [`refs/heads/baco/${entId}`, `refs/tags/entrega/${entId}`].filter((r) => refExists(r, root));
   const branchNames = [config.branches?.integration, config.branches?.main].filter((b) => typeof b === 'string' && b);
   const targets = branchNames
     .flatMap((b) => [`refs/heads/${b}`, `refs/remotes/origin/${b}`])
     .filter((r) => refExists(r, root));
-  return heads.some((h) => targets.some((t) => isAncestor(h, t, root) && showFile(t, planPath, root) !== null));
+  return heads.some((h) => matches(h) && targets.some((t) => isAncestor(h, t, root) && showFile(t, planPath, root) !== null));
 }
 
 function ghRun(args, root) {

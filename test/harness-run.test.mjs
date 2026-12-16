@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
@@ -265,7 +267,7 @@ test('harness-run wait in the Ratoeira: after two resumes a third denial fails, 
     assert.equal(f.resumes, 2);
     assert.equal(w.data.conclude.length, 1);
     assert.match(w.data.conclude[0], /^\/portal\/\?chat=antigravity%3Anegasempre-[0-9a-f]+&de=pessoa%40example\.com$/);
-    const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
+    const text = await baco(dir, ['harness-run', 'wait', '--max', '1', '--closed', w.data.concludeBatch], { json: false });
     assert.doesNotMatch(text.text, /concluir/);
   } finally {
     process.env.BACO_RATOEIRA = '0';
@@ -305,6 +307,68 @@ test('harness-run wait: a spent account is marked and the same call repeats on t
 
 const runReader = (dir, harness, model, prompt) => baco(dir, ['harness-run', 'start', '--harness', harness,
   '--agent', 'pr-reviewer', '--model', model, '--effort', 'alto', '--prompt', prompt, '--answer', '.baco/logs/result.md']);
+
+test('harness-run: killing wait after a quota switch does not lose the first conversation', async () => {
+  resetCalls();
+  const accounts = tmp('baco-hrun-acc-');
+  for (const id of ['a1', 'a2']) {
+    mkdirSync(join(accounts, id, 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(accounts, id, 'antigravity-cli', 'antigravity-oauth-token'), id);
+  }
+  const dir = await project({ '.baco/local.env': `BACO_ACCOUNTS_ANTIGRAVITY=${join(accounts, 'a1')}:${join(accounts, 'a2')}\n` });
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    const s = await baco(dir, reader(['--prompt', 'Leia COTA_A1 DEMORA']));
+    const id = s.data.runs[0].id;
+    const child = spawn(process.execPath, [join(SKILL_ROOT, 'scripts', 'baco.mjs'), 'harness-run', 'wait',
+      '--id', id, '--de', 'owner%40example.com'], { cwd: dir, stdio: 'ignore' });
+    const done = once(child, 'exit');
+    try {
+      const until = Date.now() + 15000;
+      while (calls().length < 2 && Date.now() < until && child.exitCode === null) await sleep(50);
+      assert.equal(calls().length, 2);
+    } finally {
+      child.kill('SIGKILL');
+      await done;
+    }
+    const w = await wait(dir, ['--id', id]);
+    assert.equal(w.data.finished[0].outcome, 'written');
+    const first = JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'harness-run', id, '1.json'), 'utf8'));
+    assert.ok(w.data.conclude.includes(`/portal/?chat=antigravity%3A${first.conversation_id}&de=`));
+    assert.equal(w.data.conclude.length, 2);
+    assert.deepEqual((await wait(dir)).data.conclude, w.data.conclude);
+    assert.deepEqual((await wait(dir, ['--closed', w.data.concludeBatch])).data.conclude, []);
+    assert.equal(calls().length, 2);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
+
+test('harness-run: final sweep, overlapping batches and acknowledgements only affect the listed sessions', async () => {
+  resetCalls();
+  const dir = await project();
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    await runReader(dir, 'claude-code', 'opus', 'Leia');
+    const a = await wait(dir);
+    assert.equal(a.data.conclude.length, 1);
+    await runReader(dir, 'codex', 'modelo-codex', 'Leia');
+    const b = await wait(dir);
+    assert.equal(b.data.conclude.length, 2);
+    assert.equal((await wait(dir, ['--closed', '../wrong'])).code, 64);
+    for (let i = 0; i < 2; i++) {
+      const remaining = await wait(dir, ['--closed', a.data.concludeBatch]);
+      assert.deepEqual(remaining.data.finished, []);
+      assert.deepEqual(remaining.data.conclude, [`/portal/?chat=codex%3A${SESSION}&de=`]);
+    }
+    const text = await baco(dir, ['harness-run', 'wait', '--max', '0'], { json: false });
+    assert.match(text.text.split('\n')[0], /--closed .*codex%3A/);
+    assert.deepEqual((await wait(dir, ['--closed', b.data.concludeBatch])).data.conclude, []);
+    assert.equal(calls().length, 2);
+  } finally {
+    process.env.BACO_RATOEIRA = '0';
+  }
+});
 
 for (const [tool, key, login, model] of [
   ['antigravity', 'ANTIGRAVITY', 'antigravity-cli/antigravity-oauth-token', 'gemini-test-high'],

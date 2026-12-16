@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -17,7 +17,7 @@ import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
-export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] | baco harness-run start --calls <arquivo.json> | baco harness-run wait [--max <segundos>] [--id <id>]... [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
 
 // One call to another AI tool costs the conductor two responses: `start` (the account, the task
 // folder, the read rules, the call in the background) and `wait` (the answer, a resume, the next
@@ -308,20 +308,50 @@ async function start(args, ctx) {
 
 const linkOf = (chat, de) => `/portal/?chat=${chat}&de=${de}`;
 
+// A wait may be killed after a switch but before printing any links. Save each chat before
+// launching its replacement. A batch contains exactly the receipts returned, never a watermark:
+// an overlapping wait can add a chat without an older acknowledgement clearing it.
+const closeDir = (dir) => join(dir, `.conclude-${process.getuid?.() ?? 'local'}`);
+const RECEIPT = /^[a-f0-9]{16}$/;
+
+function queueClose(st, chat) {
+  if (!chat) return;
+  const dir = closeDir(st.dir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, randomBytes(8).toString('hex'));
+  writeFileSync(`${path}.tmp`, JSON.stringify({ id: st.id, chat }), { mode: 0o600, flag: 'wx' });
+  renameSync(`${path}.tmp`, path);
+}
+
+function closeBatch(dir, ids, de) {
+  const receipts = [];
+  const links = new Set();
+  for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    if (!RECEIPT.test(name)) continue;
+    const raw = readText(join(dir, name));
+    if (!raw) continue; // A concurrent wait may already have acknowledged it.
+    const { id, chat } = JSON.parse(raw);
+    if (ids.length && !ids.includes(id)) continue;
+    receipts.push(name);
+    links.add(linkOf(chat, de));
+    if (receipts.length === 60) break;
+  }
+  return { conclude: [...links], concludeBatch: receipts.join('.') || null };
+}
+
 function addUsage(st, u) {
   for (const k of ['tokens', 'turns']) if (typeof u[k] === 'number') st.usage[k] = (st.usage[k] ?? 0) + u[k];
   if (typeof u.seconds === 'number' && st.usage.seconds === null) st.usage.seconds = u.seconds;
 }
 
 // Reads what one finished attempt left and decides: resume, next account, or final.
-async function settle(st, ctx, de) {
+async function settle(st, ctx) {
   const env = ctx.env ?? process.env;
   const now = ctx.now ? ctx.now() : new Date();
   st.usage ??= { tokens: null, turns: null, seconds: null };
   st.resumes ??= 0;
   const exit = readExit(st);
   const chatOf = (conv) => (conv && inRatoeira(env) ? ratoeiraChat(RATOEIRA_AGENT[st.tool], conv) : null);
-  const links = [];
   const notes = [];
   let outcome;
   let conversation = null;
@@ -383,7 +413,7 @@ async function settle(st, ctx, de) {
     st.conversation = conversation;
     st.currentPrompt = RESUME_PROMPT[st.mode];
     launch(st);
-    return { final: false, links, events: [...notes, { key: 'hrun.resumed', params: { id: st.id, n: st.resumes, max: MAX_RESUMES, actions: denied.join(', ') || '?' } }] };
+    return { final: false, events: [...notes, { key: 'hrun.resumed', params: { id: st.id, n: st.resumes, max: MAX_RESUMES, actions: denied.join(', ') || '?' } }] };
   }
 
   // Out of quota or logged out on a known account: the same call, brief unchanged, on the next one.
@@ -399,8 +429,7 @@ async function settle(st, ctx, de) {
       next = { code: 1 };
     }
     if (next.code === 0) {
-      const chat = chatOf(conversation);
-      if (chat) links.push(linkOf(chat, de));
+      queueClose(st, chatOf(conversation));
       const from = st.account;
       st.account = next.account;
       st.accountEnv = next.env;
@@ -409,14 +438,13 @@ async function settle(st, ctx, de) {
       st.currentPrompt = st.prompt;
       launch(st);
       const events = [...notes, { key: login ? 'hrun.switched_login' : 'hrun.switched', params: { id: st.id, harness: st.harness, from, to: next.account } }];
-      return { final: false, links, events };
+      return { final: false, events };
     }
     allSpent = next.code === 2;
     if (allSpent && next.noLogin.length) notes.push({ key: 'account.unavailable', params: { harness: st.harness, ids: next.noLogin.join(', ') } });
   }
 
-  const chat = chatOf(conversation);
-  if (chat) links.push(linkOf(chat, de));
+  queueClose(st, chatOf(conversation));
   let cleaned = null;
   if (st.mode === 'implementer' && st.tool === 'antigravity') {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
@@ -447,7 +475,7 @@ async function settle(st, ctx, de) {
     answer: st.answer, resumes: st.resumes, tokens: st.usage.tokens, turns: st.usage.turns, seconds: st.usage.seconds,
     failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
   };
-  return { final: true, result, links, events: notes };
+  return { final: true, result, events: notes };
 }
 
 function finishedMessages(f) {
@@ -483,36 +511,42 @@ async function waitRuns(args, ctx) {
   const de = f.de ?? '';
   const root = mainCheckout(ctx.root) ?? ctx.root;
   const dir = join(root, RUN_DIR);
-  const pending = () => listStates(dir).filter((s) => s.status === 'running' && (!ids.length || ids.includes(s.id)));
-  if (!pending().length) {
-    return { code: 0, data: { finished: [], running: [], events: [], conclude: [] }, messages: [{ key: 'hrun.nothing', params: {} }] };
+  const local = inRatoeira(ctx.env ?? process.env);
+  if (f.closed !== undefined) {
+    if (!local || typeof f.closed !== 'string') return usageError();
+    const receipts = f.closed.split('.');
+    if (receipts.length > 60 || receipts.some((r) => !RECEIPT.test(r))) return usageError();
+    for (const receipt of receipts) rmSync(join(closeDir(dir), receipt), { force: true });
   }
+  const pending = () => listStates(dir).filter((s) => s.status === 'running' && (!ids.length || ids.includes(s.id)));
   const deadline = Date.now() + max * 1000;
   const finished = [];
   const events = [];
-  const conclude = [];
   for (;;) {
-    for (const st of pending()) {
+    const active = pending();
+    if (!active.length) break;
+    for (const st of active) {
       if (!ended(st) || !claim(st)) continue;
-      const r = await settle(st, ctx, de);
+      const r = await settle(st, ctx);
       events.push(...r.events);
-      conclude.push(...r.links);
       if (r.final) finished.push(r.result);
     }
     const left = deadline - Date.now();
-    if (finished.length || left <= 0 || !pending().length) break;
+    if (finished.length || left <= 0) break;
     await sleep(Math.min(POLL_MS, left));
   }
   const running = pending().map((s) => ({ id: s.id, agent: s.agent, harness: s.harness, startedAt: s.startedAt, attempt: s.attempt }));
   const messages = [];
+  const { conclude, concludeBatch } = local ? closeBatch(closeDir(dir), ids, de) : { conclude: [], concludeBatch: null };
   // The conclude line goes first: a conductor that reads only the first line still sees it.
-  if (conclude.length) messages.push({ key: de ? 'hrun.conclude' : 'hrun.conclude_de', params: { links: JSON.stringify(conclude) } });
+  if (conclude.length) messages.push({ key: de ? 'hrun.conclude' : 'hrun.conclude_de', params: { batch: concludeBatch, links: JSON.stringify(conclude) } });
+  else if (!finished.length && !running.length) messages.push({ key: 'hrun.nothing', params: {} });
   for (const r of finished) messages.push(...finishedMessages(r));
   messages.push(...events);
   if (running.length) {
     messages.push({ key: finished.length ? 'hrun.still_running' : 'hrun.waiting', params: { n: running.length, ids: running.map((s) => s.id).join(', '), max } });
   }
-  return { code: finished.length ? 0 : 2, data: { finished, running, events, conclude }, messages };
+  return { code: finished.length || !running.length ? 0 : 2, data: { finished, running, events, conclude, concludeBatch }, messages };
 }
 
 export async function run(args, ctx) {
