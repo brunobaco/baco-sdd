@@ -32,6 +32,9 @@ const SESSION = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const header = `#!${process.execPath}
 const fs = require('fs');
 const args = process.argv.slice(2);
+if (require('path').basename(process.argv[1]) === 'codex' && process.env.BACO_ROLE_CALL !== '1') {
+  throw new Error('Codex role call missing the non-conductor marker');
+}
 fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null }) + '\\n');
 const at = (f) => (args.indexOf(f) === -1 ? null : args[args.indexOf(f) + 1]);
 const p = at('-p') || args[args.length - 1] || '';
@@ -62,6 +65,11 @@ late(() => {
 });
 `;
 const CLAUDE = `${header}
+if (/SEMANAL/.test(p)) {
+  process.stderr.write('Warning: this sign-in ends between two dates. Run claude auth login before then.\\n');
+  process.stdout.write("You've hit your weekly limit");
+  process.exit(1);
+}
 if (/SALDO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write('Your credit balance is too low to access the Anthropic API.'); process.exit(1); }
 if (/ERRO_MODELO/.test(p)) { process.stdout.write('There is an issue with the selected model. It may not exist or you may not have access to it.'); process.exit(1); }
 late(() => {
@@ -438,6 +446,14 @@ test('harness-run: model and effort errors do not rotate, login requires a fresh
   }
 });
 
+test('harness-run: a future sign-in expiry warning must not hide the actual weekly quota', async () => {
+  const dir = await project();
+  await runReader(dir, 'claude-code', 'modelo', 'SEMANAL');
+  const result = (await wait(dir)).data.finished[0];
+  assert.equal(result.failure, 'quota');
+  assert.match(result.error, /weekly limit/);
+});
+
 test('harness-run: a ledger write refusal cannot relaunch the same account forever', async () => {
   resetCalls();
   const dir = await project({ '.gitignore': '.baco/logs/harness-run/\n' });
@@ -751,7 +767,7 @@ test('references: harness-run is the default way, per host, with batch concludin
   const amb = ref('ambientes.md');
   for (const p of ['**The default way: `baco harness-run`.**', 'baco harness-run start --harness <harness entry> --agent <role>',
     '`start --calls <file.json>`', 'baco harness-run wait [--max <seconds>]', 'no `sleep`, `until` or `pgrep` loops', 'Read its output whole',
-    'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex: no hooks',
+    'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex (with the generated plugin):',
     'with Claude Code conducting, a Codex implementer', 'reviewer and implementer (an implementer on Codex or Claude Code only when another tool conducts',
     'An implementer\'s brief goes into its task folder first', '`node *baco.mjs harness-run start *`', 'ONE `conversa` call, action `concluir`, `links: [...]`',
     'never in a response of its own', 'For another harness, that stretch is `baco harness-run wait`']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PreToolUse guard: denies a file edit (Claude Code: Edit/Write/NotebookEdit; Antigravity: write_file,
-// edit_file and the other file-writing tools) on a protected branch of a BACO project.
+// edit_file and the other file-writing tools; Codex: apply_patch) on a protected branch of a BACO project.
 // Fails open: on any error it allows the edit and writes one line to stderr.
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
@@ -59,7 +59,15 @@ const ENGINE_ONLY_RE = /(?:^|\/)entregas\/[^/]+\/(?:aprovacao-plano\.md|revisao\
 
 // `hook` is the normalized input of host.mjs.
 export function decide(hook) {
-  const path = hook.filePath;
+  if (!hook.patchPaths) return checkPath(hook.filePath);
+  for (const target of hook.patchPaths) {
+    const decision = checkPath(resolve(hook.cwd || process.cwd(), target));
+    if (decision.deny) return decision;
+  }
+  return ALLOW;
+}
+
+function checkPath(path) {
   if (typeof path !== 'string' || !isAbsolute(path)) return ALLOW;
   const dir = nearestExistingDir(path);
   const root = dir && repoRoot(dir);

@@ -42,8 +42,12 @@ export const STOP_HOURLY_LIMIT = 10;
 const HOUR_MS = 60 * 60 * 1000;
 const ALLOW = null;
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-const ASK_TOOL = { claude: 'AskUserQuestion', antigravity: 'ask_question' };
-const SHELL_TOOL = { claude: 'Bash', antigravity: 'run_command' };
+const ASK_TOOL = {
+  claude: /^AskUserQuestion$/,
+  antigravity: /^ask_question$/,
+  codex: /(?:^|\.|__)(?:request_user_input(?:_async)?|message_user)$/,
+};
+const SHELL_TOOL = { claude: 'Bash', antigravity: 'run_command', codex: 'Bash' };
 const CLAUDE_EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
 const ANTIGRAVITY_INFO_ARGS = new Set(['--version', '-v', '--help', '-h', 'models', 'plugin', 'plugins', 'auth', 'login', 'logout', 'config']);
 const SHELL_PREFIX_WORDS = new Set(['do', 'then', 'else', 'elif', 'if', '!', '{', '(']);
@@ -510,6 +514,22 @@ const concludesItself = (args) => args && unquote(args.acao) === 'concluir' && !
 const textOf = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('') : '');
 
 function turnEvent(line) {
+  if (line.includes('"response_item"') && (line.includes('"user"') || line.includes('concluir'))) {
+    const e = JSON.parse(line);
+    const p = e?.payload;
+    if (e?.type === 'response_item' && p?.type === 'message' && p.role === 'user') {
+      return { start: true, byPerson: !isRatoeiraMessage(textOf(p.content)), key: String(p.id ?? e.timestamp ?? '') };
+    }
+    if (e?.type === 'response_item' && p?.type === 'function_call' && isConversaTool(p.name)) {
+      const args = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : p.arguments;
+      if (concludesItself(args)) return { concluded: true };
+    }
+  }
+  if (line.includes('"task_started"')) {
+    const e = JSON.parse(line);
+    // Do not infer a wake from any prior turn when Codex hasn't logged a user message.
+    if (e?.type === 'event_msg' && e.payload?.type === 'task_started') return { start: true, byPerson: true, key: e.payload.turn_id };
+  }
   if (line.includes('"turnOrigin"')) {
     const e = JSON.parse(line);
     if (e?.type === 'user' && typeof e.turnOrigin === 'string' && !e.isSidechain) {
@@ -636,6 +656,10 @@ function mayBlockStop(session, key, now = Date.now()) {
 // `hook` is the normalized input of host.mjs. Returns { pre } or { stop } for either host, or null.
 export function decide(hook) {
   if (!(hook.host in ASK_TOOL)) return ALLOW;
+  if (hook.host === 'codex' && hook.event === 'PreToolUse' && (hook.tool === 'Bash' || hook.patchPaths) && !hook.subagent()) {
+    const woken = wokenPreviousConductor(hook);
+    if (woken) return { pre: { deny: true, reason: wokenToolReason(woken.run) } };
+  }
   if (hook.event === 'PreToolUse' && hook.tool === SHELL_TOOL[hook.host] && hook.command) {
     const root = projectRoot(hook.cwd);
     if (!root) return ALLOW;
@@ -678,7 +702,7 @@ export function decide(hook) {
     return ALLOW;
   }
   if (hook.subagent()) return ALLOW;
-  const isAsk = hook.event === 'PreToolUse' && hook.tool === ASK_TOOL[hook.host];
+  const isAsk = hook.event === 'PreToolUse' && ASK_TOOL[hook.host].test(hook.tool);
   const isStop = hook.event === 'Stop';
   if (!isAsk && !isStop) return ALLOW;
   if (isStop && hook.host === 'antigravity' && hook.terminationReason && hook.terminationReason !== 'NO_TOOL_CALL') return ALLOW;

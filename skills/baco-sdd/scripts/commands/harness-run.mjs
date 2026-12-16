@@ -148,6 +148,7 @@ function launch(st) {
   st.exit = `${base}.exit.json`;
   if (st.tool === 'claude-code') st.sessionId = randomUUID();
   const env = { ...st.accountEnv, ...(st.tool === 'claude-code' ? { CLAUDE_CODE_ENTRYPOINT: 'baco-sdd' } : {}) };
+  if (st.tool === 'codex') env.BACO_ROLE_CALL = '1';
   // Codex writes its last message itself (-o) and its log to stdout and stderr; the others answer on stdout.
   st.launch = { bin: st.bin, argv: argvOf(st), cwd: st.folder, env, stdout: st.tool === 'codex' ? st.log : st.raw, stderr: st.log, exit: st.exit };
   st.status = 'running';
@@ -172,7 +173,9 @@ function claim(st) {
   try { renameSync(st.exit, taken(st)); return true; } catch { return false; }
 }
 const readExit = (st) => { try { return JSON.parse(readFileSync(taken(st), 'utf8')); } catch { return null; } };
-const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' ').slice(-300);
+const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
+  .filter(line => line && !(st.tool === 'claude-code' && /^Warning: this sign-in ends between /i.test(line)))
+  .slice(-3).join(' ').slice(-300);
 
 // ---- start ----
 

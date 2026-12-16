@@ -48,7 +48,7 @@ function threshold(root, host) {
 }
 
 // Size of the last answer of the main conversation, read from the end of the transcript (JSON lines).
-function lastContextSize(file) {
+function* newestLines(file) {
   const fd = openSync(file, 'r');
   try {
     let pos = fstatSync(fd).size;
@@ -64,15 +64,49 @@ function lastContextSize(file) {
       if (pos > 0 && cut < 0) { rest = data; continue; } // one line longer than the chunk: read on
       rest = cut >= 0 ? data.subarray(0, cut) : Buffer.alloc(0);
       const lines = (cut >= 0 ? data.subarray(cut + 1) : data).toString('utf8').split('\n');
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const n = sizeOf(lines[i]);
-        if (n !== null) return n;
-      }
+      for (let i = lines.length - 1; i >= 0; i--) yield lines[i];
     }
     return null;
   } finally {
     closeSync(fd);
   }
+}
+
+// A Codex rollout can report the same response twice. Only the newest request matters.
+// Cached input is already in input_tokens. Never use the cumulative thread or turn totals.
+function contextReading(file, host, handoffAt, root) {
+  if (host !== 'codex') {
+    const limits = effectiveLimit(handoffAt, host === 'claude' ? readAutoCompactWindow(root, homedir()) : null);
+    for (const line of newestLines(file)) {
+      const size = sizeOf(line);
+      if (size !== null) return { ...limits, size };
+    }
+    return { size: null };
+  }
+  let size = null;
+  for (const line of newestLines(file)) {
+    if (!/"(?:token_count|token_usage_record|task_started|compacted|context_compacted)"/.test(line)) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    const p = entry?.payload;
+    if (entry?.type === 'compacted' || (entry?.type === 'event_msg' && p?.type === 'context_compacted')) {
+      size ??= 0;
+      break;
+    }
+    const count = entry?.type === 'event_msg' && p?.type === 'token_count' ? p.info : null;
+    const usage = entry?.type === 'token_usage_record' ? p?.usage : count?.last_token_usage;
+    if (size === null && Number.isFinite(usage?.input_tokens)) size = usage.input_tokens;
+    const start = entry?.type === 'event_msg' && p?.type === 'task_started';
+    const window = start ? p.model_context_window : count?.model_context_window;
+    if (size !== null && Number.isSafeInteger(window) && window > 0) {
+      // The model window is an upper bound, not a prediction of automatic compaction.
+      const limit = window - Math.min(30000, Math.floor(window / 2));
+      if (limit < handoffAt) return { size, limit, source: 'codex' };
+      break;
+    }
+    if (start) break;
+  }
+  return { size, limit: handoffAt, source: 'config' };
 }
 
 // Antigravity transcript lines: each model answer is a PLANNER_RESPONSE step of the MODEL with its
@@ -111,7 +145,9 @@ function readStep(file) {
 }
 
 const note = (size, limit, session, transcript, source = 'config', handoffAt = limit, autoCompactAt = null) => `BACO-SDD: this conversation's context is now about ${size} tokens, `
-  + (source === 'autoCompactWindow'
+  + (source === 'codex'
+    ? `past the effective handoff threshold (${limit} tokens, allowing a margin below the Codex model context window). `
+    : source === 'autoCompactWindow'
     ? `past the effective size for continuing in a new conversation (${limit} tokens: a safety margin before about ${autoCompactAt}, `
       + `about 33000 tokens below the autoCompactWindow setting of Claude Code, where it summarizes the conversation by itself; `
       + `the ${handoffAt} of context.handoff_at in .baco/config.yaml would come too late). Switch soon: each step adds 10000 to 20000 tokens. `
@@ -208,9 +244,7 @@ try {
       const saves = [];
       try {
         const handoffAt = threshold(root, hook.host);
-        // autoCompactWindow is a Claude Code setting; Antigravity has none BACO can read.
-        const { limit, source, autoCompactAt } = effectiveLimit(handoffAt, hook.host === 'claude' ? readAutoCompactWindow(root, homedir()) : null);
-        const size = lastContextSize(transcript);
+        const { size, limit, source, autoCompactAt } = contextReading(transcript, hook.host, handoffAt, root);
         if (size !== null) {
           const file = stateFile(session);
           if (size < limit) {

@@ -6,6 +6,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, 
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCodexPlugin } from './codex.mjs';
+import { buildAntigravityPlugin } from './antigravity.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const skillPath = 'skills/baco-sdd';
@@ -20,6 +22,23 @@ const run = (command, args, cwd, env = process.env) => execFileSync(command, arg
 const scratch = mkdtempSync(join(tmpdir(), 'baco-portable-'));
 
 try {
+  const version = JSON.parse(readFileSync(join(repo, 'package.json'))).version;
+  const codex = buildCodexPlugin({ dest: join(scratch, 'codex') });
+  const agy = buildAntigravityPlugin({ dest: join(scratch, 'antigravity') });
+  for (const [root, manifest, hookFile] of [
+    [repo, '.claude-plugin/plugin.json', 'hooks/hooks.json'],
+    [agy.dest, 'plugin.json', 'hooks.json'],
+    [codex.plugin, '.codex-plugin/plugin.json', 'hooks/hooks.json'],
+  ]) {
+    assert.equal(JSON.parse(readFileSync(join(root, manifest))).version, version);
+    const hooks = JSON.stringify(JSON.parse(readFileSync(join(root, hookFile))));
+    for (const name of ['autonomy-guard', 'baco-context', 'board-sync', 'branch-guard', 'context-size', 'write-guard']) {
+      assert.ok(hooks.includes(name + '.mjs') && existsSync(join(root, 'hooks', name + '.mjs')), name);
+    }
+    assert.ok(readFileSync(join(root, skillPath, 'SKILL.md')).length < 24_000);
+  }
+  assert.equal(readdirSync(join(codex.dest, 'agents')).length, agy.agents);
+  assert.equal(readdirSync(join(codex.plugin, 'skills')).length, agy.commands + 1);
   const snapshot = join(scratch, 'snapshot');
   const zip = join(scratch, 'baco-sdd.zip');
   const localGitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));

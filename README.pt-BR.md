@@ -6,7 +6,7 @@
 
 O BACO-SDD leva uma necessidade de produto da ideia até a entrega verificada, com a especificação (spec) como contrato. Ele conduz o trabalho em fases, para nas decisões que são da pessoa e prova com testes que o que foi pedido foi construído.
 
-É uma skill no formato aberto Agent Skills, com um motor de verificação em Node, e um plugin do Claude Code que acrescenta comandos, agentes próprios e travas automáticas. A experiência completa é a do plugin no Claude Code. No Antigravity, o BACO gera um plugin próprio, com os subagentes e as travas. Em outras ferramentas (Codex e outras que leiam Agent Skills) roda a skill, com as mesmas fases e o mesmo motor, mas sem as travas do plugin. A seção [Onde funciona](#onde-funciona) mostra recurso por recurso.
+O BACO-SDD reúne uma skill no formato Agent Skills e um motor de verificação em Node. Há plugins para Claude Code, Antigravity e Codex. A instalação só da skill mantém as fases e o motor. Veja [Onde funciona](#onde-funciona).
 
 Versão 1.14.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v1.14.0), [histórico de mudanças](CHANGELOG.md)). Licença [MIT](LICENSE).
 
@@ -107,7 +107,7 @@ A coluna "Garantido por" diz de onde vem cada proteção: **motor** (vale em qua
 | Revisão independente e por outra ferramenta | Quem escreveu nunca revisa. O PR da entrega é revisado de preferência por outra ferramenta de IA (por exemplo o Codex ou o Antigravity, em modo só leitura), sem ver os registros da entrega. A resposta é importada direto do arquivo do revisor, sem passar pela mão do condutor, e é recusada se for antiga, de outra rodada ou não disser o que foi conferido. | motor (importação) e método (isolamento do revisor) |
 | Teste de cada ferramenta antes do plano | Uma ferramenta de IA só entra no plano depois de passar numa chamada curta nesta máquina, no modo e na caixa em que vai trabalhar, conferindo leitura, gravação, rede, porta e se as regras de comando do BACO foram carregadas. Se as regras não carregaram, ela não constrói. | método |
 | Caixa de cada ferramenta de IA | Cada ferramenta trabalha numa caixa escolhida na configuração: `protegida`, `rede` (o padrão) ou `livre`. Na `rede`, o Codex grava só na pasta da tarefa, com internet e porta local, e o Claude Code grava só na pasta do projeto e acessa só os endereços aprovados. O Antigravity aceita `protegida` (padrão dele), `rede` e `livre`, todas feitas de regras do BACO: na `protegida` e na `rede`, uma trava recusa gravar fora da pasta da tarefa. Ver [A caixa das ferramentas de IA](#a-caixa-das-ferramentas-de-ia). | ferramenta |
-| Regras de comando do Codex | O BACO instala `.codex/rules/baco.rules`, que recusa ao Codex `sudo`, `git push`, `git commit`, `git reset --hard`, `rm -rf` e `gh`, em qualquer caixa. Só o condutor faz commit e envia. É um filtro de comandos, não uma barreira: um comando escondido num script pode passar. | ferramenta (regras do Codex) |
+| Regras de comando do Codex | Na raiz, `.codex/rules/baco.rules` segue `conductor.rules`. A pasta de implementação externa usa `baco.rules`, que também recusa `git commit`, `git push` e `gh`. Só o condutor registra e envia mudanças. | ferramenta (regras do Codex) |
 | Instalação limpa | A tarefa que cria o esqueleto do projeto prova a instalação e os testes numa cópia nova, para que a falta de um compilador ou de uma biblioteca do sistema apareça na primeira tarefa. O revisor confere rodando, ou marca como não verificado. | método |
 | Validador do aceite | Antes do relatório, um agente confere se a prova de cada critério corresponde ao que o critério diz, lendo o corpo de cada teste e rodando quando há dúvida. | método (papel `acceptance-validator`) |
 | Decisão aceita não se edita | Um ADR aceito nunca é reescrito: decisão nova vira ADR novo que substitui o antigo, com link. | método |
@@ -197,21 +197,21 @@ Tudo em texto simples, legível por pessoas e por qualquer IA, mesmo sem o BACO 
 
 Requisitos: git e Node 22 ou mais novo na máquina, e uma ferramenta de IA que trabalhe dentro da pasta do projeto, com terminal. O chat do site ou do aplicativo do Claude não serve: lá não há terminal, git nem Node, e o motor não roda.
 
-| Recurso | Claude Code com o plugin | Claude Code só com a skill | Antigravity com o plugin gerado | Codex e outras |
-|---|---|---|---|---|
-| Fases, paradas, modelos de documento | sim | sim | sim | sim |
-| Motor de verificação (todas as proteções marcadas "motor") | sim | sim | sim | sim |
-| Comandos `/baco:*` | sim | não, pedir em texto | pedir pelo nome ("baco executar ENT-001") | não, pedir em texto |
-| Agentes próprios, com modelo, esforço e ferramentas definidos (revisores sem permissão de editar) | sim, 18 agentes | não, subagentes genéricos | sim, 18 subagentes, todos no modelo do condutor, sem esforço por papel | depende da ferramenta; sem subagentes, os papéis rodam na mesma conversa, com aviso |
-| Bloqueio automático de edição em `main` e `develop` | sim | não, só a instrução e o `check-branch` | sim | não, só a instrução e o `check-branch` |
-| Trava de gravação fora do projeto | sim | não | sim | não |
-| Trava de execução autônoma (`autonomy-guard`: não pergunta nem encerra no meio) | sim | não | sim | não |
-| Reconhece sozinho um projeto com BACO ao abrir a conversa, confere os arquivos das ferramentas e avisa de versão nova | sim | não | sim | não |
-| Aviso de tamanho da conversa e releitura depois de um resumo automático | sim | não | só o aviso | não, usa o indicador de tamanho da própria ferramenta |
-| Medição de custo real (`cost measure`) | sim | sim | sim | Codex e OpenCode sim; outras não |
-| Atualização | `claude plugin update baco@baco-sdd` | copiar a pasta de novo | gerar de novo | copiar a pasta de novo |
+| Recurso | Claude Code com o plugin | Claude Code só com a skill | Antigravity com o plugin gerado | Codex com plugin | Outras ou só skill |
+|---|---|---|---| --- |---|
+| Fases, paradas, modelos de documento | sim | sim | sim | sim | sim |
+| Motor de verificação (todas as proteções marcadas "motor") | sim | sim | sim | sim | sim |
+| Comandos `/baco:*` | sim | não, pedir em texto | pedir pelo nome ("baco executar ENT-001") | skills `$baco:<nome>` | não, pedir em texto |
+| Agentes especializados | sim, 18 agentes | não, subagentes genéricos | sim, 18 subagentes, todos no modelo do condutor, sem esforço por papel | 18 agentes TOML, esforço por papel | depende da ferramenta; sem subagentes, os papéis rodam na mesma conversa, com aviso |
+| Bloqueio automático de edição em `main` e `develop` | sim | não, só a instrução e o `check-branch` | sim | sim, `apply_patch` | não, só a instrução e o `check-branch` |
+| Trava de gravação fora do projeto | sim | não | sim | sim | não |
+| Trava de execução autônoma (`autonomy-guard`: não pergunta nem encerra no meio) | sim | não | sim | sim, nas chamadas cobertas | não |
+| Reconhece sozinho um projeto com BACO ao abrir a conversa, confere os arquivos das ferramentas e avisa de versão nova | sim | não | sim | sim | não |
+| Aviso de tamanho da conversa e releitura depois de um resumo automático | sim | não | só o aviso | sim | não, usa o indicador de tamanho da própria ferramenta |
+| Medição de custo real (`cost measure`) | sim | sim | sim | sim | Codex e OpenCode sim; outras não |
+| Atualização | `claude plugin update baco@baco-sdd` | copiar a pasta de novo | gerar de novo | regenerar e conferir confiança | copiar a pasta de novo |
 
-Testado de ponta a ponta no Claude Code com o plugin em dois arranjos: o Codex revisando o PR em modo só leitura, e o Codex construindo na caixa `rede` com o Claude conduzindo e revisando, também na caixa `rede`. No Antigravity, os ganchos do plugin, a revisão em modo só leitura e a construção de uma tarefa de teste foram conferidos em sessões reais, ainda sem uma entrega de ponta a ponta com ele construindo ou conduzindo. Nas outras ferramentas a skill segue o formato Agent Skills, sem teste de ponta a ponta próprio.
+Testado de ponta a ponta no Claude Code com o plugin em dois arranjos: o Codex revisando o PR em modo só leitura, e o Codex construindo na caixa `rede` com o Claude conduzindo e revisando, também na caixa `rede`. No Antigravity, os ganchos do plugin, a revisão em modo só leitura e a construção de uma tarefa de teste foram conferidos em sessões reais, ainda sem uma entrega de ponta a ponta com ele construindo ou conduzindo. No Codex, uma rodada supervisionada conferiu a implementação, a revisão da tarefa e a medição de custo. Os ganchos dependem de aprovação em `/hooks` e dos eventos expostos pelo cliente. Nas outras ferramentas a skill segue o formato Agent Skills, sem teste de ponta a ponta próprio.
 
 ## Instalação no Claude Code (plugin, recomendado)
 
@@ -246,6 +246,18 @@ node baco-sdd/tools/antigravity.mjs
 O plugin vai para `~/.gemini/config/plugins/baco` (ou para outra pasta, com `--dest <pasta>`), com os 18 papéis como subagentes `baco-<papel>`, os comandos como skills `baco-<nome>` e os 6 ganchos de proteção. Para conferir: `antigravity plugin validate ~/.gemini/config/plugins/baco`. Para atualizar, `git pull` no repositório e o mesmo comando de novo; ele só apaga uma pasta que ele mesmo gerou. Abra uma conversa nova depois de gerar.
 
 No Antigravity, `/baco-executar` não funciona como comando: peça pelo nome, por exemplo "baco executar ENT-001". Os subagentes usam o modelo da conversa principal (o localizador, o mais leve), porque o Antigravity não aceita modelo nem esforço por subagente.
+
+## Instalação no Codex
+
+Na raiz deste repositório, rode com a conta do Codex que vai conduzir as entregas.
+
+```sh
+node tools/install-codex.mjs
+```
+
+O instalador cria o marketplace local `baco-sdd-local` e os perfis `baco-*.toml` em `$CODEX_HOME/agents` (por padrão, `~/.codex/agents`). Se o Codex pedir revisão, abra `/hooks`, confira os ganchos do BACO e aprove os que reconhece. Enquanto houver pendência, o comando termina com código 2. Rode de novo para conferir e abra uma conversa nova. Uma atualização pode pedir nova revisão. A confiança nas regras do projeto é separada.
+
+Peça `$baco:status` ou `$baco:executar ENT-001`. Os agentes herdam o modelo por padrão. O localizador usa a caixa de leitura. Os demais seguem o contrato de cada papel e o condutor confere as mudanças. As travas dependem de o cliente emitir os eventos. Sem ganchos ativos, confira a branch e os arquivos antes de editar e acompanhe o contexto manualmente.
 
 ## Instalação da skill (Codex, Antigravity e outras)
 

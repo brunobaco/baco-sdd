@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse guard on the shell tool (Claude Code: Bash; Antigravity: run_command), for BACO subagents
+// PreToolUse guard on the shell tool and Codex patch destinations, for BACO subagents
 // only (host.mjs tells a subagent in each host): denies a command that redirects output (`>`, `>>`, `&>`, `<>`, `tee`) to a file outside
 // the project. It guards against an agent's accidental writes, not against a hostile agent: it is not
 // a security boundary. The project is the git work tree of the command's folder (with
@@ -70,8 +70,8 @@ export function decide(hook) {
   const command = hook.command;
   const cwd = hook.cwd;
   if (typeof command !== 'string' || !cwd || !existsSync(cwd)) return ALLOW;
-  const placed = [];
-  for (const t of shellWrites(command).targets) {
+  const placed = (hook.patchPaths ?? []).map(path => ({ raw: path, path }));
+  for (const t of hook.patchPaths ? [] : shellWrites(command).targets) {
     // Cannot be placed without running the shell: an expansion, an unquoted wildcard, `~user`.
     if (t.value === '' || t.expands || t.glob) continue;
     let p = t.value;
@@ -91,6 +91,10 @@ export function decide(hook) {
     return real !== null && !roots.some((r) => inside(real, r));
   });
   if (!outside.length) return ALLOW;
+  if (hook.patchPaths) return {
+    deny: true,
+    reason: `Edição bloqueada: o patch grava fora do projeto (${outside.map(o => o.raw).join(', ')}).`,
+  };
   return {
     deny: true,
     reason: `Comando bloqueado: grava fora do projeto (${outside.map((o) => o.raw).join(', ')}). `

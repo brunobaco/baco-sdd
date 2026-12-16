@@ -3,6 +3,7 @@
 // no tool is left behind after a release:
 // - Claude Code: `claude plugin marketplace update baco-sdd` and `claude plugin update baco@baco-sdd`.
 // - Antigravity: regenerates the plugin with tools/antigravity.mjs and validates it.
+// - Codex: generated marketplace, native TOML agents and app-server discovery.
 // A tool whose CLI is not on this machine is skipped and named. At the end, the version each tool
 // reports is compared with package.json; any mismatch or failure ends with exit 1.
 //
@@ -51,6 +52,14 @@ if (agy) {
   console.log(`Antigravity: versão instalada ${got}`);
   if (got !== want) problems.push(`Antigravity em ${got}, esperado ${want}`);
 } else console.log('pulado: Antigravity (comando agy ou antigravity não encontrado)');
+
+if (has('codex')) {
+  const result = step('Codex: instalar e verificar o plugin e os agentes', process.execPath, [join(repo, 'tools/install-codex.mjs')]);
+  if (result.ok) {
+    console.log(result.out);
+    if (!result.out.includes('Codex ' + want + ',')) problems.push('Codex: versão esperada ' + want);
+  }
+} else console.log('pulado: Codex (comando codex não encontrado)');
 
 if (problems.length) {
   console.log(`\nFalta resolver: ${problems.join('; ')}`);

@@ -1,7 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { accountTool } from './accounts.mjs';
+import { harnessTool } from './config.mjs';
 
 // Real token usage read from the session transcripts of the AI tools, never from what an agent
 // says it spent. Only numbers, model names and agent types leave this module: no message text,
@@ -199,6 +201,7 @@ function readClaude(dirs, ledger, opts, stats) {
       const p = join(dir, e.name);
       if (e.isFile() && e.name.endsWith('.jsonl')) {
         const id = e.name.slice(0, -'.jsonl'.length);
+        if (opts.recorded.has(`claude-code:${id}`)) continue;
         if (opts.sessions && !opts.sessions.includes(id)) continue;
         if (staleFile(p, opts.since)) continue;
         stats.claudeConductor++;
@@ -234,6 +237,8 @@ function codexWho(source) {
   if (source === 'exec') return 'exec';
   if (source && typeof source === 'object' && source.subagent) {
     const s = source.subagent;
+    const role = s.thread_spawn?.agent_role;
+    if (typeof role === 'string' && role.trim()) return role.trim();
     return typeof s === 'string' ? s : (typeof s?.other === 'string' ? s.other : 'subagente');
   }
   return 'condutor';
@@ -252,23 +257,66 @@ const sameUsage = (a, b) => {
   return NUMBERS.every((f) => x[f] === y[f]);
 };
 
-function readCodex(dir, ledger, opts, stats) {
+// Read only the session header when building the parent index. Prompts and tool results
+// can be large, especially when --session names a single thread in a shared history.
+function codexHeader(path) {
+  const fd = openSync(path, 'r');
+  try {
+    const chunks = [];
+    for (;;) {
+      const buf = Buffer.allocUnsafe(16384);
+      const bytes = readSync(fd, buf, 0, buf.length, null);
+      if (!bytes) break;
+      const end = buf.subarray(0, bytes).indexOf(10);
+      chunks.push(buf.subarray(0, end < 0 ? bytes : end));
+      if (end >= 0) break;
+    }
+    const first = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (first.type === 'session_meta') return first.payload ?? {};
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+  } finally { closeSync(fd); }
+  // Older or partially written files may start with a different record.
+  return readLines(path, () => {}).find((o) => o?.type === 'session_meta')?.payload ?? {};
+}
+
+function codexThreads(dirs, opts) {
+  const files = [];
+  const children = new Map();
+  const selected = new Set(opts.sessions);
+  for (const path of dirs.flatMap(listJsonl)) {
+    const meta = codexHeader(path);
+    // Children share session_id with the root. Only id identifies the current thread.
+    const id = meta.id ?? basename(path, '.jsonl');
+    const sub = meta.source?.subagent;
+    const parent = sub && (sub.thread_spawn?.parent_thread_id ?? meta.parent_thread_id);
+    if (parent) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(id);
+    }
+    if (!opts.sessions && inside(meta.cwd, opts.roots)) selected.add(id);
+    files.push({ path, id, source: meta.source, model: meta.model });
+  }
+  // Set iteration visits newly added descendants and terminates even on cycles.
+  for (const id of selected) for (const child of children.get(id) ?? []) selected.add(child);
+  return { selected, files: files.filter((f) => selected.has(f.id)) };
+}
+
+function readCodex(files, ledger, opts, stats) {
   const ids = new Set();
-  for (const path of listJsonl(dir)) {
-    if (opts.sessions && !opts.sessions.some((id) => basename(path).includes(id))) continue;
+  for (const { path, id, source, model: initialModel } of files) {
+    if (opts.recorded.has(`codex:${id}`)) continue;
     if (staleFile(path, opts.since)) continue;
     const lines = readLines(path, () => stats.skippedLines++);
-    const meta = lines.find((o) => o?.type === 'session_meta')?.payload ?? {};
-    const id = meta.id ?? basename(path, '.jsonl');
-    if (opts.sessions && !opts.sessions.includes(id)) continue;
-    if (!opts.sessions && !inside(meta.cwd, opts.roots)) continue;
     ids.add(id);
     stats.codexSessions = ids.size;
-    let who = codexWho(meta.source);
+    let who = codexWho(source);
     // A Codex session that is no role of the conductor counts as the conductor only when Codex is
     // the conductor's harness; otherwise it is someone else's work (a file written in a session
     // opened for that), kept apart as 'avulsa'.
-    if (who === 'condutor') who = mainRole(opts, 'codex', id);
+    if (who === 'condutor' || (source === 'exec' && opts.conductorSessions?.has(`codex:${id}`))) {
+      who = mainRole(opts, 'codex', id);
+    }
     const session = `codex:${id}`;
     const tracked = who === 'condutor' || who === 'avulsa';
     // token_count events count only before the first record, once per move of the running total.
@@ -290,7 +338,7 @@ function readCodex(dir, ledger, opts, stats) {
     if (last !== undefined && firstRecord < lines.length
       && sameUsage(lines[last].payload.info.last_token_usage, lines[firstRecord].payload?.usage)
       && !lines.slice(last + 1, firstRecord).some(isNewTurn)) counted.delete(last);
-    let model = meta.model ?? 'desconhecido';
+    let model = initialModel ?? 'desconhecido';
     for (const [i, o] of lines.entries()) {
       if (o?.type === 'turn_context' && o.payload?.model) { model = o.payload.model; continue; }
       let u = null, key = null;
@@ -307,24 +355,30 @@ function readCodex(dir, ledger, opts, stats) {
       if (tracked) ledger.seen(session, 'codex', who, key, inside);
       if (!inside) continue;
       const at = Date.parse(o.timestamp ?? '');
-      ledger.add({ key, harness: 'codex', model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
+      ledger.add({ key, harness: 'codex', model: o.payload?.model ?? model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
     }
   }
 }
 
 // The ledger of `baco harness-answer`. `who` is the role the conductor named (`--agent`), else 'exec'.
-// Returns the set of all conversation ids recorded in the ledger, so readAntigravity skips them and
-// never double counts a non-interactive call already tracked here with its profile and role.
-function readToolLedger(file, ledger, opts, stats) {
-  const calls = new Map(); // harness + conversation -> [line]
-  const seenConversations = new Set();
+// Match by tool rather than profile. Old custom profiles with no configuration left came
+// from Antigravity, the only tool harness-answer wrote to the ledger.
+function readToolLedger(file, ledger, opts, stats, codexIds) {
+  const calls = new Map();
   for (const o of readLines(file, () => stats.skippedLines++)) {
-    if (!o || typeof o.harness !== 'string' || typeof o.conversation !== 'string') { stats.skippedLines++; continue; }
-    seenConversations.add(o.conversation);
-    if (opts.sessions && !opts.sessions.includes(o.conversation)) continue;
-    const k = JSON.stringify([o.harness, o.conversation]);
+    if (!o || typeof o.harness !== 'string' || !o.harness || typeof o.conversation !== 'string' || !o.conversation
+      || !['input', 'output', 'thinking', 'cacheRead'].some((k) => Number.isFinite(o[k]))) { stats.skippedLines++; continue; }
+    const tool = accountTool(o.tool ?? harnessTool(opts.config ?? {}, o.harness)) ?? 'antigravity';
+    const k = `${tool}:${o.conversation}`;
+    opts.recorded.add(k);
+    if (opts.sessions && !(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
     if (!calls.has(k)) calls.set(k, []);
-    calls.get(k).push(o);
+    // Antigravity 1.5.25 reports thinking as a subset of output. Its transcript
+    // and CLI agree on output_tokens. Keep separate counts on older envelopes
+    // where the published total or the thinking count rules out this breakdown.
+    const included = tool === 'antigravity' && o.total === n(o.input) + n(o.output)
+      && n(o.thinking) <= n(o.output);
+    calls.get(k).push(included ? { ...o, thinking: 0 } : o);
   }
   const f = (o, k) => n(o[k]);
   for (const list of calls.values()) {
@@ -348,7 +402,6 @@ function readToolLedger(file, ledger, opts, stats) {
       });
     }
   }
-  return seenConversations;
 }
 
 function uriToPath(uri) {
@@ -388,12 +441,12 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
 // Antigravity CLI keeps conversation metadata (workspace, agent name, parent id) in
 // conversation_summaries.db and per-step token usage in brain/<id>/.system_generated/logs/transcript.jsonl.
 // Conversations already recorded in uso-ferramentas.jsonl by `baco harness-answer` are skipped here.
-function readAntigravity(dir, ledger, opts, stats, ledgerConversations) {
+function readAntigravity(dir, ledger, opts, stats) {
   const dbFile = join(dir, 'conversation_summaries.db');
   if (!existsSync(dbFile)) {
     if (!opts.sessions) return;
     for (const id of opts.sessions) {
-      if (ledgerConversations.has(id)) continue;
+      if (opts.recorded.has(`antigravity:${id}`)) continue;
       const file = antigravityTranscriptPath(dir, id);
       if (!file || staleFile(file, opts.since)) continue;
       const who = mainRole(opts, 'antigravity', id);
@@ -442,7 +495,7 @@ function readAntigravity(dir, ledger, opts, stats, ledgerConversations) {
   };
 
   for (const conv of byId.values()) {
-    if (ledgerConversations.has(conv.id)) continue;
+    if (opts.recorded.has(`antigravity:${conv.id}`)) continue;
     if (!belongs(conv)) continue;
     const file = antigravityTranscriptPath(dir, conv.id);
     if (!file || staleFile(file, opts.since)) continue;
@@ -541,25 +594,24 @@ export function totals(rows, harnessOverride = null) {
   };
 }
 
-// opts: { claudeDirs: [existing dirs], codexDir: existing dir or null, antigravityDir: existing dir or null,
+// opts: { claudeDirs, codexDirs: [existing dirs] (or codexDir), antigravityDir: existing dir or null,
 // since/until: ms or null, sessions: [ids] or null, roots: [project paths a session must run inside],
 // conductorHarness: 'claude-code' (default), 'codex' or 'antigravity',
 // conductorSessions: optional set of explicit harness:id keys, independent of the spend filter }.
 export function measureUsage(given) {
-  const opts = { ...given, conductorHarness: given.conductorHarness || 'claude-code' };
+  const opts = { ...given, conductorHarness: given.conductorHarness || 'claude-code', recorded: new Set() };
   const stats = {
     claudeConductor: 0, claudeSubagents: 0, codexSessions: 0, toolCalls: 0,
     antigravitySessions: 0, antigravitySubagents: 0, antigravityUnreadable: false,
     opencodeSessions: 0, opencodeUnreadable: false, skippedLines: 0,
   };
   const ledger = makeLedger();
+  const codex = codexThreads(opts.codexDirs ?? (opts.codexDir ? [opts.codexDir] : []), opts);
+  if (opts.toolLedger && existsSync(opts.toolLedger)) readToolLedger(opts.toolLedger, ledger, opts, stats, codex.selected);
   readClaude(opts.claudeDirs ?? [], ledger, opts, stats);
-  if (opts.codexDir) readCodex(opts.codexDir, ledger, opts, stats);
-  const ledgerConversations = opts.toolLedger && existsSync(opts.toolLedger)
-    ? readToolLedger(opts.toolLedger, ledger, opts, stats)
-    : new Set();
+  readCodex(codex.files, ledger, opts, stats);
   if (opts.antigravityDir && existsSync(opts.antigravityDir)) {
-    readAntigravity(opts.antigravityDir, ledger, opts, stats, ledgerConversations);
+    readAntigravity(opts.antigravityDir, ledger, opts, stats);
   }
   if (opts.opencodeDb && existsSync(opts.opencodeDb)) readOpenCode(opts.opencodeDb, ledger, opts, stats);
   const order = (r) => [r.harness, r.who === 'condutor' ? 0 : 1, r.who, r.model].join('\u0000');
