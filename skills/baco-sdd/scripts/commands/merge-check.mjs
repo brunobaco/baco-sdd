@@ -173,6 +173,8 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
     }
   }
   if (again.length) return { reason: 'failed_again', params: { tests: again.join(', ') } };
+  const adverse = [...new Set(reruns.filter((r) => r.invalidated === true).map((r) => r.layer))];
+  if (adverse.length) return { reason: 'filtered_adverse', params: { layers: adverse.join(', ') } };
   if (unproven.length) return { reason: 'failed', params: { tests: unproven.join(', ') } };
   if (flaky.length) return { ok: true, reason: 'ok_flaky', params: { head, tests: flaky.map((f) => `${f.name} (${f.file})`).join(', ') }, flaky };
   return { ok: true, reason: 'ok', params: { head, seconds: typeof s.seconds === 'number' ? s.seconds : '-' } };

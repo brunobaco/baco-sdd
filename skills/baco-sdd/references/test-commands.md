@@ -24,7 +24,24 @@ Things that differ per machine (for example `PLAYWRIGHT_BROWSERS_PATH`, a local 
 
 ## Parallel batteries and memory limits (OOM)
 
+Each layer runs in order by default. If adjacent layers have independent ports, writable files, services and test data, they can run together. In `.baco/config.yaml`, declare each such group with `tests.parallel`. A layer belongs to at most one group. The command order still determines the batches. Layers separated by a different group or a serial layer run in separate batches.
+
+```yaml
+tests:
+  unit: 'node --test --test-reporter=junit --test-reporter-destination="$BACO_JUNIT_DIR/unit.xml" test/unit/*.test.mjs'
+  rules: 'node --test --test-reporter=junit --test-reporter-destination="$BACO_JUNIT_DIR/rules.xml" test/rules/*.test.mjs'
+  parallel: [[unit, rules]]
+```
+
+Every command of a grouped layer, including its `tests_quick` command, writes its top-level XML to the isolated directory in `BACO_JUNIT_DIR`. This applies when the layer runs by itself too. The engine publishes the reports to `tests.junit_dir` with a layer prefix so picking the same basename in two layers preserves both reports. Use the same report basenames in quick and full commands. A grouped layer cannot have `tests.database` or belong to `tests.queue`, including the default browser queue. Keep shared databases, shared ports and resource-heavy suites out of parallel groups. Test the setup with `baco run-tests --all` and check the resulting XML before using it in a delivery.
+
 When multiple tasks run in parallel on a memory-constrained machine, running heavy test suites concurrently (for example two Vitest/Jest integration layers or two Playwright browser runs at once) can exhaust memory and get OOM-killed. To prevent this:
 - Add every heavy test layer (not only `e2e`, also `integration` or bundler/database suites) to `tests.queue` in `.baco/config.yaml` so `baco run-tests` serializes them through the machine-wide queue.
 - Cap runner worker counts in the test command (for example Playwright `--workers=1` or Vitest `--maxWorkers=2`).
 - When running inside a sandbox that makes `/tmp` read-only, pass `BACO_QUEUE_DIR` to external implementers ([ambientes.md](ambientes.md), section 2) so all harnesses share one queue lock.
+
+## Filtered runs after the complete battery
+
+With a complete battery recorded in this checkout, a quick run or a run with arguments after `--` on the same clean code preserves the original XML in `tests.junit_dir`. The filtered XML goes into a subdirectory, listed in the summary and in `runs[].junitReports` with `--json`. Pass those paths with `baco trace --junit <file>` to inspect only that run. A filtered failure or a skip of a previously executed test is also made visible to the default trace. A failed process with no failing case still blocks `baco merge-check`, as do new test failures or the loss of previously executed evidence to a skip. Only two passing re-runs of the same failed test can support the existing flaky-test exception. A new full battery clears the additional filtered failure and skip reports from the top level.
+
+When the code changed, the previous XML is kept in a backup subdirectory of `tests.junit_dir` and the current filtered XML is published for the new code. In a task checkout with no battery stamp, filtered reports continue to go to the top level so the task's ordinary trace can read them. Keep the entire report directory ignored by Git.

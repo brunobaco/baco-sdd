@@ -252,6 +252,15 @@ test('battery: a failed test is flaky only when two later re-runs show that same
   assert.equal((await check(env)).cond('battery').ok, false, 'a layer with no failure listed cannot be proven by a re-run');
 });
 
+test('battery: an adverse filtered run blocks a previously passing battery', async () => {
+  const env = await setup();
+  env.stamp({ reruns: [{ layer: 'unit', invalidated: true, exit: 1, failed: [], passed: [] }] });
+  const r = await check(env);
+  assert.equal(r.cond('battery').ok, false);
+  assert.equal(r.cond('battery').reason, 'filtered_adverse');
+  assert.match(r.cond('battery').detail, /unit/);
+});
+
 test('verdict: a code commit after aprovado is not ok; another verdict needs the exit-3 decision for that verdict', async () => {
   const env = await setup();
   commit(env.dir, { 'src/app.js': 'c\n' }, 'fix');

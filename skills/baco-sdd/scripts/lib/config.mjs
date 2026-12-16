@@ -63,7 +63,7 @@ export const DEFAULTS = {
   // the API contract first, so the two run in parallel). risk: the project's own criterion, free text,
   // for the classes `arriscada` and `mecanica` (`padrao` is everything else; a missing class uses the
   // generic criterion). max_tasks / max_criteria: above them the planner proposes splitting the
-  // delivery. freeze_specs: after the plan is approved, a spec change goes to the next delivery unless
+  // delivery. freeze_specs: after the plan is approved, a spec change stays pending unless
   // the person decides to bring it in.
   planning: { task_split: 'funcionalidade', risk: {}, max_tasks: 8, max_criteria: 60, freeze_specs: true },
   // Who does each role, in order of preference: `<harness>` or `<harness>/<model>`. The next entry
@@ -824,7 +824,7 @@ export function protectedBranches(config) {
 }
 
 // Keys of `tests` that are settings, not test layers.
-const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue', 'database'];
+const TESTS_SETTINGS = ['junit_dir', 'patterns', 'queue', 'database', 'parallel'];
 const layerKeys = (section) => Object.keys(section ?? {}).filter((k) => !TESTS_SETTINGS.includes(k));
 
 // Test layers in config order: the keys of `tests` (minus its settings) and, with `quick`, the
