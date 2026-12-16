@@ -7,9 +7,10 @@ import { manualPendingRule, githubProject } from '../lib/config.mjs';
 import { loadTrace } from '../lib/tracefile.mjs';
 import { readText, headings, tables, fold } from '../lib/markdown.mjs';
 import { readWaiver } from '../lib/waiver.mjs';
-import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError } from './acceptance-report.mjs';
+import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError, verdictHolds } from './acceptance-report.mjs';
 import { run as boardRun } from './board.mjs';
 import { STAMP_FILE, codePathspecs } from './run-tests.mjs';
+import { extensionChain, resolvedByExtensions } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
 export const usage = 'baco merge-check <ENT-NNN> --target <branch> [--pr <number>] [--apply] [--json] [--cwd <dir>]';
@@ -143,7 +144,12 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   const head = short(s.head);
   if (s.dirty !== false) return { reason: 'dirty', params: { head } };
   if (!SHA.test(s.head) || !refExists(s.head, root)) return { reason: 'missing_head', params: { head } };
-  if (!diffQuiet(s.head, tip, codePathspecs(config), root)) return { reason: 'code_changed', params: { head } };
+  // Extended by diff (run-tests --affected): the proof reaches the head of the last extension of an
+  // unbroken chain, and the battery failures an extension re-ran and saw passing are resolved.
+  const chain = extensionChain(root, s, config);
+  if (!chain.ok) return { reason: 'extension_broken', params: { index: chain.index + 1 } };
+  if (!diffQuiet(chain.head, tip, codePathspecs(config), root)) return { reason: 'code_changed', params: { head: short(chain.head) } };
+  const resolved = resolvedByExtensions(chain.extensions);
   if (!fetchTarget(root, target)) return { reason: 'fetch_failed', params: { target } };
   if (!refExists(target, root)) return { reason: 'target_missing', params: { target } };
   const refs = [[target, target]];
@@ -151,7 +157,7 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   for (const [ref, label] of refs) {
     if (!isAncestor(ref, tip, root)) return { reason: 'target_moved', params: { ref: label, branch } };
   }
-  // Re-runs are recorded only on the stamp's head (run-tests), so each one came after the battery.
+  // Filtered failures can also be recorded against an extended battery.
   const reruns = (Array.isArray(s.reruns) ? s.reruns : []).filter((r) => r && typeof r === 'object');
   const flaky = [];
   const unproven = [];
@@ -161,10 +167,17 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
     const failures = (Array.isArray(l.failures) ? l.failures : []).filter((f) => f && typeof f === 'object');
     // A failed layer that listed no failing test cannot be proven by a re-run of some tests.
     if (!failures.length) { unproven.push(l.layer); continue; }
-    const own = reruns.filter((r) => r.layer === l.layer).map(rerunNames);
+    const own = reruns.filter((r) => r.layer === l.layer).map(r => ({ ...rerunNames(r), at: Date.parse(r.at) }));
     for (const f of failures) {
       const label = `${f.name ?? '-'} (${f.file ?? l.layer})`;
       const named = typeof f.name === 'string' && f.name !== '';
+      const proof = named && resolved.get(`${l.layer}\0${f.name}\0${f.file ?? ''}`);
+      if (proof) {
+        const at = Date.parse(proof.at);
+        // Only a failure known to predate the fix is superseded.
+        if (own.some(r => r.failed.has(f.name) && !(r.at < at))) again.push(label);
+        continue;
+      }
       // Flaky only when FLAKY_PASSES re-runs of the layer show that same test name passing and none
       // shows it failing; failing again is a real failure.
       if (named && own.some((r) => r.failed.has(f.name))) again.push(label);
@@ -177,15 +190,26 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   if (adverse.length) return { reason: 'filtered_adverse', params: { layers: adverse.join(', ') } };
   if (unproven.length) return { reason: 'failed', params: { tests: unproven.join(', ') } };
   if (flaky.length) return { ok: true, reason: 'ok_flaky', params: { head, tests: flaky.map((f) => `${f.name} (${f.file})`).join(', ') }, flaky };
-  return { ok: true, reason: 'ok', params: { head, seconds: typeof s.seconds === 'number' ? s.seconds : '-' } };
+  const seconds = typeof s.seconds === 'number' ? s.seconds : '-';
+  if (chain.extensions.length) {
+    const files = [...new Set(chain.extensions.flatMap((e) => e.files))];
+    const extension = { battery: s.head, head: chain.head, count: chain.extensions.length, files, layers: s.layers.map((l) => l.layer) };
+    return {
+      ok: true, reason: 'ok_extended', extension,
+      params: { head, seconds, count: extension.count, last: short(chain.head), files: files.join(', '), layers: extension.layers.join(', ') },
+    };
+  }
+  return { ok: true, reason: 'ok', params: { head, seconds } };
 }
 
-function verdictCondition({ revDir, progress, isCurrent, config, lang }) {
+function verdictCondition({ revDir, progress, isCurrent, config, lang, tip, root }) {
   const verdict = latestVerdict(revDir);
   if (verdict) {
     const files = numberedFiles(revDir, 'veredito');
     const file = files[files.length - 1].name;
-    if (!(typeof verdict.reviewedHead === 'string' && isCurrent(verdict.reviewedHead))) return { reason: 'stale', params: { verdict: verdict.verdict, file } };
+    // Mode enxuto: an aprovado after which only tests changed, unweakened, still holds (verdictHolds).
+    const held = verdictHolds({ verdict, isCurrent, head: tip, root, config });
+    if (!held.holds) return { reason: 'stale', params: { verdict: verdict.verdict, file } };
     if (verdict.verdict === 'aprovado') {
       // With `ambos`, the agent reviews first and the person last: the aprovado that counts is the person's.
       // The footer's `source`: `person` (import-verdict), `agent` (import-pr-verdict); none: unknown.
@@ -193,6 +217,7 @@ function verdictCondition({ revDir, progress, isCurrent, config, lang }) {
         const who = t(lang, `mergecheck.verdict.source.${verdict.source === 'agent' ? 'agent' : 'unknown'}`);
         return { reason: 'needs_person', params: { file, who } };
       }
+      if (held.testsOnly) return { ok: true, reason: 'approved_tests_only', params: { file, files: held.files.join(', ') } };
       return { ok: true, reason: 'approved', params: { file } };
     }
     if (progress !== null && exit3Decided(progress, file)) {
@@ -252,7 +277,7 @@ function acceptanceCondition({ read, root, dir, revDir, config, target, entId, t
   const recorded = readWaiver(revDir);
   const waiver = recorded ? { ...recorded, current: isCurrent(recorded.head) } : null;
   const merged = mergeTraces(read.traces);
-  const prov = provenanceBlockers({ traces: read.traces, verdict, head: tip, entId, planSpecs, isCurrent });
+  const prov = provenanceBlockers({ traces: read.traces, verdict, head: tip, entId, planSpecs, isCurrent, verdictHolds: (v) => verdictHolds({ verdict: v, isCurrent, head: tip, root, config }).holds });
   const scopeCheck = planScopeBlockers({
     root, planText, config, trace: merged,
     ...planApprovalInputs({ root, config, dir, entId, ref: tip, fromRef: true, planText }),
@@ -418,7 +443,7 @@ export async function run(args, ctx) {
   try {
     const isCurrent = freshnessCheck({ head: tip, root: ctx.root, config: ctx.config });
     results.battery = batteryCondition({ root: ctx.root, config: ctx.config, tip, branch, target, read });
-    results.verdict = verdictCondition({ revDir, progress, isCurrent, config: ctx.config, lang: ctx.lang });
+    results.verdict = verdictCondition({ revDir, progress, isCurrent, config: ctx.config, lang: ctx.lang, tip, root: ctx.root });
     results.manual = manualCondition({ read: traces, config: ctx.config, target, isCurrent });
     results.acceptance = acceptanceCondition({ read: traces, root: ctx.root, dir, revDir, config: ctx.config, target, entId, tip, isCurrent, lang: ctx.lang });
   } catch (e) {
@@ -439,6 +464,7 @@ export async function run(args, ctx) {
   if ((ctx.config.test_runs?.ci_full ?? 'merge') === 'merge' && batterySeconds !== null && minutes !== null && batterySeconds > TIMEOUT_SHARE * minutes * 60) warnings.push('battery.ci_timeout_near');
 
   const data = { delivery: entId, target, branch, tip, ok, conditions, warnings, batterySeconds, ciTimeoutMinutes: minutes, flaky: results.battery.flaky ?? [] };
+  if (results.battery.extension) data.batteryExtension = results.battery.extension;
   const messages = [
     { key: ok ? 'mergecheck.clean' : 'mergecheck.needs_person', params: { id: entId, target, count: conditions.filter((c) => !c.ok).length } },
     ...conditions.map((c) => ({ key: c.ok ? 'mergecheck.line_ok' : 'mergecheck.line_no', params: { name: t(ctx.lang, `mergecheck.name.${c.key}`), detail: c.detail } })),

@@ -66,10 +66,10 @@ test('harnessFileChecks: a folder where the file should be counts as different, 
 
 // The SessionStart hook turns the problems into a note for the conductor.
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'baco-hf-')); temps.push(d); return d; };
-const runStart = (inp) => {
+const runStart = (inp, env = {}) => {
   const state = tmp();
   return spawnSync(process.execPath, [join(REPO, 'hooks', 'baco-context.mjs')], {
-    input: JSON.stringify(inp), encoding: 'utf8', env: { ...process.env, TMPDIR: state, HOME: state, CLAUDE_PLUGIN_ROOT: '' },
+    input: JSON.stringify(inp), encoding: 'utf8', env: { ...process.env, TMPDIR: state, HOME: state, CLAUDE_PLUGIN_ROOT: '', BACO_ROLE_CALL: '', ...env },
   });
 };
 const note = (r) => (r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '');
@@ -83,6 +83,8 @@ test('baco-context: a missing or different harness file adds a note to offer cop
   for (const p of ['.codex/rules/baco.rules', '.baco/antigravity/leitura.json', 'missing', 'offer', CODEX, AGY]) assert.ok(text.includes(p), p);
   const sub = runStart({ hook_event_name: 'SessionStart', source: 'startup', session_id: 's-hf', cwd: repo, agent_id: 'a1' });
   assert.equal(sub.stdout, '', 'a subagent gets nothing');
+  const role = runStart({ hook_event_name: 'SessionStart', source: 'startup', session_id: 's-role', cwd: repo }, { BACO_ROLE_CALL: '1' });
+  assert.equal(role.stdout, '', 'a role call started by harness-run (any host) gets nothing');
   place(repo, '.codex/rules/baco.rules', CODEX);
   place(repo, '.baco/antigravity/leitura.json', AGY);
   const ok = note(runStart({ hook_event_name: 'SessionStart', source: 'startup', cwd: repo }));

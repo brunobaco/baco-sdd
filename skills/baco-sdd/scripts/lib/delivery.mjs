@@ -350,7 +350,11 @@ export function latestHandoff(revDir) {
 export function latestVerdict(revDir) {
   const files = numberedFiles(revDir, 'veredito');
   if (!files.length) return null;
-  const m = /<!-- baco:parsed (.*) -->\s*$/.exec(readFileSync(join(revDir, files[files.length - 1].name), 'utf8'));
+  return readVerdict(join(revDir, files.at(-1).name));
+}
+
+export function readVerdict(path) {
+  const m = /<!-- baco:parsed (.*) -->\s*$/.exec(readFileSync(path, 'utf8'));
   if (!m) return null;
   try {
     const parsed = JSON.parse(m[1]);

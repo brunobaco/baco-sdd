@@ -1,5 +1,18 @@
 # Histórico de mudanças
 
+## 1.22.0 (2026-12-16)
+
+Numa entrega real medida, o condutor deu 2.777 respostas e leu 528 milhões de tokens, cerca de 190 mil por resposta, e a maior parte do tempo foi gasta em rodadas de revisão e correção em série. Esta versão encurta a revisão, tira do condutor as sequências mecânicas e mede melhor onde o tempo vai.
+
+- Revisão enxuta (`review.mode: enxuto`, pergunta 12A da configuração). A revisão final interna e a revisão do PR rodam em paralelo, as correções saem numa onda só, agrupadas por fluxo, e a rodada seguinte é uma conferência só dos achados corrigidos, com o revisor no nível médio (forte quando o achado cita um item de `review.focus.always`). Um achado importante só exige correção quando cita o critério que falha (`[cita: CA-NNN]`) ou um item de foco permanente (`[cita: foco: <item>]`); sem citação, vira pendência decidida pelo agente para conferir no fim. O limite de rodadas externas cai para 2 quando a chave não está na configuração. O CI é esperado uma vez, no commit final. Projeto que já existe recebe a pergunta na próxima configuração e continua em `completo` até responder.
+- Mudança só de testes, com a bateria passando e o `guard-tests` sem enfraquecimento, mantém o parecer aprovado no modo enxuto (`merge-check` informa `approved_tests_only`) e não abre rodada externa.
+- Bateria estendida pela diferença: `baco run-tests --affected` roda, por camada, o comando `tests.affected.<camada>` com os arquivos mudados desde a última bateria completa e as falhas dela, e acrescenta o resultado ao registro da bateria. Arquivos em `tests.full_paths` (os padrões do motor mais os do projeto) exigem a bateria completa. O `merge-check` aceita a bateria estendida e diz quando a cadeia quebrou.
+- Comandos do condutor: `baco task-close` (registro da revisão, junção da tarefa, remoção da pasta e camadas rápidas num comando), `baco fix-wave` (cria as correções da revisão final, junta as repetidas e agrupa a onda) e `baco review-round` (rastreio de todas as specs, pedido de revisão e commits). O `harness-run start` prepara a cópia restrita das regras do Codex na pasta da tarefa.
+- `baco verify-guards` confere os ganchos do BACO com casos fixos em cada ferramenta e separa a recusa do motor, da ferramenta, do gancho do BACO e de outra proteção. Uma chamada negada por verificação no `harness-run` nunca é retomada.
+- Contas verificadas: `baco account check` consulta a cota do Antigravity e lê os limites do Codex nas sessões, e a lista mostra `sem registro`, `verificada às HH:MM`, `sem cota até` ou `sem login` (a verificação vale 30 minutos). O motor avisa quando o esforço efetivo de uma chamada difere do previsto na tarefa. Mudança incompatível: o estado `livre` da saída JSON passou a se chamar `sem registro`.
+- Correções vistas na conferência ao vivo: toda chamada do `harness-run` leva a marca `BACO_ROLE_CALL=1`, em qualquer ferramenta, e o aviso de início de conversa feito para o condutor não chega mais a um revisor ou construtor no Claude Code ou no Antigravity; um modelo que o Antigravity não reconhece aparece como modelo inválido, e não como esforço inválido.
+- Medição: `baco cost measure` separa as respostas do condutor por tipo e por fase, registra o modelo e o esforço efetivos, e `baco cost timeline ENT-NNN` grava a linha do tempo da entrega (`linha-do-tempo.md`), que o `cleanup-branches` escreve antes de apagar os eventos.
+
 ## 1.21.0 (2026-12-16)
 
 - O planejamento deixa pendências antigas para manutenção, salvo escolha expressa ou dependência do resultado proposto.

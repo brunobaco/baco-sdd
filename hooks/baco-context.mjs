@@ -62,7 +62,8 @@ try {
     hook = readHookInput(JSON.parse(readFileSync(0, 'utf8')));
     if (hook.cwd) cwd = hook.cwd;
   } catch { /* garbage stdin: keep process.cwd() */ }
-  if (!hook.subagent()) {
+  // A role call started by harness-run (any host) is never the conductor.
+  if (!hook.subagent() && process.env.BACO_ROLE_CALL !== '1') {
     const root = bacoRoot(cwd);
     if (root) {
       let text = hook.compact ? NOTE + AFTER_COMPACT : NOTE;

@@ -1,8 +1,11 @@
 import { t } from '../lib/messages.mjs';
-import { discoverAccounts, markSpent, pickAccount, spentFor, spentEnds, modelOption } from '../lib/accounts.mjs';
+import { countersOf, discoverAccounts, markSpent, pickAccount, readAccountState, spentFor, spentEnds, verifiedFor, modelOption } from '../lib/accounts.mjs';
+import { checkAccounts } from '../lib/quotacheck.mjs';
+import { formatLocal, personZone } from '../lib/events.mjs';
+import { BINARIES, findBinary } from './harness-run.mjs';
 
 export const needsRepo = true;
-export const usage = 'baco account list <harness> | baco account pick <harness> [--account <conta>] | baco account spent <harness> <conta> [--until <data ISO>] [--reason quota|login] [--model <modelo>] [--json] [--cwd <dir>]';
+export const usage = 'baco account list <harness> [--model <modelo>] | baco account check <harness> --model <modelo> [--force] | baco account pick <harness> [--account <conta>] [--model <modelo>] | baco account spent <harness> <conta> [--until <data ISO>] [--reason quota|login] [--model <modelo>] [--json] [--cwd <dir>]';
 
 const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -16,16 +19,31 @@ function notes(found) {
   return [];
 }
 
-function list(found, spent, lang) {
+// `sem login`, `sem cota` (until the mark ends), `verificada` (a check of the last 30 minutes for the
+// model, or for any model without `--model`) or `sem registro` (no mark and no recent check: it says
+// nothing about the real quota).
+function list(found, spent, lang, { state, harness, model, now, zone }) {
   const accounts = found.accounts.map((a) => {
     const mark = spent[a.id];
-    const state = !a.login || mark?.login ? 'sem login' : mark ? 'sem cota' : 'livre';
-    return { id: a.id, default: a.default, state, until: mark ? iso(spentEnds(mark)) : null, folder: a.folder };
+    const check = verifiedFor(state, { harness, id: a.id, model, now });
+    const status = !a.login || mark?.login ? 'sem login' : mark ? 'sem cota' : check ? 'verificada' : 'sem registro';
+    const counters = countersOf(state, harness, a.id);
+    return {
+      id: a.id, default: a.default, state: status, until: mark ? iso(spentEnds(mark)) : null, folder: a.folder,
+      verifiedAt: status === 'verificada' ? check.at : null, verifiedModel: status === 'verificada' ? check.model : null,
+      remaining: status === 'verificada' ? check.remaining : null, ...counters,
+    };
   });
   const messages = [{ key: 'account.list', params: { harness: found.harness, tool: found.tool, source: found.source, n: accounts.length } }];
   for (const a of accounts) {
-    const key = a.state === 'livre' ? 'account.item_free' : a.state === 'sem login' ? 'account.item_no_login' : 'account.item_spent';
-    messages.push({ key, params: { id: a.id, mark: a.default ? t(lang, 'account.default_mark') : '', until: a.until ?? '' } });
+    const params = { id: a.id, mark: a.default ? t(lang, 'account.default_mark') : '', until: a.until ? formatLocal(new Date(a.until), zone).text : '' };
+    if (a.state === 'verificada') {
+      const at = formatLocal(new Date(a.verifiedAt), zone);
+      Object.assign(params, { time: `${at.stamp.slice(11)} (${at.offset})`, model: a.verifiedModel ?? t(lang, 'account.any_model') });
+    }
+    const key = { 'sem registro': 'account.item_free', 'sem login': 'account.item_no_login', verificada: 'account.item_verified', 'sem cota': 'account.item_spent' }[a.state];
+    messages.push({ key, params });
+    if (a.failed) messages.push({ key: 'account.item_lost', params: { id: a.id, failed: a.failed, attempts: a.attempts, minutes: Math.round(a.lostSeconds / 60) } });
   }
   if (found.excluded.length) messages.push({ key: 'account.excluded', params: { n: found.excluded.length, ids: found.excluded.join(', ') } });
   messages.push(...notes(found));
@@ -40,7 +58,7 @@ function list(found, spent, lang) {
 // before the role's reserve (ambientes.md, section 5, "Multiple accounts of the same tool").
 export async function run(args, ctx) {
   const [sub, harness, account, ...extra] = args._;
-  if (!['list', 'pick', 'spent'].includes(sub) || typeof harness !== 'string' || !NAME.test(harness) || extra.length) return usageError();
+  if (!['list', 'check', 'pick', 'spent'].includes(sub) || typeof harness !== 'string' || !NAME.test(harness) || extra.length) return usageError();
   const now = ctx.now ? ctx.now() : new Date();
   const env = ctx.env ?? process.env;
   const { model, reason } = args.flags;
@@ -50,7 +68,27 @@ export async function run(args, ctx) {
   if (sub === 'list') {
     if (account !== undefined) return usageError();
     const found = discoverAccounts({ config: ctx.config, harness, root: ctx.root, env });
-    return list(found, spentFor(ctx.root, { harness, model, now }), ctx.lang);
+    return list(found, spentFor(ctx.root, { harness, model, now }), ctx.lang, { state: readAccountState(ctx.root), harness, model, now, zone: personZone(ctx.root) });
+  }
+
+  if (sub === 'check') {
+    if (account !== undefined || typeof model !== 'string' || (args.flags.force !== undefined && args.flags.force !== true)) return usageError();
+    const found = discoverAccounts({ config: ctx.config, harness, root: ctx.root, env });
+    const bin = found.accountTool ? findBinary(BINARIES[found.accountTool], env) : null;
+    let r;
+    try {
+      r = checkAccounts({ config: ctx.config, harness, model, bin, root: ctx.root, env, now, force: args.flags.force === true, run: ctx.quotaRun });
+    } catch (e) {
+      return { code: 65, data: { harness }, messages: [{ key: 'account.mirror_failed', params: { harness, message: e?.message ?? String(e) } }] };
+    }
+    const data = { harness, tool: found.tool, supported: r.supported, checked: r.checked };
+    if (!r.supported) return { code: 0, data, messages: [{ key: 'account.check_unsupported', params: { harness, tool: found.tool } }] };
+    const count = (s) => r.checked.filter((c) => c.status === s).length;
+    const messages = [{ key: 'account.check_done', params: { harness, verified: count('verified'), spent: count('spent'), unchecked: count('unchecked') } }];
+    for (const c of r.checked.filter((x) => x.status === 'spent')) {
+      messages.push({ key: 'account.item_spent', params: { id: c.account, mark: '', until: c.until ? formatLocal(new Date(c.until), personZone(ctx.root)).text : '' } });
+    }
+    return { code: 0, data, messages };
   }
 
   if (sub === 'pick') {

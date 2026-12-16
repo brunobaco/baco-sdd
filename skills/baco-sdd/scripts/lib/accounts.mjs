@@ -48,7 +48,7 @@ export function classifyFailure(text) {
   if (LOGIN.test(text)) return 'login';
   if (/\bhit your (?:daily|weekly|monthly) limit\b/i.test(text)) return 'quota';
   for (const line of text.split('\n').reverse()) {
-    if (/issue with the selected model/i.test(line)) return 'model';
+    if (/issue with the selected model|invalid model selection|model \S+ is not recognized/i.test(line)) return 'model';
     if (!INVALID.test(line)) continue;
     if (/effort|reasoning[._ -]?level/i.test(line)) return 'effort';
     if (/model/i.test(line)) return 'model';
@@ -71,7 +71,7 @@ export function quotaUntil(text, now) {
 
 // Different model families can share a harness entry. Keep unknown models on the entry's
 // traditional quota, without storing arbitrary model names in the ledger.
-function family(model) {
+export function family(model) {
   if (!model) return null;
   if (/gemini/i.test(model)) return 'gemini';
   if (/claude|opus|sonnet|haiku/i.test(model)) return 'claude';
@@ -290,6 +290,76 @@ export function markSpent(root, { harness, account, model = null, login = false,
   }
 }
 
+// ---- verification and counters (1.22) ----
+// `.baco/logs/contas-estado.json`, next to the spent marks and never mixed into them (an older BACO
+// reading `contas.json` must see the file it always saw): per harness entry and account id, the last
+// check per model family (`verified`) and the counters of attempts. Ids, model names and numbers only.
+export const STATE_FILE = '.baco/logs/contas-estado.json';
+// A check is trusted for this long; after it, the account is "sem registro" again.
+export const VERIFIED_MS = 30 * 60 * 1000;
+
+function readStateFile(main) {
+  try {
+    const all = JSON.parse(readFileSync(join(main, STATE_FILE), 'utf8'));
+    return isPlain(all) ? all : {};
+  } catch { return {}; }
+}
+
+export const readAccountState = (root) => (root ? readStateFile(ledgerRoot(root)) : {});
+
+// The check of `id` still in force for the model's family (the newest of all families without a
+// model): `{ at, model, remaining }` or null.
+export function verifiedFor(state, { harness, id, model = null, now = new Date() }) {
+  const verified = state?.[harness]?.[id]?.verified;
+  if (!isPlain(verified)) return null;
+  const scope = family(model);
+  let best = null;
+  for (const [key, v] of Object.entries(verified)) {
+    if (scope && key !== scope) continue;
+    const at = isPlain(v) ? Date.parse(v.at) : NaN;
+    if (!Number.isFinite(at) || at > now.getTime() + 60000 || now.getTime() - at > VERIFIED_MS) continue;
+    if (!best || at > Date.parse(best.at)) best = { at: v.at, model: typeof v.model === 'string' ? v.model : null, remaining: Number.isFinite(v.remaining) ? v.remaining : null };
+  }
+  return best;
+}
+
+export function countersOf(state, harness, id) {
+  const c = state?.[harness]?.[id];
+  const n = (x) => (Number.isFinite(x) && x > 0 ? x : 0);
+  return { attempts: n(c?.attempts), failed: n(c?.failed), lostSeconds: n(c?.lostSeconds) };
+}
+
+// One attempt of a call: `ok` stamps the check (with `remaining`, a fraction, when the tool said how
+// much is left); `failed` counts it and its `seconds` as lost; `cleared` drops the check of the model's
+// family (a quota or login failure proved it wrong). Written only where git ignores the logs.
+export function recordAccountState(root, { harness, account, model = null, now = new Date(), ok = false, failed = false, cleared = false, seconds = 0, remaining = null, attempt = true }) {
+  if (!root || !account) return { recorded: false };
+  const main = ledgerRoot(root);
+  const file = join(main, STATE_FILE);
+  if (spawnSync('git', ['check-ignore', '-q', STATE_FILE], { cwd: main, stdio: 'ignore' }).status !== 0) return { recorded: false };
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    return withLock(`${file}.lock`, () => {
+      const all = readStateFile(main);
+      const entry = (isPlain(all[harness]) ? all[harness] : (all[harness] = {}));
+      const acc = (isPlain(entry[account]) ? entry[account] : (entry[account] = {}));
+      const scope = family(model) ?? '*';
+      acc.verified = isPlain(acc.verified) ? acc.verified : {};
+      if (attempt) acc.attempts = (Number.isFinite(acc.attempts) ? acc.attempts : 0) + 1;
+      if (failed) {
+        acc.failed = (Number.isFinite(acc.failed) ? acc.failed : 0) + 1;
+        acc.lostSeconds = (Number.isFinite(acc.lostSeconds) ? acc.lostSeconds : 0) + Math.max(0, Math.round(seconds));
+      }
+      if (cleared) delete acc.verified[scope];
+      if (ok) acc.verified[scope] = { at: now.toISOString(), model: model ?? null, ...(Number.isFinite(remaining) ? { remaining: Math.round(remaining * 1000) / 1000 } : {}) };
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(all, null, 2)}\n`);
+      renameSync(temp, file);
+      return { recorded: true };
+    });
+  } catch { return { recorded: false }; }
+}
+
 const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 
 // A folder of this user (created 0700 when missing); a link or someone else's folder is refused.
@@ -352,16 +422,30 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
   });
 }
 
+// The environment a call of `account` needs: `{}` for the default account, the tool's account variable,
+// or (Antigravity) a HOME that is the mirror home of the account.
+export function accountEnv({ found, account, harness, root = null, env = process.env, tmp = tmpdir() }) {
+  if (account.default) return {};
+  return found.accountTool === 'antigravity'
+    ? { HOME: buildMirrorHome({ realHome: homeOf(env), accountFolder: account.folder, harness, id: account.id, root, tmp }) }
+    : { [TOOLS[found.accountTool].variable]: account.folder };
+}
+
 // The first account of the harness entry that has a login and is not spent, with the environment
-// and the shell prefix of its call (empty for the default account). code 2 when none is left, with
+// and the shell prefix of its call (empty for the default account). Order: accounts checked in the
+// last 30 minutes for the model's family, then the others in their usual order (an account marked
+// without quota is never offered before its mark ends). code 2 when none is left, with
 // the earliest time one comes back. With `only`, that one account (spent or not; the harness check
 // uses it to prove a prefixed call): code 64 when it is not in the list, 1 when it has no login.
 export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [] }) {
   const found = discoverAccounts({ config, harness, root, env });
   const spent = spentFor(root, { harness, model, now });
+  const state = readAccountState(root);
   const noLogin = found.accounts.filter((a) => !a.login || spent[a.id]?.login).map((a) => a.id);
   const head = { harness, tool: found.tool, source: found.source, found, noLogin };
-  const usable = found.accounts.filter((a) => a.login && !Object.hasOwn(spent, a.id) && !tried.includes(a.id));
+  const isVerified = (a) => verifiedFor(state, { harness, id: a.id, model, now }) !== null;
+  const open = found.accounts.filter((a) => a.login && !Object.hasOwn(spent, a.id) && !tried.includes(a.id));
+  const usable = [...open.filter(isVerified), ...open.filter((a) => !isVerified(a))];
   let chosen = usable[0];
   if (only !== null) {
     chosen = found.accounts.find((a) => a.id === only);
@@ -370,13 +454,8 @@ export function pickAccount({ config, harness, model = null, root = null, env = 
     const ends = found.accounts.filter((a) => a.login && spent[a.id]).map((a) => spentEnds(spent[a.id])).sort((a, b) => a - b);
     return { code: 2, ...head, account: null, env: {}, prefix: '', remaining: 0, earliest: ends.length ? new Date(ends[0]).toISOString() : null };
   }
-  let callEnv = {};
-  if (!chosen.default) {
-    callEnv = found.accountTool === 'antigravity'
-      ? { HOME: buildMirrorHome({ realHome: homeOf(env), accountFolder: chosen.folder, harness, id: chosen.id, root, tmp }) }
-      : { [TOOLS[found.accountTool].variable]: chosen.folder };
-  }
+  const callEnv = accountEnv({ found, account: chosen, harness, root, env, tmp });
   const prefix = Object.entries(callEnv).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
   const remaining = usable.filter((a) => a.id !== chosen.id).length;
-  return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining, earliest: null };
+  return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining, earliest: null, verified: isVerified(chosen) };
 }

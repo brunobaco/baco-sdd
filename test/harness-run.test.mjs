@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -35,7 +35,14 @@ const args = process.argv.slice(2);
 if (require('path').basename(process.argv[1]) === 'codex' && process.env.BACO_ROLE_CALL !== '1') {
   throw new Error('Codex role call missing the non-conductor marker');
 }
-fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null }) + '\\n');
+if (args[0] === 'usage') {
+  // The quota command: not a call, so it is not logged. The answer, if any, comes from a file per account folder.
+  const file = ${JSON.stringify(FAKE)} + '/usage-' + require('path').basename(require('path').dirname(process.env.HOME || 'x')) + '.json';
+  if (!fs.existsSync(file)) process.exit(1);
+  process.stdout.write(fs.readFileSync(file, 'utf8'));
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ bin: require('path').basename(process.argv[1]), args, cwd: process.cwd(), home: process.env.HOME, entry: process.env.CLAUDE_CODE_ENTRYPOINT || null, role: process.env.BACO_ROLE_CALL || null }) + '\\n');
 const at = (f) => (args.indexOf(f) === -1 ? null : args[args.indexOf(f) + 1]);
 const p = at('-p') || args[args.length - 1] || '';
 const late = (f) => setTimeout(f, /LENTA/.test(p) ? 5000 : /DEMORA/.test(p) ? 1500 : 50);
@@ -262,6 +269,25 @@ test('harness-run wait: a denial is resumed by the engine with the resume messag
   assert.equal(w.data.finished[0].resumes, 1);
 });
 
+test('harness-run --verify denial: an expected denial is never resumed, and the answer says the refusal was the expected result', async () => {
+  resetCalls();
+  const dir = await project();
+  const r = await baco(dir, reader(['--prompt', 'Leia NEGA', '--verify', 'denial']));
+  assert.equal(r.code, 0, r.text);
+  const w = await wait(dir);
+  assert.equal(calls().length, 1, 'no resume of the denied action');
+  const f = w.data.finished[0];
+  assert.equal(f.outcome, 'denied');
+  assert.equal(f.resumes, 0);
+  assert.equal(f.verify, true);
+  const text = await baco(dir, ['harness-run', 'wait', '--max', '1'], { json: false });
+  assert.doesNotMatch(text.text, /retomadas/);
+  // A value other than "denial" is a usage error, and nothing is called.
+  resetCalls();
+  assert.equal((await baco(dir, reader(['--verify', 'sim']))).code, 64);
+  assert.deepEqual(calls(), []);
+});
+
 test('harness-run wait in the Ratoeira: after two resumes a third denial fails, and its one conversation is listed to conclude', async () => {
   resetCalls();
   const dir = await project();
@@ -441,7 +467,7 @@ test('harness-run: model and effort errors do not rotate, login requires a fresh
     assert.equal(w.data.finished[0].quota, false);
     assert.equal(calls().length, 1);
     const list = await baco(dir, ['account', 'list', tool, '--model', 'outro']);
-    assert.equal(list.data.accounts[0].state, failure === 'login' ? 'sem login' : 'livre');
+    assert.equal(list.data.accounts[0].state, failure === 'login' ? 'sem login' : 'sem registro');
     assert.equal(existsSync(join(dir, '.baco/logs/contas.json')), failure === 'login');
   }
 });
@@ -478,6 +504,7 @@ test('harness-run: an Antigravity implementer gets its task folder prepared, the
   assert.equal(w.data.finished[0].outcome, 'written', w.text);
   const [call] = calls();
   assert.equal(call.cwd, task);
+  assert.equal(call.role, '1', 'marked as a role call');
   assert.deepEqual(call.args, ['-p', withRules('implementer', 'Construa DEMORA'), '--settings', '.agents/baco-construcao.json', '--model', 'gemini-x-high', '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json']);
   assert.ok(!existsSync(join(task, '.agents')), 'cleaned at the end');
   assert.equal(w.data.finished[0].cleaned, true);
@@ -524,6 +551,7 @@ test('harness-run: a Claude Code reviewer runs with the read-only tools, its own
     const [call] = calls();
     assert.equal(call.bin, 'claude');
     assert.equal(call.entry, 'baco-sdd');
+    assert.equal(call.role, '1', 'marked as a role call, so the hooks never treat it as the conductor');
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.deepEqual(call.args.slice(0, 11), ['-p', 'Leia o pedido', '--model', 'sonnet', '--effort', 'medium', '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep,Bash', '--allowedTools']);
@@ -585,10 +613,67 @@ test('harness-run: a Claude Code implementer (another tool conducting) runs in i
   assert.ok(allowed.includes('Bash(node *)'), 'the test command runs through node');
 });
 
+test('Codex refuses delivery and protected branches and leaves strict rules after a task switch', async () => {
+  const config = withBuilder('codex', 'rede') + '\nbranches:\n  protected: [baco/ENT-001-T-003]\n';
+  const dir = await project({ '.baco/config.yaml': config });
+  const task = taskOf(dir, 'T-001');
+  const change = branch => execFileSync('git', ['switch', '-q', '-c', branch], { cwd: task });
+  const start = () => baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard',
+    '--model', 'modelo-codex', '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task], { json: false });
+  assert.equal((await start()).code, 0);
+  change('baco/ENT-001-T-002');
+  const w = await wait(dir);
+  assert.equal(w.data.finished[0].cleaned, false);
+  assert.deepEqual(readFileSync(join(task, '.codex/rules/baco.rules')), readFileSync(join(SKILL_ROOT, 'templates/codex/baco.rules')));
+  for (const branch of ['baco/ENT-001', 'develop', 'baco/ENT-001-T-003']) {
+    change(branch);
+    const refused = await start();
+    assert.equal(refused.code, 1, branch);
+    assert.match(refused.text, /branch de tarefa/);
+  }
+});
+
+test('Codex prepares and restores only a linked worktree of this project, never a link or the main checkout', async () => {
+  const conductor = readFileSync(join(SKILL_ROOT, 'templates/codex/conductor.rules'));
+  const strict = readFileSync(join(SKILL_ROOT, 'templates/codex/baco.rules'));
+  const file = '.codex/rules/baco.rules';
+  const start = (dir, task) => baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard',
+    '--model', 'modelo-codex', '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);
+  for (const files of [{}, { [file]: conductor }]) {
+    const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), ...files });
+    const task = taskOf(dir, 'T-002');
+    assert.equal((await start(dir, dir)).code, 1);
+    const s = await start(dir, task);
+    assert.equal(s.code, 0, s.text);
+    assert.deepEqual(readFileSync(join(task, file)), strict);
+    assert.equal((await start(dir, task)).code, 1, 'two workers cannot own the same temporary rules');
+    const w = await wait(dir);
+    assert.equal(w.data.finished[0].outcome, 'written', w.text);
+    assert.equal(w.data.finished[0].cleaned, true, w.text);
+    if (files[file]) assert.deepEqual(readFileSync(join(task, file)), conductor);
+    else assert.equal(existsSync(join(task, '.codex')), false);
+    assert.equal((await start(dir, taskOf(await project({ 'a.txt': 'a' }), 'T-003'))).code, 1);
+    assert.equal((await start(dir, task)).code, 0);
+    writeFileSync(join(task, file), 'changed');
+    const changed = await wait(dir);
+    assert.equal(changed.data.finished[0].outcome, 'failed');
+    assert.equal(changed.data.finished[0].cleaned, false);
+    assert.equal(readFileSync(join(task, file), 'utf8'), 'changed');
+    mkdirSync(join(task, '.codex/rules'), { recursive: true });
+    rmSync(join(task, file), { force: true });
+    symlinkSync(join(SKILL_ROOT, 'templates/codex/baco.rules'), join(task, file));
+    assert.equal((await start(dir, task)).code, 1);
+    assert.equal((await start(dir, join(dir, '.worktrees'))).code, 1);
+  }
+});
+
 test('harness-run: a Codex implementer runs in its task folder with the flags of its sandbox, and only with the template rules in its .codex/', async () => {
   resetCalls();
   const rules = readFileSync(join(SKILL_ROOT, 'templates', 'codex', 'baco.rules'), 'utf8');
   const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede'), '.codex/rules/baco.rules': rules });
+  const refused = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex',
+    '--effort', 'medio', '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', dir]);
+  assert.equal(refused.code, 1, refused.text);
   const task = taskOf(dir, 'T-001');
   const s = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'medio',
     '--prompt', 'Construa', '--answer', '.baco/logs/r.md', '--task', task]);
@@ -758,6 +843,67 @@ test('harness-run: a call started before --note was required still gets a descri
   const row = readFileSync(costFile, 'utf8').trim().split('\n').at(-1);
   assert.match(row, /\| task-reviewer \| m \|/);
   assert.match(row, /task-reviewer em antigravity/);
+});
+
+// 1.22: the effort a call runs with is the effort the plan approved, and an account is verified by the calls it answers.
+const taskFile = (row) => `# T-001 | exemplo\n\n| Campo | Valor |\n|---|---|\n| Entrega | \`ENT-001\` |\n| Harness e modelo | \`${row}\` |\n`;
+const withTask = (row) => project({ 'docs/entregas/ENT-001-exemplo/tarefas/T-001.md': taskFile(row) });
+const planned = (extra) => reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1', ...extra]);
+
+test('harness-run start: a call whose effort differs from the plan is refused before anything is chosen or called', async () => {
+  resetCalls();
+  const dir = await withTask('antigravity: gemini-x-high; reserva: codex: modelo-codex, medium');
+  const args = planned([]);
+  args[args.indexOf('gemini-x-high')] = 'gemini-x-low';
+  const r = await baco(dir, args);
+  assert.equal(r.code, 1, r.text);
+  assert.equal(r.data.refused[0].key, 'hrun.effort_differs');
+  assert.deepEqual(r.data.refused[0].params, { task: 'T-001', planned: 'high', effective: 'low', harness: 'antigravity' });
+  assert.equal(calls().length, 0);
+  assert.equal(existsSync(join(dir, '.baco', 'logs', 'harness-run')), false, 'no run was created');
+  // Codex: the plan says medium and the call asks for high.
+  const cx = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto', '--prompt', 'Leia', '--answer', '.baco/logs/r.md',
+    '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 rodada 1']);
+  assert.equal(cx.code, 1);
+  assert.equal(cx.data.refused[0].key, 'hrun.effort_differs');
+  assert.equal(cx.data.refused[0].params.planned, 'medium');
+  assert.equal(cx.data.refused[0].params.effective, 'high');
+});
+
+test('harness-run start: a call that matches the plan shows its effective model and effort next to the planned ones', async () => {
+  resetCalls();
+  const dir = await withTask('antigravity: gemini-x-high');
+  const r = await baco(dir, planned([]));
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(r.data.runs[0].effective, { model: 'gemini-x-high', effort: 'high' });
+  assert.deepEqual(r.data.runs[0].planned, { model: 'gemini-x-high', effort: 'high' });
+  const plain = await baco(dir, planned([]), { json: false });
+  assert.match(plain.text, /Efetivo: modelo gemini-x-high, esforço high\. Planejado: gemini-x-high, high\./);
+  await wait(dir, ['--all']);
+  // Without a task file, or with a task the plan row does not list, nothing is compared.
+  const free = await baco(await project(), planned([]));
+  assert.equal(free.code, 0, free.text);
+  assert.equal(free.data.runs[0].planned, null);
+  await wait(dir);
+});
+
+test('harness-run wait: a call that wrote its answer verifies the account; a failed one counts the attempt and the time lost', async () => {
+  resetCalls();
+  const dir = await project();
+  await baco(dir, reader());
+  await wait(dir);
+  let list = await baco(dir, ['account', 'list', 'antigravity', '--model', 'gemini-x-high']);
+  assert.equal(list.data.accounts[0].state, 'verificada');
+  assert.equal(list.data.accounts[0].verifiedModel, 'gemini-x-high');
+  assert.deepEqual([list.data.accounts[0].attempts, list.data.accounts[0].failed], [1, 0]);
+  const other = await baco(dir, ['account', 'list', 'antigravity', '--model', 'claude-opus']);
+  assert.equal(other.data.accounts[0].state, 'sem registro', 'the check is for the model family');
+  await baco(dir, reader(['--prompt', 'Leia COTA_A1 e ERRO_MODELO']));
+  await wait(dir);
+  list = await baco(dir, ['account', 'list', 'antigravity', '--model', 'gemini-x-high']);
+  assert.deepEqual([list.data.accounts[0].attempts, list.data.accounts[0].failed], [2, 1]);
+  assert.equal(list.data.accounts[0].state, 'verificada', 'a refused model says nothing against the account itself');
+  assert.doesNotMatch(readFileSync(join(dir, '.baco', 'logs', 'contas-estado.json'), 'utf8'), /Leia|prompt/);
 });
 
 // The references send the conductor through harness-run on every host, conclude in batch, and keep

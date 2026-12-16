@@ -300,6 +300,8 @@ test('harness-answer: a structured error or failed response identifies the actio
   for (const [error, failure] of [
     [{ message: 'Unknown model: quota-demo' }, 'model'],
     ["Unsupported value: 'reasoning.effort' does not support 'high' with this model.", 'effort'],
+    // The Antigravity CLI names the effort flag even when only the model is wrong.
+    ['invalid model selection (--model "gemini-old" --effort ""): model gemini-old is not recognized as a known model or custom model in settings', 'model'],
   ]) {
     const r = await run(dir, envelope({ status: 'ERROR', error, response: '' }), flags);
     assert.equal(r.data.failure, failure);

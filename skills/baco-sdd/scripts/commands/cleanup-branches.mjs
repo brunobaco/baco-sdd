@@ -3,6 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { dirname, join } from 'node:path';
 import { t } from '../lib/messages.mjs';
 import { protectedBranches } from '../lib/config.mjs';
+import { deliveryDir } from '../lib/delivery.mjs';
+import { snapshot } from '../lib/metrics.mjs';
+import { produceTimeline } from '../lib/timeline.mjs';
 import { git, GitError, localBranches, worktrees, isAncestor, currentBranch, refExists, revParse, tagTarget } from '../lib/git.mjs';
 
 export const usage = 'baco cleanup-branches [--apply] [--remote] [--remote-name <name>] [--json] [--cwd <dir>] | baco cleanup-branches --confirm-commands <hash> [--json] [--cwd <dir>]';
@@ -300,6 +303,23 @@ function planDeliveryLogs(root, entIds) {
   return out;
 }
 
+const EVENTS_LOG = /^eventos-(ENT-\d{3})\.jsonl$/i;
+
+// Before a closed delivery's events file is removed: the sanitized events (`eventos.jsonl`) and the
+// timeline (`linha-do-tempo.md`) go into the delivery folder. { ok, file, error }: `ok` is false when
+// the folder is missing or a write failed, and the caller then keeps the events file.
+function preserveDeliveryEvidence(ctx, ent) {
+  try {
+    const dir = deliveryDir(ctx.root, ctx.config, ent);
+    const snap = snapshot(ctx.root, ent, dir);
+    if (snap.code !== 0) return { ok: false, file: null, error: 'snapshot' };
+    const { file } = produceTimeline({ root: ctx.root, config: ctx.config, lang: ctx.lang, ent, dir, write: true });
+    return { ok: true, file };
+  } catch (e) {
+    return { ok: false, file: null, error: e.code === 'NOT_FOUND' ? 'delivery folder not found' : e.message };
+  }
+}
+
 export function findDeliveryLogs(root, entIds) {
   return planDeliveryLogs(root, entIds).map((e) => e.path);
 }
@@ -413,7 +433,11 @@ export async function run(args, ctx) {
       }
     }
     for (const p of orphanWorktrees) messages.push({ key: 'cleanup.orphan_worktree', params: { path: p } });
-    for (const p of deliveryLogs) messages.push({ key: 'cleanup.delivery_log', params: { path: p } });
+    for (const p of deliveryLogs) {
+      messages.push({ key: 'cleanup.delivery_log', params: { path: p } });
+      const ent = EVENTS_LOG.exec(p.split('/').pop())?.[1];
+      if (ent) messages.push({ key: 'cleanup.timeline_planned', params: { ent } });
+    }
     messages.push(...skippedMessages);
     if (!hasAnything) messages.push({ key: 'cleanup.nothing' });
     else messages.push({ key: 'cleanup.dry_run_hint' });
@@ -439,8 +463,21 @@ export async function run(args, ctx) {
   }
   const closedOk = new Set(done.filter((d) => DELIVERY.test(d.branch)).map((d) => DELIVERY.exec(d.branch)[1]));
   const removedLogs = [];
+  const evidence = {};
   for (const item of deliveryLogPlan) {
     if (!item.entIds.every((id) => closedOk.has(id))) continue;
+    // The events of a delivery are its only record of when things happened: the timeline and the
+    // sanitized events go into the delivery folder first, and without them the events file stays.
+    const eventsOf = EVENTS_LOG.exec(item.path.split('/').pop())?.[1];
+    if (eventsOf) {
+      evidence[eventsOf] ??= preserveDeliveryEvidence(ctx, eventsOf);
+      const ev = evidence[eventsOf];
+      if (!ev.ok) {
+        messages.push({ key: 'cleanup.log_kept_no_timeline', params: { path: item.path, ent: eventsOf, error: ev.error } });
+        continue;
+      }
+      if (ev.file) messages.push({ key: 'cleanup.timeline_written', params: { file: ev.file } });
+    }
     try {
       rmSync(join(root, item.path), { recursive: true, force: true });
       removedLogs.push(item.path);
@@ -455,7 +492,7 @@ export async function run(args, ctx) {
   messages.push(...commandsMessages(commandsInfo));
   return {
     code: failed.length ? 1 : 0,
-    data: { apply: true, candidates, skipped, done, failed, warnings, orphanWorktrees, skippedOrphans, removedWorktrees, deliveryLogs, removedLogs, cleanupCommands: commandsInfo },
+    data: { apply: true, candidates, skipped, done, failed, warnings, orphanWorktrees, skippedOrphans, removedWorktrees, deliveryLogs, removedLogs, evidence, cleanupCommands: commandsInfo },
     messages,
   };
 }

@@ -27,6 +27,7 @@ Purpose: look at what was added and propose only cuts: defenses, complexity and 
   - `precisa de teste` when the cut looks behavior-neutral but no test pins the behavior: say which behavior a new test must fix first (input, expected result).
   - `muda comportamento` when removing it changes what the user sees, what is saved or what is refused (say what changes, and whether a criterion, a rule or a past finding asked for it).
 - Prefer fewer, larger cuts that matter over a long list of trivia.
+- In mode `enxuto` (`review.mode`), phase 7 calls you only when the delivery is large (more than 1000 lines added plus removed) or has an `arriscada` task, and every cut you propose is a suggestion: the conductor records it in `## Pendências` and applies none in the run ([review.md](../review.md), section 2A).
 
 ## Protected content (never propose cutting it)
 The method requires these in a spec; they are not growth, whoever added them and however long they are:

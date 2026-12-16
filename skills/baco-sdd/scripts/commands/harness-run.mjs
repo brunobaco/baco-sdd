@@ -4,8 +4,11 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { mainCheckout } from '../lib/git.mjs';
+import { prepareCodex, restoreCodex, strictCodex } from '../lib/codex-task.mjs';
 import { harnessTool } from '../lib/config.mjs';
-import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil } from '../lib/accounts.mjs';
+import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
+import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
+import { compareEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
@@ -17,7 +20,7 @@ import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
 export const needsRepo = true;
-export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
+export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--verify denial] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
 
 // A call to another AI tool has two steps, combined by --wait: `start` (the account, the task
 // folder, the read rules, the call in the background) and `wait` (the answer, a resume, the next
@@ -55,7 +58,7 @@ const CODEX_SANDBOX = {
 };
 const CODEX_RULES = join(SCRIPTS, '..', 'templates', 'codex', 'baco.rules');
 // The program names of each covered tool, in the order they are looked for on the PATH.
-const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'] };
+export const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'] };
 // The agent name of each tool in a Ratoeira conversation link.
 const RATOEIRA_AGENT = { antigravity: 'antigravity', codex: 'codex', 'claude-code': 'claude' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -70,7 +73,7 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const readText = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 
 // The first executable of `names` on the PATH, folder by folder (the first folder wins).
-function findBinary(names, env) {
+export function findBinary(names, env) {
   for (const dir of String(env.PATH ?? '').split(delimiter).filter(Boolean)) {
     for (const name of names) {
       const p = join(dir, name);
@@ -81,20 +84,6 @@ function findBinary(names, env) {
     }
   }
   return null;
-}
-
-// True when the folder's .codex/ holds exactly rules/baco.rules, byte for byte the skill's template.
-function codexFolderOk(folder) {
-  const dir = join(folder, '.codex');
-  try {
-    const top = readdirSync(dir);
-    if (top.length !== 1 || top[0] !== 'rules') return false;
-    const rules = readdirSync(join(dir, 'rules'));
-    if (rules.length !== 1 || rules[0] !== 'baco.rules') return false;
-    return readFileSync(join(dir, 'rules', 'baco.rules')).equals(readFileSync(CODEX_RULES));
-  } catch {
-    return false;
-  }
 }
 
 const stateFile = (st) => join(st.dir, `${st.id}.json`);
@@ -148,10 +137,12 @@ function launch(st) {
   st.exit = `${base}.exit.json`;
   if (st.tool === 'claude-code') st.sessionId = randomUUID();
   const env = { ...st.accountEnv, ...(st.tool === 'claude-code' ? { CLAUDE_CODE_ENTRYPOINT: 'baco-sdd' } : {}) };
-  if (st.tool === 'codex') env.BACO_ROLE_CALL = '1';
+  // Every role call is marked, so the session-start hook never gives it the conductor's notes.
+  env.BACO_ROLE_CALL = '1';
   // Codex writes its last message itself (-o) and its log to stdout and stderr; the others answer on stdout.
   st.launch = { bin: st.bin, argv: argvOf(st), cwd: st.folder, env, stdout: st.tool === 'codex' ? st.log : st.raw, stderr: st.log, exit: st.exit };
   st.status = 'running';
+  st.attemptAt = new Date().toISOString();
   st.pid = null;
   writeState(st);
   const child = spawn(process.execPath, [RUNNER, stateFile(st)], { detached: true, stdio: 'ignore', cwd: st.folder });
@@ -179,7 +170,7 @@ const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
 
 // ---- start ----
 
-const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note'];
+const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note', 'verify'];
 const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
 async function startOne(c, ctx, root) {
@@ -187,6 +178,8 @@ async function startOne(c, ctx, root) {
   const v = Object.fromEntries(CALL_KEYS.map((k) => [k, c[k] === undefined ? undefined : str(c[k])]));
   for (const k of CALL_KEYS) if (c[k] !== undefined && v[k] === null) return usageError();
   if (!v.harness || !NAME.test(v.harness) || !v.agent || !NAME.test(v.agent) || !v.model || !v.prompt || !v.answer) return usageError();
+  // `--verify denial`: a verification whose expected result is the tool's denial; never resumed.
+  if (v.verify !== undefined && v.verify !== 'denial') return usageError();
   if (v.effort && !Object.hasOwn(EFFORT, v.effort)) return { code: 64, messages: [{ key: 'account.invalid_effort', params: { harness: v.harness } }] };
   if (v.ent && (!ENT_ID.test(v.ent) || !v.phase || !v.effort)) return usageError();
   if (!v.ent && (v.phase || v.note)) return usageError();
@@ -207,8 +200,6 @@ async function startOne(c, ctx, root) {
 
   const folder = implementer ? resolve(ctx.cwd, v.task) : resolve(ctx.cwd, v.folder ?? '.');
   if (!existsSync(folder)) return refuse('hrun.no_folder', { folder });
-  // Codex loads anything in the task's .codex/: only BACO's rules, as the template has them.
-  if (implementer && tool === 'codex' && !codexFolderOk(folder)) return refuse('hrun.codex_folder', { folder: join(folder, '.codex'), template: CODEX_RULES });
   // A prompt that asks for a command or a read the call's rules deny: refused for every tool (the
   // same brief may go to the role's reserve), before anything is picked or prepared.
   const problems = promptProblems(v.prompt, { mode: implementer ? 'implementer' : 'reader', folder, home: env.HOME ?? null, allow: [BACO] });
@@ -222,8 +213,24 @@ async function startOne(c, ctx, root) {
   if (v.ent) {
     try { costFile = join(deliveryDir(root, ctx.config, v.ent), 'custo.md'); } catch { return refuse('hrun.no_delivery', { ent: v.ent }); }
   }
+  // The effort the plan approved for the task against the one this call runs with: never a silent change.
+  let planned = null;
+  const plannedTask = v.ent ? TASK_IN.exec(v.note ?? '')?.[1] : null;
+  if (plannedTask) {
+    try {
+      const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
+      planned = plannedFor(planCell(md), [v.harness, toolName, tool], tool);
+    } catch { planned = null; }
+  }
+  const effort = compareEffort({ planned, tool, model: v.model, effort: v.effort });
+  if (!effort.ok) return refuse('hrun.effort_differs', { task: plannedTask, planned: effort.planned, effective: effort.effective, harness: v.harness });
   const bin = findBinary(BINARIES[tool], env);
   if (!bin) return refuse('hrun.no_binary', { names: BINARIES[tool].join(' / ') });
+
+  // Where the tool offers it, read the quota before choosing, so the first call does not find out the hard way.
+  if (tool === 'antigravity') {
+    try { checkAccounts({ config: ctx.config, harness: v.harness, model: v.model, bin, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date(), stopAtFirstOk: true }); } catch { /* falls back to the marks only */ }
+  }
 
   let picked;
   try {
@@ -258,12 +265,27 @@ async function startOne(c, ctx, root) {
     harness: v.harness, tool, bin, mode: implementer ? 'implementer' : 'reader', agent: v.agent, model: v.model, effort: v.effort ?? null,
     prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
+    verify: v.verify === 'denial',
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });
-  launch(st);
-  const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid };
-  return { code: 0, data, messages: [{ key: 'hrun.started', params: { id: st.id, agent: st.agent, harness: st.harness, account: st.account } }] };
+  if (implementer && tool === 'codex') {
+    if (listStates(st.dir).some(s => s.folder === folder && s.codexBefore && s.status === 'running')) {
+      return refuse('hrun.codex_busy', { folder });
+    }
+    st.codexBefore = prepareCodex(root, folder);
+    if (!st.codexBefore) return refuse('hrun.codex_folder', { folder: join(folder, '.codex'), template: CODEX_RULES });
+  }
+  try { launch(st); } catch (e) {
+    if (st.codexBefore) restoreCodex(st);
+    throw e;
+  }
+  const effective = { model: st.model, effort: effort.effective };
+  const plannedText = planned ? [planned.model, planned.effort].filter(Boolean).join(', ') : null;
+  const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid, effective, planned };
+  const messages = [{ key: 'hrun.started', params: { id: st.id, agent: st.agent, harness: st.harness, account: st.account } }];
+  if (plannedText) messages.push({ key: 'hrun.effective', params: { model: effective.model, effort: effective.effort ?? '?', planned: plannedText } });
+  return { code: 0, data, messages };
 }
 
 function readCalls(args, ctx) {
@@ -359,6 +381,40 @@ function addUsage(st, u) {
   if (typeof u.seconds === 'number' && st.usage.seconds === null) st.usage.seconds = u.seconds;
 }
 
+// What one finished attempt says about its account, from the answer of a call already made (no extra
+// call): a call that wrote its answer verifies the account for the model; a quota or login failure
+// drops that check (the mark itself was written above); a failure counts the attempt and the seconds
+// it took as lost. Codex also tells how much is left in its session file: a window at 100 percent marks
+// the account until that window resets. Never stops the run: the state file is a hint.
+function recordAttempt(st, ctx, { outcome, failure, conversation, now, exit, notes }) {
+  if (!st.account) return;
+  const ended = Date.parse(exit?.at ?? '');
+  const started = Date.parse(st.attemptAt ?? '');
+  const seconds = Number.isFinite(ended) && Number.isFinite(started) && ended >= started ? (ended - started) / 1000 : 0;
+  const base = { harness: st.harness, account: st.account, model: st.model, now };
+  const bad = outcome === 'failed' || outcome === 'empty';
+  if (outcome !== 'written') {
+    recordAccountState(ctx.root, { ...base, failed: bad, seconds: bad ? seconds : 0, cleared: failure === 'quota' || failure === 'login' });
+    return;
+  }
+  let remaining = null;
+  if (st.tool === 'codex') {
+    const env = ctx.env ?? process.env;
+    const home = st.accountEnv?.CODEX_HOME || env.CODEX_HOME || join(env.BACO_HOME || env.HOME || '', '.codex');
+    const limits = codexRateLimitsOf(home, conversation, now);
+    if (limits) {
+      remaining = limits.remaining;
+      if (limits.blocked) {
+        const mark = markSpent(ctx.root, { harness: st.harness, account: st.account, model: st.model, until: limits.until, now });
+        if (mark.warning) notes.push(mark.warning);
+        recordAccountState(ctx.root, { ...base, cleared: true });
+        return;
+      }
+    }
+  }
+  recordAccountState(ctx.root, { ...base, ok: true, remaining });
+}
+
 // Reads what one finished attempt left and decides: resume, next account, or final.
 async function settle(st, ctx) {
   const env = ctx.env ?? process.env;
@@ -421,9 +477,10 @@ async function settle(st, ctx) {
   }
   const quota = failure === 'quota';
   const login = failure === 'login';
+  recordAttempt(st, ctx, { outcome, failure, conversation, now, exit, notes });
 
   // A denial before any answer: resume the same conversation, at most twice; it is not concluded.
-  if (outcome === 'denied' && st.resumes < MAX_RESUMES && conversation) {
+  if (outcome === 'denied' && !st.verify && st.resumes < MAX_RESUMES && conversation) {
     st.resumes += 1;
     st.conversation = conversation;
     st.currentPrompt = RESUME_PROMPT[st.mode];
@@ -433,7 +490,7 @@ async function settle(st, ctx) {
 
   // Out of quota or logged out on a known account: the same call, brief unchanged, on the next one.
   let allSpent = false;
-  if ((quota || login) && outcome !== 'written' && st.account) {
+  if ((quota || login) && outcome !== 'written' && st.account && (!st.codexBefore || strictCodex(st))) {
     // Even a failed ledger write or a mark expiring mid-call must not start a retry loop.
     st.tried = [...(st.tried ?? []), st.account];
     let next;
@@ -460,7 +517,11 @@ async function settle(st, ctx) {
   }
 
   queueClose(st, chatOf(conversation));
-  let cleaned = null;
+  let cleaned = st.codexBefore ? restoreCodex(st) : null;
+  if (cleaned === false) {
+    outcome = 'failed';
+    notes.push({ key: 'hrun.codex_changed', params: { folder: st.folder } });
+  }
   if (st.mode === 'implementer' && st.tool === 'antigravity') {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
@@ -488,7 +549,7 @@ async function settle(st, ctx) {
   const result = {
     id: st.id, harness: st.harness, tool: st.tool, agent: st.agent, model: st.model, mode: st.mode, account: st.account, outcome,
     answer: st.answer, resumes: st.resumes, tokens: st.usage.tokens, turns: st.usage.turns, seconds: st.usage.seconds,
-    failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
+    verify: Boolean(st.verify), failure, quota, login, allSpent, lost, error, denied, cleaned, costRecorded, folder: st.folder,
   };
   return { final: true, result, events: notes };
 }
@@ -500,14 +561,15 @@ function finishedMessages(f) {
   if (f.outcome === 'written' && f.tokens === null) out.push({ key: 'hrun.written_plain', params: { ...base, answer: f.answer } });
   else if (f.outcome === 'written') out.push({ key: 'hrun.written', params: { ...base, answer: f.answer, tokens: f.tokens, turns: f.turns ?? '?', seconds: f.seconds ?? '?' } });
   else if (f.lost) out.push({ key: 'hrun.lost', params: base });
+  else if (f.outcome === 'denied' && f.verify) out.push({ key: 'hrun.denied_verify', params: base });
   else if (f.outcome === 'denied') out.push({ key: 'hrun.denied_final', params: { ...base, max: MAX_RESUMES } });
   else if (f.outcome === 'empty') out.push({ key: 'hrun.empty', params: base });
   else out.push({ key: 'hrun.failed', params: { ...base, error: f.error ? `: ${f.error}` : '' } });
   if (f.failure === 'model' || f.failure === 'effort') out.push({ key: `account.invalid_${f.failure}`, params: base });
   if (f.allSpent) out.push({ key: 'hrun.all_spent', params: { harness: f.harness } });
   if (f.login) out.push({ key: 'hrun.login', params: { harness: f.harness, account: f.account } });
-  if (f.cleaned) out.push({ key: 'hrun.cleaned', params: { folder: f.folder } });
-  if (f.cleaned === false) out.push({ key: 'hrun.not_cleaned', params: { folder: f.folder } });
+  if (f.tool === 'antigravity' && f.cleaned) out.push({ key: 'hrun.cleaned', params: { folder: f.folder } });
+  if (f.tool === 'antigravity' && f.cleaned === false) out.push({ key: 'hrun.not_cleaned', params: { folder: f.folder } });
   if (f.costRecorded) out.push({ key: 'hrun.cost', params: { id: f.id } });
   return out;
 }
