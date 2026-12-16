@@ -152,9 +152,18 @@ roles:
   # task_reviewer_last: [antigravity/gemini-4-argon]
 
 review:
-  external_rounds_max: 3  # quantas rodadas de revisão externa antes de pedir decisão a uma pessoa
-  # Revisão final interna: roda inteira uma vez e depois no máximo (N-1) rodadas só do que as correções
-  # mudaram. Passando disso, o que não for crítico vira pendência; um crítico espera você.
+  # Jeito de revisar. "enxuto": a revisão final e a do PR rodam juntas, as correções vão numa leva só e
+  # depois há uma conferência só do que foi corrigido; um "importante" só vira correção quando aponta
+  # um critério da entrega ou um item de "always". "completo": cada correção passa por outra rodada
+  # inteira. Sem a linha, vale "completo".
+  mode: enxuto
+  # Rodadas de correção da revisão externa. Com N, faço até N rodadas de correção; se a rodada N+1
+  # ainda não aprovar, paro e peço sua decisão. Sem a linha: 2 no modo enxuto (a revisão e a
+  # conferência), 3 no completo.
+  # external_rounds_max: 2
+  # Revisão final interna (modo completo): roda inteira uma vez e depois no máximo (N-1) rodadas só do
+  # que as correções mudaram. Passando disso, o que não for crítico vira pendência; um crítico espera
+  # você. No modo enxuto ela roda uma vez e a conferência do PR confere as correções.
   # final_rounds_max: 2
   # O que as revisões procuram. "always": achado grave se aparecer. "suggestion": caso raro que só vira
   # sugestão, a não ser que toque um item de "always". Listas de frases curtas.

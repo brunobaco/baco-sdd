@@ -240,11 +240,11 @@ Then the second question:
 
 Talk in levels and efforts, never ask the person to pick a model name; name the real models only to make the levels concrete ([ambientes.md](ambientes.md)). Write only the classes the person changed; keep the others as in the template.
 
-**12. External review rounds** (`review.external_rounds_max`, default 3)
+**12. External review rounds** (`review.external_rounds_max`, default 2 with `review.mode: enxuto`, 3 otherwise; question 12A, in [configure-questions-delivery.md](configure-questions-delivery.md), comes first)
 
 > Pergunta [N] de [total] · Rodadas da revisão de fora
 >
-> O que é: quando a revisão de fora acha problemas e eles são corrigidos, o revisor confere de novo; cada conferência é uma rodada. Aqui você decide quantas rodadas posso fazer antes de parar e pedir a sua decisão.
+> O que é: quando a revisão de fora acha problemas e eles são corrigidos, o revisor confere de novo; cada conferência é uma rodada. Com o número N, eu faço até N rodadas de correção; se a rodada N+1 ainda não aprovar, paro e peço sua decisão.
 >
 > Por que importa: às vezes a revisão e a correção não convergem, e cada nova volta gasta mais sem resolver.
 >
@@ -254,9 +254,9 @@ Talk in levels and efforts, never ask the person to pick a model name; name the 
 >
 > Minha recomendação: [o número e o motivo ligado a este projeto].
 >
-> Padrão: 3.
+> Padrão: [2 no jeito enxuto, 3 no completo].
 
-A positive whole number -> `review.external_rounds_max`. Every verdict counts as a round, from an agent or a person ([review.md](review.md), section 4).
+A positive whole number -> `review.external_rounds_max` (the default kept: no line, so it follows `review.mode`). Every verdict counts as a round, from an agent or a person ([review.md](review.md), section 4).
 
 **12B. Reviews of a task** (`review.task_rounds`, the maximum of reviews counting the first, default `{ mechanical: 2, standard: 3, risky: 4 }`, three positive whole numbers; then `review.last_round_importante`, default `seguir`, (a) -> `seguir`, (b) -> `parar`; ask the two one at a time; not asked at startup of a project already configured, which keeps the defaults; the 1.4.0 name `round5_importante` is still read)
 
