@@ -13,9 +13,11 @@ COMO USAR ESTE MODELO (apague este bloco ao criar o registro real)
 - Pendências: o que ficou em aberto na entrega (uma decisão adiada, um limite conhecido, um bloqueio do ambiente, algo para outra entrega). Situação: `aberta` ou `resolvida`. O relatório de aceite lista como risco toda pendência que não está `resolvida`.
 - Decisões tomadas pelo agente que a pessoa precisa confirmar levam no fim a marca "decidido pelo agente, conferir no fim".
 - Issue mãe: só com as tarefas também no GitHub. A publicação grava aqui o endereço da issue da entrega, e o motor (`baco board`) lê desta linha.
+- Revisão da entrega: use `em andamento` enquanto a revisão final ou externa está ativa, `pausada` durante a construção de correções ou depois de interromper a revisão, e `concluída` ao terminar a fase 7. O quadro lê essa linha para mover o cartão da entrega.
 -->
 
 - **Issue mãe:** `<endereço da issue da entrega no GitHub, ou apague a linha se as tarefas ficam só em arquivos>`
+- **Revisão da entrega:** `não iniciada`
 
 ## Retomada
 

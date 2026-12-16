@@ -99,6 +99,33 @@ test('board: each task event maps to its column; the parent is in progress once 
   assert.deepEqual(r.data.items.map((i) => i.state), ['started', 'merged', 'started', 'review']);
 });
 
+test('board: the parent follows delivery review, while task review leaves the parent in progress', async () => {
+  const prog = progress({ situacao: '`rodando`', andamento: [['T-001', 'revisão']] });
+  const dir = await repo({ prog: `${prog}\n- **Revisão da entrega:** \`em andamento\`\n` });
+  const reviewing = await run(dir, 'ENT-001', '--json');
+  assert.equal(statusOf(reviewing.data)['mãe'], 'In review');
+  commit(dir, { [`${DIR}/progresso.md`]: `${prog}\n- **Revisão da entrega:** concluída\n` }, 'docs: review completed');
+  const completed = await run(dir, 'ENT-001', '--json');
+  assert.equal(statusOf(completed.data)['mãe'], 'In progress');
+});
+
+test('board: dry-run lists only accepted INT/FIX cards with their task status', async () => {
+  const dir = await repo({
+    prog: progress({ andamento: [['INT-01', 'revisão']], registro: [['FIX-02', 'FEITO']] }),
+    extra: {
+      [`${DIR}/tarefas/INT-01.md`]: '# INT-01 | Corrigir senha\n',
+      [`${DIR}/tarefas/FIX-01.md`]: '# FIX-01 | Aguardando triagem\n',
+      [`${DIR}/tarefas/FIX-02.md`]: '# FIX-02 | Corrigir retorno\n',
+    },
+  });
+  const r = await run(dir, 'ENT-001', '--json');
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.data.items.filter((i) => i.kind === 'draft').map((i) => [i.task, i.status]), [
+    ['FIX-02', 'Done'], ['INT-01', 'In review'],
+  ]);
+  assert.equal(existsSync(join(dir, '.baco/logs/quadro-ENT-001.json')), false);
+});
+
 test('board: fix round is back in progress, a human check waits in review, a blocked task stays in progress', async () => {
   const dir = await repo({
     prog: progress({
