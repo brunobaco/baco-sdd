@@ -6,7 +6,7 @@ import { testLayers, layerCommand, queuedLayers, smokeCommand, affectedCommand }
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
 import { caseFile, caseKey, parseJUnit } from '../lib/junit.mjs';
-import { codePathspecs, codeChanges, extensionChain, fullPathMatches, SHA_RE } from '../lib/battery.mjs';
+import { codePathspecs, codeChanges, extensionChain, fullPathMatches, resolvedByExtensions, SHA_RE } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
 export { codePathspecs };
@@ -403,13 +403,15 @@ function planAffected(ctx, junitDirRel) {
   const layers = testLayers(ctx.config);
   const battery = stamp.layers.map((l) => l.layer);
   if (layers.length !== battery.length || layers.some((l) => !battery.includes(l))) return refuse('layers_changed', { layers: layers.join(', ') || '-', battery: battery.join(', ') });
+  const resolved = resolvedByExtensions(chain.extensions);
+  const stillOpen = (layer, f) => !(f.file ? resolved.has(`${layer}\0${f.name}\0${f.file}`) : resolved.has(`${layer}\0${f.name}\0`));
   const failed = new Map();
   const unproven = [];
   for (const l of stamp.layers) {
     const list = l.exit === 0 ? [] : (Array.isArray(l.failures) ? l.failures : []);
     const named = list.every((f) => f && typeof f.name === 'string' && f.name && (f.file == null || typeof f.file === 'string'));
     if (l.exit !== 0 && (!list.length || !named)) unproven.push(l.layer);
-    else failed.set(l.layer, list);
+    else failed.set(l.layer, list.filter((f) => stillOpen(l.layer, f)));
   }
   if (unproven.length) return refuse('unproven', { layers: unproven.join(', ') });
   const changes = codeChanges(ctx.root, chain.head, head, ctx.config);
@@ -433,6 +435,70 @@ function planAffected(ctx, junitDirRel) {
     };
   });
   return { steps, stamp, base: chain.head, head, files, count: chain.extensions.length };
+}
+
+// Standalone layer execution for task-close (affected command on task diff) reusing queue locks,
+// JUnit backup/protection, logging and failure parsing without touching the full battery stamp.
+export async function runCustomLayer(ctx, { layer, command, envExtra = {} }) {
+  const env = { ...loadEnv(ctx, () => {}), ...envExtra };
+  const queued = queuedLayers(ctx.config);
+  const databases = ctx.config.tests?.database ?? {};
+  const junitDirRel = ctx.config.tests?.junit_dir ?? '.baco/junit';
+  const junitDir = resolve(ctx.root, junitDirRel);
+  const timeoutMs = envSeconds('BACO_QUEUE_TIMEOUT', 3600, { allowZero: true }) * 1000;
+  const pollMs = envSeconds('BACO_QUEUE_POLL_MS', 2000);
+  const lockOptions = { timeoutMs, pollMs, onWait: () => {} };
+  const state = {};
+  const untrap = trapSignals(state);
+  try {
+    const logDir = join(ctx.root, LOGS_DIR);
+    mkdirSync(logDir, { recursive: true });
+    state.reportLock = await acquireQueue({ ...lockOptions, lockDir: join(logDir, 'run-tests.lock'), owner: { root: ctx.root, layer } });
+    const database = Object.hasOwn(databases, layer) ? databases[layer] : null;
+    if (queued.includes(layer) || database) {
+      const locks = [];
+      state.layerLock = { release() { while (locks.length) locks.pop().release(); } };
+      const targets = queued.includes(layer) ? [undefined] : [];
+      if (database) targets.push(databaseLock(database));
+      for (const lockDir of targets) locks.push(await acquireQueue({ ...lockOptions, lockDir, owner: { root: ctx.root, layer } }));
+    }
+    const stage = junitStage(junitDir, AFFECTED_STAGE);
+    const before = junitSnapshot(junitDir);
+    const backup = protectReports(junitDir, before);
+    const log = openLog(ctx.root, layer);
+    const logFd = log?.fd ?? null;
+    const t0 = Date.now();
+    let r;
+    try {
+      r = await runShell(command, { cwd: ctx.root, env: { ...env, BACO_JUNIT_DIR: stage }, capture: true, logFd });
+    } finally {
+      state.layerLock?.release(); state.layerLock = null;
+      if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
+      for (const file of changedXml(before, junitSnapshot(junitDir))) {
+        copyFileSync(join(junitDir, file), join(stage, existsSync(join(stage, file)) ? `direct@${file}` : file));
+        rmSync(join(junitDir, file), { force: true });
+      }
+      if (backup) {
+        for (const file of before.keys()) renameSync(join(backup, file), join(junitDir, file));
+        rmSync(backup, { recursive: true });
+      }
+    }
+    const seconds = round1(Date.now() - t0);
+    const written = [...junitSnapshot(stage).keys()].sort();
+    const cases = junitCases(stage, written);
+    const failures = failuresOf(cases);
+    const exit = r.error ? 65 : (r.exit === 0 && failures.length ? 1 : r.exit);
+    rmSync(stage, { recursive: true, force: true });
+    return {
+      code: exit === 0 ? 0 : (exit === 65 ? 65 : 1),
+      data: { runs: [{ layer, quick: true, affected: true, command, exit, failures, seconds, log: logFd !== null ? log.rel : null }] },
+      messages: [],
+    };
+  } finally {
+    untrap();
+    state.layerLock?.release();
+    state.reportLock?.release();
+  }
 }
 
 export async function run(args, ctx) {

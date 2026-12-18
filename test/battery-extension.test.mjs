@@ -258,6 +258,12 @@ test('battery failures re-run in the extension of their layer; passing there res
   r = await cli(other, ['--affected']);
   assert.equal(r.code, 0, r.stderr + r.stdout);
   assert.match(affectedLog(other, 'api'), /args=src\/app\.js tests\/soma\.test\.js/);
+  // Once ext 1 resolved tests/soma.test.js, ext 2 does not re-run it for an unrelated change.
+  commit(other, { 'tests/outro.test.js': 'y2\n' }, 'test: outro');
+  r = await cli(other, ['--affected']);
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  assert.match(affectedLog(other, 'api'), /failed= *$/m);
+  assert.match(affectedLog(other, 'api'), /args=tests\/outro\.test\.js$/m);
 });
 
 test('affected requires the failing file, accepts classname and uses just the name for an unknown file', async () => {

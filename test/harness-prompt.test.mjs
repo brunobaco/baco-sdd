@@ -105,8 +105,15 @@ test('references: ambientes.md carries both rule lines as the engine adds them, 
   }
 });
 
+test('promptProblems: a read-only call refuses instructions to write/save files on disk, while allowing negations', () => {
+  assert.deepEqual(keys('Revise o código e grave o relatório em docs/arquitetura/revisao-01.md', { mode: 'reader' }), ['hrun.prompt_reader_write']);
+  assert.deepEqual(keys('Save the report to .baco/logs/rev.md', { mode: 'reader' }), ['hrun.prompt_reader_write']);
+  assert.deepEqual(keys('Não grave em docs/arquitetura/revisao-01.md; responda no texto final.', { mode: 'reader' }), []);
+  assert.deepEqual(keys('Grave o código em src/a.ts', { mode: 'implementer' }), []);
+});
+
 test('harness prompt messages exist in pt-BR and en', () => {
-  for (const k of ['hrun.prompt_sed', 'hrun.prompt_npx', 'hrun.prompt_outside']) {
+  for (const k of ['hrun.prompt_sed', 'hrun.prompt_npx', 'hrun.prompt_outside', 'hrun.prompt_reader_write']) {
     assert.ok(messages['pt-BR'][k], `pt-BR ${k}`);
     assert.ok(messages.en[k], `en ${k}`);
     assert.ok(messages['pt-BR'][k].includes('nada foi chamado'), `pt-BR ${k} says nothing was called`);
