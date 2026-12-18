@@ -14,9 +14,11 @@ The target branch is protected, so documents are not edited on it. Create a shor
 
 Run `baco check-branch` before editing. Land it like any change once the work is done: pull request when the tracker is GitHub, local merge otherwise, with the approval rules of [delivery.md](delivery.md), section 6. Write the merge approval of the delivery (date, target, who approved, accepted blockers) in `progresso.md` here. After it lands, `baco cleanup-branches` removes this branch like the others.
 
-## 2. Audit spec and code
+## 2. Audit spec and code (delta-only)
 
-Run the role [reconciler](roles/reconciler.md) on the delivered state (the commit where the delivery landed), with: the spec at the version in the plan header, the plan and its coverage table, the traces, the verdicts, the QA files and evidence, the ADRs, `docs/arquitetura/README.md` and the catalog row (`baco catalog get <CODE>`). It audits and proposes; it edits only files you assign on the RECON branch, and runs no test of its own. Record the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e> --note "reconciliação"`.
+Run the role [reconciler](roles/reconciler.md) (level `medio`, effort `alto`) on the delivered state (the commit where the delivery landed), with: the spec at the version in the plan header, the plan and its coverage table, the traces, the verdicts, the QA files and evidence, the homologation feedback, `## Pendências`, the ADRs, `docs/arquitetura/README.md` and the catalog row (`baco catalog get <CODE>`). It audits and proposes; it edits only files you assign on the RECON branch, and runs no test of its own. Record the run with `baco cost add ENT-NNN --phase 9 --agent reconciler --model <m> --effort <e> --note "reconciliação"`.
+
+**Delta-only scope.** Skip line-by-line code re-auditing of CAs that are already green in the final traces, external review and acceptance report with no homologation feedback or residual. Audit in detail: (a) homologation findings and manual test outcomes, (b) open rows in `## Pendências` and conference residuals, (c) any CA not yet `proven`, and (d) out-of-scope behavior or `fora desta entrega` checks.
 
 For every definition of the cut (RF, RN, RNF, INV, CA) it reports one status with evidence (`file:line`, a test, a trace line):
 - **cumprida**: the code does what the text says, and a test or a verifiable fact shows it;
@@ -42,9 +44,15 @@ For each `parcial`, `divergente`, `excedente` or `sem prova` item that is a busi
 - Evolve the spec: [spec-change.md](spec-change.md), with impact analysis, new version in the same file and the `spec_approval` gate. Never edit a spec to make it match the code silently, and never edit the code to match a spec the human has not decided about.
 - While a divergence is undecided, do not mark the spec as implemented or validated (section 4).
 
-## 4. Update the catalog
+## 4. Update the catalog and run mechanical closeout
 
-Only after the audit and the human's decisions:
+Only after the audit and the human's decisions, prefer the deterministic closeout command (which previews without `--apply` and applies with `--apply`: resolves the delivered sha from `entrega/ENT-NNN` or merge commit, updates every spec row in the catalog and reads it back, runs `validate-spec`, measures cost, snapshots events and timeline, syncs the board and audits auxiliary sessions):
+
+```
+baco reconcile-close ENT-NNN [--spec <CODE>=<impl>:<val>]... [--conductor-harness <harness>] --apply
+```
+
+Or update one row directly when needed:
 
 ```
 baco catalog set <CODE> --implemented <version>@<sha>@ENT-NNN --impl-state <state> --validation <state> [--validated <version>]

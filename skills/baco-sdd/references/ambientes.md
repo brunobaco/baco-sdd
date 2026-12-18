@@ -23,7 +23,7 @@ Load this file when you dispatch a role or an implementer, when the plan assigns
 | final-reviewer | forte | alto |
 | acceptance-validator | medio | medio |
 | writer | leve | baixo |
-| reconciler | forte | medio |
+| reconciler | medio | alto |
 | simplifier | medio | alto |
 | pr-reviewer | forte | alto |
 | locator | leve | baixo |

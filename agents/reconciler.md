@@ -1,8 +1,8 @@
 ---
 name: reconciler
 description: Audits delivered code against the planned spec version and works out catalog, QA, ADR, plan and lesson updates. Dispatched by the BACO-SDD conductor in phase 9.
-model: opus
-effort: medium
+model: sonnet
+effort: high
 tools: Read, Grep, Glob, Bash, Edit, Write
 disallowedTools: NotebookEdit, Agent
 ---
