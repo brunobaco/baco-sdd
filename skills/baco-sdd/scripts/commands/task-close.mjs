@@ -3,17 +3,18 @@ import { join, relative } from 'node:path';
 import { currentBranch, diffQuiet, git, revParse, worktrees } from '../lib/git.mjs';
 import { deliveryDir, ENT_ID, numberedFiles } from '../lib/delivery.mjs';
 import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
-import { layerCommand, loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
+import { affectedCommand, layerCommand, loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
+import { codeChanges, fullPathMatches } from '../lib/battery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
 import { leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { leanContext } from './import-verdict.mjs';
 import { removeSandboxEmptyStubs } from './cleanup-branches.mjs';
 import { run as remove } from './worktree-remove.mjs';
-import { run as tests } from './run-tests.mjs';
+import { run as tests, runCustomLayer, shellQuote } from './run-tests.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
 
-export const usage = 'baco task-close <TASK-ID> --ent ENT-NNN [--json] [--cwd <dir>]';
+export const usage = 'baco task-close <TASK-ID>... --ent ENT-NNN [--json] [--cwd <dir>]';
 
 function approved(ctx, dir, file) {
   try {
@@ -26,49 +27,31 @@ function approved(ctx, dir, file) {
   }
 }
 
-// Queue membership can mean a shared database even for a unit layer.
+// Browser and timing/benchmark layers stay out of per-task close checks.
 function fastLayers(config) {
   return testLayers(config, { quick: true }).filter(name =>
-    !/^(e2e|browser|navegador|playwright|cypress|mobile|maestro)/i.test(name) &&
+    !/^(e2e|browser|navegador|playwright|cypress|mobile|maestro|tempo|timing|perf|benchmark|load)/i.test(name) &&
     !/\b(playwright|cypress|maestro|selenium)\b/i.test(layerCommand(config, name, true)));
 }
 
 const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 
-export async function run(args, ctx) {
-  const [task] = args._;
-  const { ent } = args.flags;
-  if (args._.length !== 1 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(task) || typeof ent !== 'string' || !ENT_ID.test(ent)) {
-    return failure(64, 'cli.usage', { usage });
-  }
+function validateTask(task, ent, ctx, linked) {
   const { root } = ctx;
   const branch = 'baco/' + ent + '-' + task;
-  const [main, ...linked] = worktrees(root);
   const folder = linked.find(w => w.branch === branch)?.path;
-  if (main.path !== root || !onDelivery(ctx, ent) || !folder || currentBranch(folder) !== branch ||
-      protectedBranches(ctx.config).includes(branch)) {
-    return failure(65, 'close.checkout', { branch, ent });
+  if (!folder || currentBranch(folder) !== branch || protectedBranches(ctx.config).includes(branch)) {
+    return { error: failure(65, 'close.checkout', { branch, ent }) };
   }
-
   const dir = deliveryDir(folder, ctx.config, ent);
   const rev = join(dir, 'revisao');
   const last = numberedFiles(rev, task + '-revisao').at(-1);
   if (!last || !safePath(folder, join(rev, last.name)) || !approved(ctx, dir, join(rev, last.name))) {
-    return failure(4, 'close.approval', { task, report: last?.name ?? '-' });
+    return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
   }
   const report = relative(folder, join(rev, last.name)).split('\\').join('/');
   const data = { task, branch, report, merge: null, removed: false };
-  if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return failure(6, 'close.rules', { branch }, data);
-
-  // Never mix staged work into a merge or test code other than the merged tree.
-  const exclude = ['--', '.', ':(exclude)' + relative(folder, dir) + '/**', ':(exclude).worktrees/**'];
-  const mainChanges = [
-    ...names(root, ['diff', '--cached', '--name-only', '-z']),
-    ...names(root, ['diff', '--name-only', '-z', 'HEAD', ...exclude]),
-    ...names(root, ['ls-files', '-z', '--others', '--exclude-standard', ...exclude]),
-  ];
-  if (mainChanges.length) return failure(5, 'close.main_dirty', { files: mainChanges.join(', ') }, { ...data, files: mainChanges });
-
+  if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };
   removeSandboxEmptyStubs(folder);
   const dirty = new Set([
     ...names(folder, ['diff', '--no-renames', '--name-only', '-z', 'HEAD']),
@@ -76,55 +59,119 @@ export async function run(args, ctx) {
     ...names(folder, ['ls-files', '-z', '--others', '--exclude-standard']),
   ]);
   const changed = dirty.delete(report);
-  if (dirty.size) return failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] });
+  if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
   const code = ['.', ':(exclude)' + relative(folder, dir) + '/**'];
   if (changed) {
     const lastCode = git(['log', '-1', '--format=%ct', '--', ...code], folder);
-    // Commit times have whole seconds: a report written in the same second may predate the code.
     if (Number(lastCode) >= Math.floor(statSync(join(folder, report)).mtimeMs / 1000)) {
-      return failure(4, 'close.approval', { task, report }, data);
+      return { error: failure(4, 'close.approval', { task, report }, data) };
     }
-    data.reportCommit = commitFiles(folder, [report], 'docs(' + task + '): record task review');
   } else {
     const reviewed = git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
     if (!reviewed || !diffQuiet(reviewed, 'HEAD', code, folder)) {
-      return failure(4, 'close.approval', { task, report }, data);
+      return { error: failure(4, 'close.approval', { task, report }, data) };
     }
   }
+  return { task, branch, folder, dir, report, changed, data };
+}
 
-  try {
-    // Select the branch even if a tag has the same name. Keep the short name
-    // in the ordinary task merge subject, as with git merge --no-ff <branch>.
-    git(['-c', 'rerere.enabled=false', 'merge', '--no-ff', '--no-edit',
-      '-m', "Merge branch '" + branch + "' into baco/" + ent, 'refs/heads/' + branch], root);
-  } catch (e) {
-    const conflicts = names(root, ['diff', '--name-only', '--diff-filter=U', '-z']);
-    if (!conflicts.length) throw e;
-    git(['merge', '--abort'], root);
-    return failure(7, 'close.conflict', { files: conflicts.join(', ') }, { ...data, conflicts });
+export async function run(args, ctx) {
+  const tasks = args._;
+  const { ent } = args.flags;
+  if (!tasks.length || tasks.some(id => !/^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) || new Set(tasks).size !== tasks.length ||
+      typeof ent !== 'string' || !ENT_ID.test(ent)) {
+    return failure(64, 'cli.usage', { usage });
   }
-  data.merge = revParse('HEAD', root);
-  const removal = await remove({ _: [folder], flags: {} }, ctx);
-  if (removal.code) return { ...removal, code: 8, data: { ...data, removal: removal.data } };
-  data.removed = true;
-  let layer, result;
+  const { root } = ctx;
+  const [main, ...linked] = worktrees(root);
+  if (main.path !== root || !onDelivery(ctx, ent)) {
+    return failure(65, 'close.checkout', { branch: 'baco/' + ent + '-' + tasks[0], ent });
+  }
+
+  // Validate every task before modifying any branch or merging.
+  const prepared = [];
+  for (const task of tasks) {
+    const v = validateTask(task, ent, ctx, linked);
+    if (v.error) return v.error;
+    prepared.push(v);
+  }
+  const firstDir = prepared[0].dir;
+  const exclude = ['--', '.', ':(exclude)' + relative(prepared[0].folder, firstDir) + '/**', ':(exclude).worktrees/**'];
+  const mainChanges = [
+    ...names(root, ['diff', '--cached', '--name-only', '-z']),
+    ...names(root, ['diff', '--name-only', '-z', 'HEAD', ...exclude]),
+    ...names(root, ['ls-files', '-z', '--others', '--exclude-standard', ...exclude]),
+  ];
+  if (mainChanges.length) return failure(5, 'close.main_dirty', { files: mainChanges.join(', ') }, { ...prepared[0].data, files: mainChanges });
+
+  const beforeHead = revParse('HEAD', root);
+  for (const item of prepared) {
+    if (item.changed) item.data.reportCommit = commitFiles(item.folder, [item.report], 'docs(' + item.task + '): record task review');
+    try {
+      git(['-c', 'rerere.enabled=false', 'merge', '--no-ff', '--no-edit',
+        '-m', "Merge branch '" + item.branch + "' into baco/" + ent, 'refs/heads/' + item.branch], root);
+    } catch (e) {
+      const conflicts = names(root, ['diff', '--name-only', '--diff-filter=U', '-z']);
+      if (!conflicts.length) throw e;
+      git(['merge', '--abort'], root);
+      return failure(7, 'close.conflict', { files: conflicts.join(', ') }, { ...item.data, conflicts });
+    }
+    item.data.merge = revParse('HEAD', root);
+    const removal = await remove({ _: [item.folder], flags: {} }, ctx);
+    if (removal.code) return { ...removal, code: 8, data: { ...item.data, removal: removal.data } };
+    item.data.removed = true;
+  }
+
+  const afterHead = revParse('HEAD', root);
+  const data = tasks.length === 1
+    ? prepared[0].data
+    : { task: tasks.join(', '), tasks: prepared.map(p => p.data), merge: afterHead, removed: true };
+
+  let layers = [];
+  const runs = [];
+  let testCode = 0;
+  let firstIssue = null;
   try {
     const config = loadConfig(root);
-    layer = fastLayers(config);
-    const testArgs = { _: [], flags: { layer, quick: true, json: true } };
-    result = layer.length
-      ? await tests(testArgs, { ...ctx, config, cwd: root, io: { stderr: { write() {} } } })
-      : { code: 0, data: { runs: [] } };
-    logCommandEvent('run-tests', testArgs, ctx, result);
+    layers = fastLayers(config);
+    const changes = codeChanges(root, beforeHead, afterHead, config);
+    const files = changes ? changes.map(c => c.path) : null;
+    const mustRunFull = !changes || changes.some(c => c.status === 'D' || fullPathMatches(c.path, config.tests?.full_paths));
+    const quickLayers = [];
+    const affectedLayers = [];
+    for (const layer of layers) {
+      const hasExplicitQuick = layerCommand(config, layer, true) !== layerCommand(config, layer, false);
+      const aff = affectedCommand(config, layer);
+      if (hasExplicitQuick || !aff || mustRunFull) quickLayers.push(layer);
+      else if (files.length > 0) affectedLayers.push({ layer, command: `${aff} ${files.map(shellQuote).join(' ')}` });
+    }
+    if (quickLayers.length) {
+      const testArgs = { _: [], flags: { layer: quickLayers, quick: true, json: true } };
+      const result = await tests(testArgs, { ...ctx, config, cwd: root, io: { stderr: { write() {} } } });
+      logCommandEvent('run-tests', testArgs, ctx, result);
+      runs.push(...(result.data?.runs ?? []));
+      if (result.code) { testCode = Math.max(testCode, result.code); firstIssue ??= result.messages?.[0]; }
+    }
+    for (const step of affectedLayers) {
+      const result = await runCustomLayer({ ...ctx, config, cwd: root }, {
+        layer: step.layer, command: step.command,
+        envExtra: { BACO_AFFECTED_BASE: beforeHead, BACO_AFFECTED_HEAD: afterHead, BACO_AFFECTED_FILES: files.join('\n'), BACO_AFFECTED_FAILED: '' },
+      });
+      logCommandEvent('run-tests', { _: [], flags: { layer: [step.layer], quick: true } }, ctx, result);
+      runs.push(...(result.data?.runs ?? []));
+      if (result.code) testCode = Math.max(testCode, result.code);
+    }
   } catch (e) {
-    return failure(9, 'close.tests', { task, failures: e.message }, data);
+    return failure(9, 'close.tests', { task: data.task, failures: e.message }, data);
   }
-  data.runs = (result.data?.runs ?? []).map(({ layer, quick, exit, failures, log }) => ({ layer, quick, exit, failures, log }));
-  if (result.code) {
+  data.runs = runs.map(({ layer, quick, affected, exit, failures, log }) => ({ layer, quick, ...(affected ? { affected: true } : {}), exit, failures, log }));
+  if (testCode) {
     const failed = data.runs.filter(r => r.exit || r.failures.length).map(r => r.layer + ' ' + r.failures.map(f => f.name).join(', ') + ' (' + r.log + ')');
-    const issue = result.messages?.[0];
-    const failures = failed.join(', ') || (issue && t(ctx.lang, issue.key, issue.params)) || layer.join(', ');
-    return failure(9, 'close.tests', { task, failures }, data);
+    const failures = failed.join(', ') || (firstIssue && t(ctx.lang, firstIssue.key, firstIssue.params)) || layers.join(', ');
+    return failure(9, 'close.tests', { task: data.task, failures }, data);
   }
-  return { code: 0, data, messages: [{ key: 'close.done', params: { task, ent, layers: layer.join(', ') || '-' } }] };
+  const executed = data.runs.map(r => r.layer).join(', ') || '-';
+  return tasks.length === 1
+    ? { code: 0, data, messages: [{ key: 'close.done', params: { task: tasks[0], ent, layers: executed } }] }
+    : { code: 0, data, messages: [{ key: 'close.done_batch', params: { tasks: tasks.join(', '), ent, layers: executed } }] };
 }

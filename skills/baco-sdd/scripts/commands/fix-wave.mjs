@@ -1,20 +1,67 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { deliveryDir, ENT_ID, nextNumber, numberedFiles } from '../lib/delivery.mjs';
+import { deliveryDir, ENT_ID, nextFindingNumber, numberedFiles } from '../lib/delivery.mjs';
 import { failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { git, isAncestor, localBranches, worktrees } from '../lib/git.mjs';
-import { readText } from '../lib/markdown.mjs';
+import { headings, readText } from '../lib/markdown.mjs';
 import { parseId } from '../lib/ids.mjs';
 import { leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { t } from '../lib/messages.mjs';
+import { parentIssue, taskIssues } from './board.mjs';
 import { findingTaskText, leanContext, readFindingTask } from './import-verdict.mjs';
 
-export const usage = 'baco fix-wave ENT-NNN [--final <report>]... [--apply] [--json] [--cwd <dir>]';
+export const usage = 'baco fix-wave ENT-NNN [--final <report>]... [--apply] [--no-github] [--json] [--cwd <dir>]';
 
 const number = n => String(n).padStart(2, '0');
 const locationOf = value => value?.replace(/`/g, '').trim() || null;
 const filesOf = location => (location ?? '').split(/[,;]\s*/).map(s => s.trim().replace(/:\d+(?:[-:]\d+)*$/, '')).filter(Boolean);
 const risky = f => f.severity === 'crítico' || f.impact === 'risco';
+const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|e2e|spec)\/|\.(?:test|spec)\.[^./]+$/i;
+const isTestOnlyGroup = (members) => {
+  const files = members.flatMap(m => filesOf(m.location));
+  return files.length > 0 && files.every(f => TEST_FILE.test(f));
+};
+
+function ghRun(args, root) {
+  const r = spawnSync(process.env.BACO_GH || 'gh', args, { cwd: root, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.error) return { ok: false, error: r.error.message, stdout: '' };
+  if (r.status !== 0) return { ok: false, error: String(r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status}`, stdout: r.stdout ?? '' };
+  return { ok: true, stdout: r.stdout ?? '' };
+}
+
+function upsertTableRow(md, field, value) {
+  const rowRe = new RegExp(`^\\|\\s*${field}\\s*\\|.*$`, 'im');
+  if (rowRe.test(md)) return md.replace(rowRe, `| ${field} | ${value} |`);
+  return md.replace(/^(\|\s*Branch\s*\|.*)$/m, `$1\n| ${field} | ${value} |`);
+}
+
+function createGroupIssue(ent, group, members, parentUrl, root) {
+  const existingUrl = members.map(m => taskIssues(m.body)[0]).find(Boolean);
+  if (existingUrl) return { url: existingUrl, created: false };
+  const lead = members[0];
+  const heading = headings(lead.body).find(h => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() || group.ids.join(', ');
+  const title = `${ent} ${group.ids[0]} | ${heading}`.slice(0, 200);
+  const body = [
+    `Ajuste de revisão da ${ent}: ${group.ids.join(', ')}.`,
+    parentUrl ? `Issue mãe: ${parentUrl}` : '',
+    '',
+    ...group.files.map(f => `- \`${f}\``),
+  ].filter(Boolean).join('\n');
+  const created = ghRun(['issue', 'create', '--title', title, '--body', body], root);
+  if (!created.ok) return { error: created.error };
+  const url = /https:\/\/github\.com\/[^\s]+\/issues\/\d+/.exec(created.stdout)?.[0] ?? null;
+  if (!url) return { error: 'URL da issue não retornada pelo gh' };
+  const pMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/.exec(parentUrl ?? '');
+  const cMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/.exec(url);
+  if (pMatch && cMatch && pMatch[1] === cMatch[1] && pMatch[2] === cMatch[2]) {
+    const idRes = ghRun(['api', `repos/${cMatch[1]}/${cMatch[2]}/issues/${cMatch[3]}`, '--jq', '.id'], root);
+    if (idRes.ok && /^\d+$/.test(idRes.stdout.trim())) {
+      ghRun(['api', `repos/${pMatch[1]}/${pMatch[2]}/issues/${pMatch[3]}/sub_issues`, '-X', 'POST', '-F', `sub_issue_id=${idRes.stdout.trim()}`], root);
+    }
+  }
+  return { url, created: true };
+}
 
 function existing(dir, id) {
   const task = readFindingTask(dir, id);
@@ -48,7 +95,8 @@ function groupTasks(tasks, ent, dir) {
     const members = tasks.filter(task => group.has(task.id));
     const ids = members.map(task => task.id);
     const name = ent + '-' + ids[0];
-    return { ids, class: members.some(x => x.risk) ? 'arriscada' : members.every(x => x.mechanical) ? 'mecânica' : 'padrão',
+    return { ids, kind: isTestOnlyGroup(members) ? 'test-only' : 'product',
+      class: members.some(x => x.risk) ? 'arriscada' : members.every(x => x.mechanical) ? 'mecânica' : 'padrão',
       branch: 'baco/' + name, worktree: '.worktrees/' + name, files: ids.map(id => join(dir, id + '.md')) };
   });
 }
@@ -57,6 +105,7 @@ export async function run(args, ctx) {
   const [ent] = args._;
   const reports = [].concat(args.flags.final ?? []);
   const apply = args.flags.apply === true;
+  const noGithub = args.flags['no-github'] === true;
   if (args._.length !== 1 || !ENT_ID.test(ent) || reports.some(p => typeof p !== 'string' || !p) ||
       (args.flags.apply !== undefined && !apply)) return failure(64, 'cli.usage', { usage });
   const { root, config } = ctx;
@@ -87,7 +136,7 @@ export async function run(args, ctx) {
 
   const pending = [], duplicates = [], created = [];
   const writes = new Map();
-  let next = Number(nextNumber(dir, 'INT'));
+  let next = Number(nextFindingNumber(delivery, 'INT', ent, root));
   const context = reports.length ? leanContext(ctx, delivery) : null;
   for (const [i, path] of reports.entries()) {
     const match = /revisao-final-(\d+)(-(?:back|front)-end)?\.md$/i.exec(basename(path));
@@ -140,7 +189,7 @@ export async function run(args, ctx) {
       if (body !== task.body) writes.set(task.id, body);
     }
   }
-  const data = { groups, pending, duplicates, created, applied: false };
+  const data = { groups, pending, duplicates, created, applied: false, issues: [], githubWarnings: [] };
   if (apply) {
     if (!onDelivery(ctx, ent) || checkout[0]?.path !== root) return failure(65, 'work.checkout', { ent });
     const add = [];
@@ -151,6 +200,32 @@ export async function run(args, ctx) {
       if (wt?.path === path && existsSync(path)) continue;
       if (wt || existsSync(path) || branches.has(g.branch)) return unsafe(path);
       add.push(g);
+    }
+    const useGithub = !noGithub && Array.isArray(config.tracker) && config.tracker.includes('github');
+    const progPath = join(delivery, 'progresso.md');
+    const parentUrl = useGithub && existsSync(progPath) ? parentIssue(readText(progPath)) : null;
+    for (const g of groups) {
+      const members = open.filter(x => g.ids.includes(x.id));
+      if (g.kind === 'test-only') {
+        for (const task of members) {
+          const cur = writes.get(task.id) ?? task.body;
+          const nextBody = upsertTableRow(cur, 'Quadro', 'fora (só teste)');
+          if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
+        }
+      } else if (useGithub && parentUrl) {
+        const res = createGroupIssue(ent, g, members, parentUrl, root);
+        if (res.url) {
+          g.issue = res.url;
+          if (res.created) data.issues.push({ group: g.ids[0], ids: g.ids, url: res.url });
+          for (const task of members) {
+            const cur = writes.get(task.id) ?? task.body;
+            const nextBody = upsertTableRow(cur, 'Issue', res.url);
+            if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
+          }
+        } else if (res.error) {
+          data.githubWarnings.push(`${g.ids[0]}: ${res.error}`);
+        }
+      }
     }
     if (writes.size) mkdirSync(dir, { recursive: true });
     for (const [id, body] of writes) writeFileSync(join(dir, id + '.md'), body, { flag: created.includes(id) ? 'wx' : 'w' });

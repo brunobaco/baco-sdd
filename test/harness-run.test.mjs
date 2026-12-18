@@ -906,6 +906,37 @@ test('harness-run wait: a call that wrote its answer verifies the account; a fai
   assert.doesNotMatch(readFileSync(join(dir, '.baco', 'logs', 'contas-estado.json'), 'utf8'), /Leia|prompt/);
 });
 
+test('harness-run audit recovers session ids from lost/failed runs so they can be concluded', async (t) => {
+  const dir = await makeRepo({ '.gitignore': '.baco/logs/\n', '.baco/config.yaml': '' }, t);
+  const runDir = join(dir, '.baco', 'logs', 'harness-run');
+  const id = '20261218T010000-pr-reviewer-abc123';
+  mkdirSync(join(runDir, id), { recursive: true });
+  const log = join(runDir, id, '1.log');
+  writeFileSync(log, 'OpenAI Codex\nsession id: 11111111-2222-3333-4444-555555555555\nkilled\n');
+  writeFileSync(join(runDir, `${id}.json`), JSON.stringify({
+    id, ent: 'ENT-017', harness: 'codex', tool: 'codex', agent: 'pr-reviewer',
+    status: 'done', outcome: 'failed', lost: true, log, raw: join(runDir, id, '1.out'),
+  }));
+  const envPrev = process.env.BACO_RATOEIRA;
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    let out = '', err = '';
+    const code = await main(['harness-run', 'audit', '--ent', 'ENT-017', '--de', 'u@example.test', '--json', '--cwd', dir], {
+      stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+    });
+    assert.equal(code, 0, err);
+    const data = JSON.parse(out);
+    assert.equal(data.total, 1);
+    assert.equal(data.lost, 1);
+    assert.equal(data.failed, 1);
+    assert.equal(data.conclude.length, 1);
+    assert.match(data.conclude[0], /codex%3A11111111-2222-3333-4444-555555555555/);
+  } finally {
+    if (envPrev === undefined) delete process.env.BACO_RATOEIRA;
+    else process.env.BACO_RATOEIRA = envPrev;
+  }
+});
+
 // The references send the conductor through harness-run on every host, conclude in batch, and keep
 // the commands by hand as the fallback.
 test('references: harness-run is the default way, per host, with batch concluding and the sandbox exception', () => {

@@ -15,7 +15,7 @@ export const COMMANDS = [
   'acceptance-report', 'cost', 'qa-evidence', 'waive-review', 'run-tests', 'queue-status', 'board',
   'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled', 'account', 'worktree-remove',
   'progress', 'harness-run', 'ci-wait',
-  'verify-guards', 'task-close', 'fix-wave', 'review-round',
+  'verify-guards', 'task-close', 'fix-wave', 'review-round', 'publish-tasks', 'reconcile-close',
 ];
 
 // Commands that only a person may run; the execution rules ask before each one.

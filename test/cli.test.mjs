@@ -59,8 +59,8 @@ test('human-gated commands must come first, so the ask rules always match', asyn
 test('--help lists every command with its summary and exits 0', async () => {
   const { io, out } = capture();
   assert.equal(await main(['--help'], io), 0);
-  assert.equal(COMMANDS.length, 32);
-  for (const command of ['task-close', 'fix-wave', 'review-round']) assert.ok(COMMANDS.includes(command));
+  assert.equal(COMMANDS.length, 34);
+  for (const command of ['task-close', 'fix-wave', 'review-round', 'publish-tasks', 'reconcile-close']) assert.ok(COMMANDS.includes(command));
   assert.ok(COMMANDS.includes('verify-guards'));
   assert.ok(COMMANDS.includes('ci-wait'));
   assert.ok(COMMANDS.includes('progress'));
