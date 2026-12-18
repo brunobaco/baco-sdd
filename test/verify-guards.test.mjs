@@ -59,6 +59,8 @@ test('verify-guards: every fixed case ends as expected, in the three hosts, and 
   for (const host of ['claude', 'codex', 'antigravity']) {
     assert.equal(find(host, 'chained_ai').result, 'refused', host);
     assert.equal(find(host, 'alone_ai').result, 'allowed', host);
+    assert.equal(find(host, 'chained_push').result, 'refused', host);
+    assert.equal(find(host, 'alone_push').result, 'allowed', host);
     assert.equal(find(host, 'harmless').result, 'allowed', host);
     assert.equal(find(host, 'edit_protected').result, 'refused', host);
     assert.equal(find(host, 'edit_feature').result, 'allowed', host);

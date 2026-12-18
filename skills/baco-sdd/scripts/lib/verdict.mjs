@@ -39,7 +39,7 @@ function unbracketedSeverity(line) {
 // item of `review.focus.always`. Anything else inside is kept as `{ invalid }` (mode enxuto then keeps
 // the finding on record, never as a fix).
 const CITE_PREFIX = /^\[cita\s*:/i;
-function parseCite(inner) {
+export function parseCite(inner) {
   const text = inner.trim();
   const focus = /^foco\s*:\s*(.+)$/i.exec(text);
   if (focus) return { focus: focus[1].trim() };
@@ -267,7 +267,9 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
       seen.add(c.id);
       if (c.resolved) continue;
       const original = expected.get(c.id);
-      if (original.severity === 'crítico') fixes.push({ check: { ...c, severity: 'crítico', original } });
+      const parsedCite = typeof original.cite === 'string' && original.cite.trim() ? parseCite(original.cite) : original.cite;
+      const mandatory = original.severity === 'crítico' || (original.severity === 'importante' && citationProblem(parsedCite, { criteria, focus }) === null);
+      if (mandatory) fixes.push({ check: { ...c, severity: original.severity, ...(parsedCite ? { cite: parsedCite } : {}), original } });
       else residuals.push({ ref: c.id, severity: original.severity, location: c.location, text: c.text });
     }
     const missing = conference.map((c) => c.id).filter((id) => !seen.has(id));

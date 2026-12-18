@@ -393,6 +393,35 @@ test('the skill documents the rotation where the conductor reads it', () => {
   for (const p of ['### account', '`--account <id>`', 'accountSpent', 'accountPick', '`.baco/logs/contas.json`']) assert.ok(readme.includes(p), `README: "${p}" missing`);
 });
 
+test('account list without --model shows model family scope for spent marks instead of hiding it', async (t) => {
+  const home = fakeHome(t);
+  const root = await ignoredRepo(t);
+  const until = new Date(Date.now() + 3600 * 1000).toISOString();
+  markSpent(root, { harness: 'antigravity', account: 'bbb', model: 'claude-opus-5-5', until });
+  const prevHome = process.env.BACO_HOME;
+  const prevRat = process.env.BACO_RATOEIRA;
+  process.env.BACO_HOME = home;
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    let out = '', err = '';
+    const code = await main(['account', 'list', 'antigravity', '--cwd', root], {
+      stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+    });
+    assert.equal(code, 0, err);
+    assert.match(out, /bbb.*sem cota por família \(claude até/i);
+    // Querying with --model gemini-4-neon still sees bbb as free for Gemini.
+    let outGem = '';
+    const codeGem = await main(['account', 'list', 'antigravity', '--model', 'gemini-4-neon', '--cwd', root], {
+      stdout: { write: (s) => { outGem += s; } }, stderr: { write: () => {} },
+    });
+    assert.equal(codeGem, 0);
+    assert.match(outGem, /bbb.*sem registro de impedimento/i);
+  } finally {
+    if (prevHome === undefined) delete process.env.BACO_HOME; else process.env.BACO_HOME = prevHome;
+    if (prevRat === undefined) delete process.env.BACO_RATOEIRA; else process.env.BACO_RATOEIRA = prevRat;
+  }
+});
+
 test('the new account files carry no machine paths', () => {
   for (const rel of ['../skills/baco-sdd/scripts/lib/accounts.mjs', '../skills/baco-sdd/scripts/commands/account.mjs']) {
     const text = readFileSync(new URL(rel, import.meta.url), 'utf8');

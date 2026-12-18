@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fold, headings, readText, tables } from './markdown.mjs';
 import { expandRefs } from './ids.mjs';
 import { readSpec, parseSpecText } from './spec.mjs';
@@ -368,4 +369,32 @@ export function readVerdict(path) {
 export function nextNumber(dir, prefix) {
   const files = numberedFiles(dir, prefix);
   return String((files.length ? files[files.length - 1].num : 0) + 1).padStart(2, '0');
+}
+
+// Strictly monotonic 2-digit finding number across tarefas/, relatorios/, revisao/ and git history
+// for `<entId>` so an ID like FIX-01 or INT-01 is never reused across phases of the same delivery.
+export function nextFindingNumber(deliveryPath, prefix, entId = null, root = null) {
+  let max = 0;
+  const re = new RegExp(`^${escapeRe(prefix)}-(\\d{2,})(?:\\.md|-.*\\.md)$`);
+  for (const sub of ['tarefas', 'relatorios', 'revisao']) {
+    let names = [];
+    try { names = readdirSync(join(deliveryPath, sub)); } catch { continue; }
+    for (const name of names) {
+      const m = re.exec(name);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+  }
+  if (entId && root) {
+    const branchRe = new RegExp(`baco/${escapeRe(entId)}-${escapeRe(prefix)}-(\\d{2,})\\b`, 'g');
+    const r = spawnSync('git', ['branch', '--list', `baco/${entId}-${prefix}-*`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    if (r.status === 0 && r.stdout) {
+      for (const m of r.stdout.matchAll(branchRe)) max = Math.max(max, Number(m[1]));
+    }
+    const log = spawnSync('git', ['log', '--format=%s', '-n', '200'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    if (log.status === 0 && log.stdout) {
+      const msgRe = new RegExp(`(?:baco/${escapeRe(entId)}-|\\b${escapeRe(entId)}[:\\s(]+|\\bmerge\\(${escapeRe(entId)}\\):\\s*)${escapeRe(prefix)}-(\\d{2,})\\b`, 'gi');
+      for (const m of log.stdout.matchAll(msgRe)) max = Math.max(max, Number(m[1]));
+    }
+  }
+  return String(max + 1).padStart(2, '0');
 }

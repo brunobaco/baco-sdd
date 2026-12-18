@@ -206,9 +206,9 @@ test('enxuto conferência: the request lists the findings to check; each one nee
   for (const re of [/FIX-01 \(crítico\)/, /FIX-02 \(importante\)/, /INT-01 \(importante\)/, /\[não resolvido\]/, /## Fora do escopo/]) assert.match(request, re);
   // Missing the answer for INT-01: the format is refused and nothing is written.
   const partial = [
-    'VEREDITO: ajustes', SCOPE.trim(), '## Conferência',
+    'VEREDITO: aprovado', SCOPE.trim(), '## Conferência',
     '- [resolvido] FIX-01 src/a.js:1 - o filtro por conta está no servidor e o teste novo prova',
-    '- [não resolvido] FIX-02 src/a.js:2 - a lista ainda não mostra o item novo',
+    '- [resolvido] FIX-02 src/a.js:2 - a lista mostra o item novo',
     '## Achados',
     '## Fora do escopo',
     '- o nome da função poderia ser mais claro',
@@ -219,14 +219,47 @@ test('enxuto conferência: the request lists the findings to check; each one nee
   assert.equal(bad.code, 1);
   assert.match(bad.out.stdout, /INT-01/);
   assert.ok(!existsSync(join(dir, ENT, 'revisao/veredito-02.md')));
-  writeFileSync(r2.answer, partial.replace('## Achados', '- [resolvido] INT-01 src/a.js:9 - o botão aparece\n## Achados'));
+  // An unresolved uncited importante (INT-01) becomes a residual and does not open a second wave.
+  writeFileSync(r2.answer, partial.replace('VEREDITO: aprovado', 'VEREDITO: ajustes').replace('## Achados', '- [não resolvido] INT-01 src/a.js:9 - o botão ainda oscila\n## Achados'));
   const r = await importPr(dir);
   assert.equal(r.code, 0, r.out.stdout + r.out.stderr);
   assert.equal(r.data.verdict, 'aprovado');
   assert.equal(r.data.reviewerVerdict, 'ajustes');
   assert.deepEqual(r.data.fixes, []);
-  assert.deepEqual(r.data.residuals.map((x) => x.ref), ['FIX-02']);
+  assert.deepEqual(r.data.residuals.map((x) => x.ref), ['INT-01']);
   assert.deepEqual(r.data.outOfScope, ['o nome da função poderia ser mais claro']);
+});
+
+test('enxuto conferência: an unresolved importante citing a delivery CA or always-focus item never auto-approves', async (t) => {
+  const dir = await leanRepo(t);
+  const r1 = await prRound(dir);
+  writeFileSync(r1.answer, [
+    'VEREDITO: ajustes', SCOPE.trim(), '## Achados',
+    '- [importante] [impacto: promessa] [cita: CA-002] src/a.js:2 - a coisa não aparece na lista',
+    '',
+  ].join('\n'));
+  assert.equal((await importPr(dir)).code, 0);
+  commit(dir, { 'src/a.js': 'try 1\n' }, 'fix 1');
+  const r2 = await prRound(dir);
+  writeFileSync(r2.answer, `VEREDITO: ajustes\n${SCOPE}## Conferência\n- [não resolvido] FIX-01 src/a.js:2 - continua sem provar CA-002\n## Achados\n`);
+  const second = await importPr(dir);
+  assert.equal(second.code, 0, second.out.stdout + second.out.stderr);
+  assert.equal(second.data.verdict, 'ajustes');
+  assert.deepEqual(second.data.fixes, ['FIX-02.md']);
+  assert.deepEqual(second.data.residuals, []);
+  const fix2 = read(join(dir, ENT, 'tarefas/FIX-02.md'));
+  assert.match(fix2, /- \*\*Gravidade:\*\* importante\n/);
+  assert.match(fix2, /- \*\*Cita:\*\* CA-002\n/);
+});
+
+test('monotonic finding IDs: FIX numbering never reuses numbers seen in relatorios/, revisao/ or git commits', async (t) => {
+  const dir = await leanRepo(t);
+  commit(dir, { [`${ENT}/relatorios/FIX-01.md`]: '# FIX-01\n', [`${ENT}/revisao/FIX-02-revisao-01.md`]: 'Veredito: aprovado\n' }, 'earlier fixes');
+  const r1 = await prRound(dir);
+  writeFileSync(r1.answer, `VEREDITO: ajustes\n${SCOPE}## Achados\n- [crítico] [impacto: risco] src/a.js:1 - falha grave\n`);
+  const r = await importPr(dir);
+  assert.equal(r.code, 0, r.out.stdout + r.out.stderr);
+  assert.deepEqual(r.data.fixes, ['FIX-03.md']);
 });
 
 test('enxuto conferência: an open crítico opens a second wave; still open past the limit asks the person (exit 3)', async (t) => {

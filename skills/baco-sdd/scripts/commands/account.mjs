@@ -1,5 +1,5 @@
 import { t } from '../lib/messages.mjs';
-import { countersOf, discoverAccounts, markSpent, pickAccount, readAccountState, spentFor, spentEnds, verifiedFor, modelOption } from '../lib/accounts.mjs';
+import { countersOf, discoverAccounts, markSpent, pickAccount, readAccountState, spentByFamily, spentFor, spentEnds, verifiedFor, modelOption } from '../lib/accounts.mjs';
 import { checkAccounts } from '../lib/quotacheck.mjs';
 import { formatLocal, personZone } from '../lib/events.mjs';
 import { BINARIES, findBinary } from './harness-run.mjs';
@@ -22,14 +22,17 @@ function notes(found) {
 // `sem login`, `sem cota` (until the mark ends), `verificada` (a check of the last 30 minutes for the
 // model, or for any model without `--model`) or `sem registro` (no mark and no recent check: it says
 // nothing about the real quota).
-function list(found, spent, lang, { state, harness, model, now, zone }) {
+function list(found, spent, lang, { state, harness, model, now, zone, byFamily = null }) {
   const accounts = found.accounts.map((a) => {
     const mark = spent[a.id];
+    const famInfo = !model && byFamily ? byFamily[a.id] : null;
+    const scopedOnly = Boolean(famInfo && !famInfo.login && !famInfo.unscoped && famInfo.families.length > 0);
     const check = verifiedFor(state, { harness, id: a.id, model, now });
     const status = !a.login || mark?.login ? 'sem login' : mark ? 'sem cota' : check ? 'verificada' : 'sem registro';
     const counters = countersOf(state, harness, a.id);
     return {
       id: a.id, default: a.default, state: status, until: mark ? iso(spentEnds(mark)) : null, folder: a.folder,
+      ...(scopedOnly ? { families: famInfo.families } : {}),
       verifiedAt: status === 'verificada' ? check.at : null, verifiedModel: status === 'verificada' ? check.model : null,
       remaining: status === 'verificada' ? check.remaining : null, ...counters,
     };
@@ -41,7 +44,12 @@ function list(found, spent, lang, { state, harness, model, now, zone }) {
       const at = formatLocal(new Date(a.verifiedAt), zone);
       Object.assign(params, { time: `${at.stamp.slice(11)} (${at.offset})`, model: a.verifiedModel ?? t(lang, 'account.any_model') });
     }
-    const key = { 'sem registro': 'account.item_free', 'sem login': 'account.item_no_login', verificada: 'account.item_verified', 'sem cota': 'account.item_spent' }[a.state];
+    let key = { 'sem registro': 'account.item_free', 'sem login': 'account.item_no_login', verificada: 'account.item_verified', 'sem cota': 'account.item_spent' }[a.state];
+    if (a.state === 'sem cota' && Array.isArray(a.families) && a.families.length) {
+      const word = lang === 'en' ? 'until' : 'até';
+      params.families = a.families.map((f) => `${f.family} ${word} ${formatLocal(new Date(f.until), zone).text}`).join('; ');
+      key = 'account.item_spent_families';
+    }
     messages.push({ key, params });
     if (a.failed) messages.push({ key: 'account.item_lost', params: { id: a.id, failed: a.failed, attempts: a.attempts, minutes: Math.round(a.lostSeconds / 60) } });
   }
@@ -68,7 +76,10 @@ export async function run(args, ctx) {
   if (sub === 'list') {
     if (account !== undefined) return usageError();
     const found = discoverAccounts({ config: ctx.config, harness, root: ctx.root, env });
-    return list(found, spentFor(ctx.root, { harness, model, now }), ctx.lang, { state: readAccountState(ctx.root), harness, model, now, zone: personZone(ctx.root) });
+    return list(found, spentFor(ctx.root, { harness, model, now }), ctx.lang, {
+      state: readAccountState(ctx.root), harness, model, now, zone: personZone(ctx.root),
+      byFamily: model ? null : spentByFamily(ctx.root, { harness, now }),
+    });
   }
 
   if (sub === 'check') {

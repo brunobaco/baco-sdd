@@ -32,6 +32,9 @@ const LEAD = String.raw`(?:^|(?<=[\s\x60'"(;|&=]))`;
 const SED = new RegExp(String.raw`${LEAD}sed\s+(?=[-'"\d]|s[^\w\s])[^\s\x60]+(?:\s+[^\s\x60]+)?`, 'g');
 const NPX = new RegExp(String.raw`${LEAD}npx(?=[\s\x60'"]|$)(?:\s+([^\s\x60]+))?`, 'g');
 const NPX_OK = new Set(['--no', '--no-install']);
+// A read-only call must never be instructed to write or save a report/file on disk.
+const READER_WRITE = /\b(?:grave|grava|salve|salva|escreva|write|save)\b[^.\n]{0,45}\b(?:em|no|na|para|to|into)\s+[\x60'"]?(?:docs\/|\.baco\/|[^\s\x60'"]+\.(?:md|json|txt|ya?ml|ts|js|mjs))\b/gi;
+const NEGATED_WRITE = /\b(?:n[aã]o|sem|nunca|jamais|do\s+not|don't|never)\s+(?:tente\s+)?$/i;
 // A path: from the home folder (`~/`), going up (`../`), or absolute with at least two parts (`/a/b`),
 // so a command name such as `/baco-executar` and a URL (`https://...`) are not paths.
 const CH = String.raw`[^\s\x60'"()<>|;,]`;
@@ -65,6 +68,13 @@ export function promptProblems(prompt, { mode, folder, home = null, allow = [] }
     else continue;
     if (p && (allowed.has(p) || insideAny(p, roots))) continue;
     out.push({ index: m.index, key: 'hrun.prompt_outside', params: { found, folder: base } });
+  }
+  if (mode === 'reader') {
+    for (const m of prompt.matchAll(READER_WRITE)) {
+      const before = prompt.slice(Math.max(0, m.index - 24), m.index);
+      if (NEGATED_WRITE.test(before)) continue;
+      out.push({ index: m.index, key: 'hrun.prompt_reader_write', params: { found: m[0].trim() } });
+    }
   }
   return out.sort((a, b) => a.index - b.index);
 }

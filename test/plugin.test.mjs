@@ -30,7 +30,7 @@ const AGENTS = {
   'ci-triage': { role: 'ci-triage.md', model: 'sonnet', effort: 'medium', set: 'report' },
   'acceptance-validator': { role: 'acceptance-validator.md', model: 'sonnet', effort: 'medium', set: 'report' },
   writer: { role: 'writer.md', model: 'haiku', effort: 'low', set: 'edit' },
-  reconciler: { role: 'reconciler.md', model: 'opus', effort: 'medium', set: 'edit' },
+  reconciler: { role: 'reconciler.md', model: 'sonnet', effort: 'high', set: 'edit' },
   locator: { role: 'locator.md', model: 'haiku', effort: 'low', set: 'read' },
   'pr-reviewer': { role: 'pr-reviewer.md', model: 'opus', effort: 'high', set: 'report' },
 };

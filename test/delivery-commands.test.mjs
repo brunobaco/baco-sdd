@@ -372,3 +372,39 @@ test('review-round selects the conference level from the planned harness and res
   write(root, int, read(root, int) + '- **Cita:** foco: login\n');
   assert.match((await round('--check', 'INT-01')).data.calls[0], /--model modelo-b /);
 });
+
+test('task-close uses tests.affected instead of full layer when tests_quick is absent, skips tempo, and merges a batch once', async t => {
+  const cfg = [
+    'tests:',
+    '  unit: "echo FULL_UNIT_RAN >> .baco/logs/ran.txt && exit 9"',
+    '  tempo: "echo TEMPO_RAN >> .baco/logs/ran.txt && exit 9"',
+    '  e2e_web: "exit 8"',
+    '  affected:',
+    '    unit: "sh fx/aff.sh"',
+    'tests_quick:',
+    '  e2e_web: "exit 8"',
+    '',
+  ].join('\n');
+  const root = await project(t, cfg);
+  commit(root, {
+    'fx/aff.sh': 'mkdir -p "$BACO_JUNIT_DIR" .baco/logs; echo "AFFECTED:$*" >> .baco/logs/ran.txt; echo "<testsuite><testcase name=\\"ok\\"/></testsuite>" > "$BACO_JUNIT_DIR/u.xml"\n',
+  }, 'add affected runner');
+  for (const [id, file] of [['T-001', 'a.js'], ['T-002', 'b.js']]) {
+    const wt = join(root, '.worktrees', id);
+    git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-' + id, wt], root);
+    commit(wt, { [file]: id }, 'code ' + id);
+    const rep = rev + '/' + id + '-revisao-01.md';
+    write(wt, rep, approved);
+    const ts = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+    utimesSync(join(wt, rep), ts, ts);
+  }
+  const r = await cli(root, 'task-close', 'T-001', 'T-002', '--ent', 'ENT-001');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.data.tasks.length, 2);
+  assert.equal(r.data.runs.length, 1);
+  assert.equal(r.data.runs[0].layer, 'unit');
+  assert.equal(r.data.runs[0].affected, true);
+  const ran = read(root, '.baco/logs/ran.txt').trim();
+  assert.match(ran, /^AFFECTED:a\.js b\.js$/);
+  assert.doesNotMatch(ran, /FULL_UNIT_RAN|TEMPO_RAN/);
+});

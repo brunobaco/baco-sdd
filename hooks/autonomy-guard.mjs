@@ -237,6 +237,35 @@ export function findChainedHarness(command) {
   return harnessName;
 }
 
+const GIT_OPT_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
+function isGitPushSegment(segment) {
+  const p = programOf(segment);
+  if (!p || p.prog !== 'git') return false;
+  for (let i = 0; i < p.args.length; i++) {
+    const a = p.args[i];
+    if (GIT_OPT_WITH_VALUE.has(a)) { i++; continue; }
+    if (a.startsWith('-')) continue;
+    return a === 'push';
+  }
+  return false;
+}
+
+// `git push` must run alone (at most `cd <dir> && git push ...`), never chained with other commands
+// such as `&& gh pr create --base main`, which makes patterns like `Bash(git push*main*)` match
+// accidentally and stall an autonomous run on a human prompt.
+export function findChainedGitPush(command) {
+  if (!command || !/\bgit\b/.test(command) || !/\bpush\b/.test(command)) return false;
+  const { segments, operators } = splitShellSegments(command);
+  const pushIdx = [];
+  for (let i = 0; i < segments.length; i++) if (isGitPushSegment(segments[i])) pushIdx.push(i);
+  if (pushIdx.length === 0) return false;
+  if (pushIdx.length === 1 && segments.length === 1) return false;
+  if (pushIdx.length === 1 && pushIdx[0] === 1 && segments.length === 2 && operators[0] === '&&' && isSimpleCd(segments[0])) {
+    return false;
+  }
+  return true;
+}
+
 // True when a segment runs `baco harness-answer` or `baco harness-run wait` (the engine called as
 // `baco`, `node .../baco.mjs` or through a variable such as `$B`): the command word right after the
 // program word. Both print what to do next (the conversations to conclude, a spent account, a resume).
@@ -625,6 +654,8 @@ const stageStopReason = (run) => `BACO, etapa autônoma: a etapa ${run.id} está
 
 const chainedHarnessReason = (harness) => `BACO: toda chamada de outra ferramenta de IA (${harness}) deve rodar sozinha no comando, no máximo com "cd <pasta> &&" antes. Encadear com ";", "&&" depois da chamada, "||", "|", quebra de linha ou laço ("for"/"while") quebra a caixa do Claude Code e pode disparar uma regra permissions.ask (como "antigravity *--agent*") que trava o trabalho esperando confirmação humana. Separe o ${harness} e os demais comandos (como "baco harness-answer" e "baco cost add") em chamadas separadas.`;
 
+const chainedGitPushReason = 'BACO: "git push" deve rodar sozinho no comando (no máximo com "cd <pasta> &&" antes), sem "&&", ";", "||", "|", quebra de linha ou laço. Encadear "git push" com outro comando (como "gh pr create --base main" ou "git status") faz regras permissions.ask (como "git push*main*") casarem por acidente e travarem a execução autônoma esperando confirmação humana. Rode o "git push" numa chamada separada.';
+
 const handoffStatusNote = (run) => (run.handoffPending ? ' Além disso, a Situação na "## Retomada" ainda está "parado para conversa nova": atualize antes para "rodando" para manter os ganchos e o vigia ativos.' : '');
 
 const askRuleReason = (run, rule) => `BACO, execução autônoma (${run.id}): esta ação casa com a regra "${rule}" em permissions.ask e abriria um pedido de confirmação humana que travaria o trabalho sem ninguém olhando. Não mude a regra nem tente contornar. Se o casamento foi acidental (por exemplo comando encadeado ou flag extra), reescreva o comando para não casar com "${rule}". Se a ação realmente precisa da confirmação da pessoa, não a rode agora: registre em "## Esperando a pessoa" / "## Retomada" e siga com o que pode andar.${handoffStatusNote(run)}`;
@@ -681,6 +712,7 @@ export function decide(hook) {
         if (woken) return { pre: { deny: true, reason: wokenToolReason(woken.run) } };
       }
     }
+    if (findChainedGitPush(hook.command)) return { pre: { deny: true, reason: chainedGitPushReason } };
     return ALLOW;
   }
   if (hook.event === 'PreToolUse' && hook.host === 'claude' && CLAUDE_EDIT_TOOLS.has(hook.tool) && hook.filePath) {

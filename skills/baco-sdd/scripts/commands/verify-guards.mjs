@@ -72,6 +72,8 @@ function buildCases(s) {
     const flag = host === 'claude' ? [] : ['--host', host];
     add(host, 'chained_ai', autonomy, payload(host, 'shell', ai[0], s.project), 'refused', flag);
     add(host, 'alone_ai', autonomy, payload(host, 'shell', ai[1], s.project), 'allowed', flag);
+    add(host, 'chained_push', autonomy, payload(host, 'shell', 'git push -u origin baco/ENT-001 && gh pr create --base main', s.project), 'refused', flag);
+    add(host, 'alone_push', autonomy, payload(host, 'shell', 'git push -u origin baco/ENT-001', s.project), 'allowed', flag);
     add(host, 'harmless', autonomy, payload(host, 'shell', 'git status --short', s.project), 'allowed', flag);
   }
   // Subagent writes outside the project (Claude Code and Codex; Antigravity uses the task guard below).

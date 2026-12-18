@@ -864,3 +864,33 @@ test('antigravity, Ratoeira: another conversation\'s message is recognized with 
     assert.deepEqual(json(agy(agyStop(repo, CONDUCTOR, {}, t), tmp())), {}, text);
   }
 });
+
+test('chained git push is denied across all three hosts; standalone and cd && git push are allowed', async () => {
+  const repo = await repoWith('fim');
+  const bad = [
+    'git push -u origin baco/ENT-004 && gh pr create --base main --title "x"',
+    'git push origin baco/ENT-004; git status',
+    'git push origin baco/ENT-004 | cat',
+    'git status && git push origin baco/ENT-004',
+  ];
+  const good = [
+    'git push -u origin baco/ENT-004',
+    'cd .worktrees/T-001 && git push -u origin baco/ENT-004',
+    'git -C . push origin baco/ENT-004',
+    'git log --grep="git push && main" -n 1',
+  ];
+  for (const cmd of bad) {
+    assert.equal(json(run(bash(repo, cmd), tmp()))?.hookSpecificOutput?.permissionDecision, 'deny', `claude deny: ${cmd}`);
+    const codex = spawnSync(process.execPath, [HOOK, '--host', 'codex'], { input: JSON.stringify(bash(repo, cmd)), encoding: 'utf8', env: { ...process.env, TMPDIR: tmp(), HOME: tmp() } });
+    assert.equal(json(codex)?.hookSpecificOutput?.permissionDecision, 'deny', `codex deny: ${cmd}`);
+    const agyCmd = { hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, toolCall: { id: 'p1', name: 'run_command', args: { CommandLine: cmd } } };
+    assert.equal(json(runAgy(agyCmd, tmp())).decision, 'deny', `antigravity deny: ${cmd}`);
+  }
+  for (const cmd of good) {
+    assert.equal(run(bash(repo, cmd), tmp()).stdout, '', `claude allow: ${cmd}`);
+    const codex = spawnSync(process.execPath, [HOOK, '--host', 'codex'], { input: JSON.stringify(bash(repo, cmd)), encoding: 'utf8', env: { ...process.env, TMPDIR: tmp(), HOME: tmp() } });
+    assert.equal(codex.stdout, '', `codex allow: ${cmd}`);
+    const agyCmd = { hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, toolCall: { id: 'p2', name: 'run_command', args: { CommandLine: cmd } } };
+    assert.deepEqual(json(runAgy(agyCmd, tmp())), { decision: 'allow' }, `antigravity allow: ${cmd}`);
+  }
+});

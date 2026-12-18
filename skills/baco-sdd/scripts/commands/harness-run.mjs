@@ -63,6 +63,21 @@ export const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'],
 const RATOEIRA_AGENT = { antigravity: 'antigravity', codex: 'codex', 'claude-code': 'claude' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SESSION_LINE = /session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const AGY_SESSION = /"(?:conversationId|conversation_id|sessionId|session_id)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"|antigravity(?:%3A|:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+
+// Recover the tool's conversation UUID even when the run failed or died without an exit/envelope.
+function recoverConversation(st) {
+  if (st.tool === 'codex') return SESSION_LINE.exec(readText(st.log))?.[1] ?? st.conversation ?? null;
+  if (st.tool === 'claude-code') return st.sessionId ?? st.conversation ?? null;
+  if (st.tool === 'antigravity') {
+    if (st.conversation) return st.conversation;
+    for (const src of [st.raw, st.log]) {
+      const m = AGY_SESSION.exec(readText(src));
+      if (m) return m[1] || m[2];
+    }
+  }
+  return st.conversation ?? null;
+}
 // Messages of harness-answer that still make sense after `wait`; the others say to run a command
 // that `wait` already ran (account pick, resume, cost add, conclude one by one).
 const KEPT_NOTES = new Set(['answer.denied_warning', 'answer.ledger_not_ignored', 'account.ledger_not_ignored', 'account.ledger_failed']);
@@ -436,6 +451,7 @@ async function settle(st, ctx) {
     lost = true;
     outcome = 'failed';
     error = logTail(st) || null;
+    conversation = recoverConversation(st);
   } else if (st.tool === 'antigravity') {
     let r = null;
     try { r = readHarnessAnswer(ctx, { path: st.raw, out: st.answer, harness: st.harness, model: st.model, agent: st.agent, account: st.account }); } catch { r = null; }
@@ -444,9 +460,10 @@ async function settle(st, ctx) {
       outcome = 'failed';
       error = logTail(st) || exit.error || readText(st.raw).trim().slice(-300) || null;
       diagnostic = `${error ?? ''}\n${readText(st.raw).slice(-1000)}`;
+      conversation = recoverConversation(st);
     } else {
       outcome = r.data.outcome;
-      conversation = r.data.conversation;
+      conversation = r.data.conversation ?? recoverConversation(st);
       failure = r.data.failure;
       error = r.data.error ?? null;
       denied = r.data.denied ?? [];
@@ -463,8 +480,9 @@ async function settle(st, ctx) {
       error = logTail(st) || exit.error || answer.trim().slice(-300) || null;
       diagnostic = `${error ?? ''}\n${answer.slice(-1000)}`;
     }
-    conversation = st.tool === 'codex' ? (SESSION_LINE.exec(readText(st.log))?.[1] ?? null) : st.sessionId;
+    conversation = recoverConversation(st);
   }
+  if (conversation) st.conversation = conversation;
 
   // An Antigravity envelope already went through harness-answer. Only mark raw failures here.
   if (diagnostic) {
@@ -544,6 +562,7 @@ async function settle(st, ctx) {
   }
   st.status = 'done';
   st.outcome = outcome;
+  st.lost = lost;
   st.finishedAt = now.toISOString();
   writeState(st);
   const result = {
@@ -622,9 +641,56 @@ async function waitRuns(args, ctx) {
   return { code: running.length && (f.all || !finished.length) ? 2 : 0, data: { finished, running, events, conclude, concludeBatch }, messages };
 }
 
+// Final independent audit of all auxiliary sessions (including failed and lost ones).
+function auditRuns(args, ctx) {
+  const f = args.flags;
+  if (args._.length) return usageError();
+  if (f.ent !== undefined && (typeof f.ent !== 'string' || !ENT_ID.test(f.ent))) return usageError();
+  if (f.de !== undefined && typeof f.de !== 'string') return usageError();
+  const root = mainCheckout(ctx.root) ?? ctx.root;
+  const dir = join(root, RUN_DIR);
+  const env = ctx.env ?? process.env;
+  const local = inRatoeira(env);
+  const de = f.de ?? '';
+  const states = listStates(dir).filter((s) => !f.ent || s.ent === f.ent);
+  const recoveredLinks = [];
+  for (const st of states) {
+    const conv = recoverConversation(st);
+    if (conv && !st.conversation) {
+      st.conversation = conv;
+      writeState(st);
+    }
+    if (local && conv && (st.lost || st.outcome === 'failed' || st.outcome === 'empty')) {
+      const link = ratoeiraChat(RATOEIRA_AGENT[st.tool], conv);
+      if (link) recoveredLinks.push({ id: st.id, link });
+    }
+  }
+  const { conclude, concludeBatch } = local ? closeBatch(closeDir(dir), [], de) : { conclude: [], concludeBatch: null };
+  const linkSet = new Set(conclude);
+  const withDe = (link) => (de && !/[?&]de=/.test(link) ? `${link}&de=${encodeURIComponent(de)}` : link);
+  for (const { link } of recoveredLinks) linkSet.add(withDe(link));
+  const allConclude = [...linkSet];
+  const sessions = states.map((s) => ({
+    id: s.id, ent: s.ent ?? null, agent: s.agent, harness: s.harness, tool: s.tool,
+    status: s.status, outcome: s.outcome ?? null, lost: Boolean(s.lost), conversation: s.conversation ?? null,
+  }));
+  const failed = sessions.filter((s) => s.outcome === 'failed' || s.outcome === 'empty').length;
+  const lostCount = sessions.filter((s) => s.lost).length;
+  const running = sessions.filter((s) => s.status === 'running').length;
+  const messages = [];
+  if (allConclude.length) {
+    messages.push({ key: de ? 'hrun.conclude' : 'hrun.conclude_de', params: { batch: concludeBatch ?? 'audit', links: JSON.stringify(allConclude) } });
+    messages.push({ key: 'hrun.audit_pending', params: { total: sessions.length, failed, lost: lostCount, running, pending: allConclude.length } });
+  } else {
+    messages.push({ key: 'hrun.audit_clean', params: { total: sessions.length } });
+  }
+  return { code: 0, data: { total: sessions.length, failed, lost: lostCount, running, conclude: allConclude, concludeBatch, sessions }, messages };
+}
+
 export async function run(args, ctx) {
   const [sub, ...rest] = args._;
   if (sub === 'start') return start({ ...args, _: rest }, ctx);
   if (sub === 'wait') return waitRuns({ ...args, _: rest }, ctx);
+  if (sub === 'audit') return auditRuns({ ...args, _: rest }, ctx);
   return usageError();
 }

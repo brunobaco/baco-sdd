@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { computeDeliveryScope, deliveryDir, nextNumber, latestHandoff, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
+import { computeDeliveryScope, deliveryDir, nextNumber, nextFindingNumber, latestHandoff, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
 import { fold, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
 import { parseVerdict, hasScopeSection, requiresFix, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
@@ -100,7 +100,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
       if (!marker.conference && parsed.checks?.length) throw new VerdictError({ key: 'verdict.reason.check_unknown', params: { id: parsed.checks[0].id } });
       // A finding under check whose task lost its severity counts as `crítico`: never weaker than written.
       const conference = marker.conference
-        ? marker.checks.map((id) => { const task = readFindingTask(tasksDir, id); return { id, severity: task?.severity ?? 'crítico', location: task?.location ?? null, text: task?.text ?? id }; })
+        ? marker.checks.map((id) => { const task = readFindingTask(tasksDir, id); return { id, severity: task?.severity ?? 'crítico', location: task?.location ?? null, text: task?.text ?? id, cite: task?.cite ?? null }; })
         : null;
       outcome = leanOutcome(parsed, { ...leanContext(ctx, dir), conference });
       if (source !== 'agent') {
@@ -127,17 +127,17 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   writeFileSync(join(revDir, `veredito-${num}.md`), `${text.replace(/\s+$/, '')}\n\n<!-- baco:parsed ${JSON.stringify(footer).replace(/--/g, '-\\u002d')} -->\n`);
   const round = numberedFiles(revDir, 'veredito').length;
 
-  // One task per fix: a finding of this answer, or (conferência) a `crítico` still open after its fix.
+  // One task per fix: a finding of this answer, or (conferência) a `crítico` or cited `importante` still open.
   const toFix = outcome
     ? outcome.fixes.map((x) => (x.check
-      ? { severity: 'crítico', location: x.check.location ?? x.check.original.location, text: `${x.check.original.text} (na conferência: ${x.check.text})`, title: x.check.original.text, origin: `conferência de ${x.check.id}` }
+      ? { severity: x.check.severity, ...(x.check.cite ? { cite: x.check.cite } : {}), location: x.check.location ?? x.check.original.location, text: `${x.check.original.text} (na conferência: ${x.check.text})`, title: x.check.original.text, origin: `conferência de ${x.check.id}` }
       : { ...x.finding, origin: `achado ${x.index}` }))
     : parsed.findings.map((f, i) => (requiresFix(f) ? { ...f, origin: `achado ${i + 1}` } : null)).filter(Boolean);
   const fixes = [];
   const messages = [];
   for (const f of toFix) {
     mkdirSync(tasksDir, { recursive: true });
-    const n = nextNumber(tasksDir, 'FIX');
+    const n = nextFindingNumber(dir, 'FIX', entId, ctx.root);
     const name = `FIX-${n}`;
     writeFileSync(join(tasksDir, `${name}.md`), findingTaskText(entId, name, f, `veredito-${num}, ${f.origin}`, ctx.config));
     fixes.push(`${name}.md`);

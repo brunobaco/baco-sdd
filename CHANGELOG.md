@@ -1,5 +1,20 @@
 # Histórico de mudanças
 
+## 1.23.0 (2026-12-18)
+
+Análise de desempenho da primeira entrega real medida na 1.22.0 mostrou que o modo enxuto reduziu as rodadas externas, mas deixou gargalos operacionais no fechamento por tarefa, na conferência de revisão, na reconciliação e no encerramento de sessões auxiliares. Esta versão corrige esses pontos no motor, nos ganchos e no fluxo das fases 4, 5, 6, 7, 8 e 9, mantendo a compatibilidade com Claude Code, Antigravity e Codex.
+
+- `baco task-close` em lote (`baco task-close T-001 T-002 --ent ENT-NNN`): valida todas as tarefas antes de juntar qualquer uma, junta em sequência, remove as pastas e roda as camadas rápidas uma única vez sobre o diff combinado. Quando uma camada rápida não tem comando `tests_quick.<camada>` próprio mas tem `tests.affected.<camada>`, roda apenas os testes afetados (pulando quando não houve mudança de código e voltando à camada cheia em arquivo apagado ou `tests.full_paths`). Camadas de tempo e benchmark (`tempo`, `timing`, `perf`, `benchmark`, `load`) ficam fora das camadas rápidas.
+- `baco run-tests --affected`: desconta falhas da bateria já resolvidas por extensões anteriores, evitando reexecutar arquivos já verdes em extensões seguintes.
+- Correção da conferência no modo enxuto (`import-verdict` / `verdict.mjs`): um item `[não resolvido]` cujo achado original é `crítico` ou um `importante` que cita CA válido da entrega ou item de `review.focus.always` permanece em `fixes` e mantém `VEREDITO: ajustes`, sem se converter em `aprovado` automático.
+- Numeração monotônica de `FIX-NN` e `INT-NN`: o próximo número considera `tarefas/`, `relatorios/`, `revisao/`, branches locais e histórico recente de commits, impedindo reuso entre fases.
+- `baco fix-wave --apply` com GitHub: cria 1 issue real por grupo de ajuste de produto (vinculada à Issue mãe como sub-issue) e grava `| Issue | <url> |` nos arquivos do grupo, evitando cartões de rascunho (`DraftIssue`) no quadro. Grupos exclusivamente de teste recebem `| Quadro | fora (só teste) |` e ficam fora do quadro.
+- Comandos determinísticos novos: `baco publish-tasks ENT-NNN [--apply] [--no-github]` (gera `tarefas/T-NNN.md`, issues do GitHub, sub-issues e quadro a partir do `plano.md` aprovado) e `baco reconcile-close ENT-NNN [--apply]` (fecha catálogo com leitura de volta, validação de specs, custo, linha do tempo, quadro e auditoria de sessões).
+- Fluxo plano -> publicação -> construção sem segunda parada: a mensagem de aprovação do plano passa a mostrar a lista compacta de tarefas e a tabela resumida de IAs/modelos por papel; aprovando o plano (mesmo trocando quem faz qual papel), o fluxo publica as tarefas com `publish-tasks` e segue direto para a fase 6 quando `gates.task_batch` está desligado.
+- Validação do aceite antecipada na entrada da fase 7 (antes da revisão externa e da bateria completa), com distinção explícita entre prova `simulada` e `real em homologação` para integrações externas.
+- Reconciliação por delta na fase 9 (`reconciler` no nível médio e esforço alto, pulando reauditoria linha a linha de CAs já verdes e focando retorno de homologação, pendências, residuais e desvios de escopo).
+- Auditoria de sessões auxiliares e proteção de prompts e push: `baco harness-run audit` recupera IDs de conversa de chamadas que falharam ou caíram (`lost`) e devolve todos os links pendentes de encerramento; `harness-run start` recusa prompts de modo leitura (`reader`) que mandam gravar arquivos em disco (`hrun.prompt_reader_write`); `baco account list <harness>` sem `--model` mostra o escopo por família de modelo (`claude`, `gemini`) nas marcas de cota; gancho `autonomy-guard` bloqueia `git push` encadeado nos três hosts (Claude Code, Codex e Antigravity), coberto por novos casos fixos em `baco verify-guards`.
+
 ## 1.22.0 (2026-12-16)
 
 Numa entrega real medida, o condutor deu 2.777 respostas e leu 528 milhões de tokens, cerca de 190 mil por resposta, e a maior parte do tempo foi gasta em rodadas de revisão e correção em série. Esta versão encurta a revisão, tira do condutor as sequências mecânicas e mede melhor onde o tempo vai.

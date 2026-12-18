@@ -17,7 +17,7 @@ description: >-
   "aprovar spec", "gate". Do NOT use for generic coding with no spec intent,
   or to document a legacy system (planned for a future version).
 metadata:
-  version: "1.22.0"
+  version: "1.23.0"
 ---
 
 # BACO-SDD
@@ -119,7 +119,7 @@ Details live in [common-process.md](references/common-process.md) and [gates.md]
 - **Exit codes 2 and 3: stop and ask.** On 1, fix or report. Never retry with other flags, edit the config or change the target to get a 0.
 - **Never bypass the engine.** Do not re-implement its checks, edit what it writes (`aceite.md` tables, verdict footers) or skip a command a phase requires.
 - **Autonomous from phase 6.** After the plan is approved, execution runs on its own by default; details in [implementation.md](references/implementation.md) and [gates.md](references/gates.md).
-- **External tool calls alone.** Call another AI tool alone in its command (at most `cd <dir> &&`), never chained; nothing matches `ask` during an autonomous run ([ambientes.md](references/ambientes.md), 5).
+- **External tool calls alone.** Call another AI tool or `git push` alone in its command (at most `cd <dir> &&`), never chained; nothing matches `ask` during an autonomous run ([ambientes.md](references/ambientes.md), 5).
 - **Phase 2 runs on its own after discovery** up to `spec_approval`, with one message there ([spec-model.md](references/spec-model.md), "Autonomous stretch").
 - **Reviews.** A PR may be reviewed by an agent (prefer another harness), a person or both (`review.pr`). Import the agent’s file unchanged with `baco import-pr-verdict`. Import a human verdict verbatim after confirmation. Record any human waiver (`baco waive-review`) in the acceptance report. The internal independent review is never waived. `review.mode: enxuto` runs the final and PR reviews in parallel, one fix wave and a conferência of the fixes; an `importante` is fixed only when it cites a criterion or a `sempre olhar` item ([review.md](references/review.md), 2A).
 - **Edit tool only.** Change files only through the edit tool, never by shell redirection (`cat >>`, `sed -i`, heredoc) or file-writing scripts (`python`, `node -e`), even for many files. Every role that runs commands filters their output (`| tail`) or writes it only under `.baco/logs/`, never outside the project folder; in Claude Code the `baco` plugin denies a subagent's command that redirects outside the project. Run destructive-looking commands only through project scripts that carry their own guard.

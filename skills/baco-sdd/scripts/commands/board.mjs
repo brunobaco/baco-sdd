@@ -53,6 +53,19 @@ export function taskIssue(md) {
   return taskIssues(md)[0] ?? null;
 }
 
+// True when a correction task explicitly opts out of the board (e.g. test-only adjustments marked
+// `| Quadro | fora ... |`), so `baco board` does not create noisy DraftIssues for it.
+export function skipBoard(md) {
+  for (const tb of tables(md)) {
+    for (const r of tb.rows) {
+      const key = fold(clean(r.cells[0]));
+      const val = fold(clean(r.cells.slice(1).join(' ')));
+      if (key === 'quadro' && /^(fora|nao|off)\b/.test(val)) return true;
+    }
+  }
+  return false;
+}
+
 // `T-001 (#6)` for a task with several issues, so a message names the card; the task id otherwise.
 const issueLabel = (task, url, multi) => (multi ? `${task} (#${/\/issues\/(\d+)$/.exec(url)?.[1] ?? '?'})` : task);
 
@@ -582,8 +595,9 @@ export async function run(args, ctx) {
     const md = readText(path);
     const urls = taskIssues(md);
     if (urls.length) tasks.push({ id, urls });
-    else if (CORRECTION.test(id)) corrections.push({ id, path, title: headings(md).find((h) => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() });
-    else missing.push(id);
+    else if (CORRECTION.test(id)) {
+      if (!skipBoard(md)) corrections.push({ id, path, title: headings(md).find((h) => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() });
+    } else missing.push(id);
   }
   const progressPath = join(dir, 'progresso.md');
   const progressMd = existsSync(progressPath) ? readText(progressPath) : '';

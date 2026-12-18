@@ -247,6 +247,25 @@ export function spentFor(root, { harness, model, now }) {
   return spent;
 }
 
+// Per-account spent marks broken down by scope (`claude`, `gemini`, `openai`, `login`, or `*` for unscoped).
+export function spentByFamily(root, { harness, now }) {
+  const byId = Object.create(null);
+  for (const [key, accounts] of Object.entries(readSpent(root, now))) {
+    const [entry, scope] = key.split(':');
+    if (entry !== harness) continue;
+    const fam = scope || '*';
+    for (const [id, mark] of Object.entries(accounts)) {
+      const rec = byId[id] ??= { login: false, unscoped: null, families: [] };
+      const until = new Date(spentEnds(mark)).toISOString();
+      if (fam === 'login') rec.login = true;
+      else if (fam === '*') rec.unscoped = until;
+      else rec.families.push({ family: fam, until });
+    }
+  }
+  for (const rec of Object.values(byId)) rec.families.sort((a, b) => a.family.localeCompare(b.family));
+  return byId;
+}
+
 // Serialize the short read-modify-write sections across CLI processes. Refuse a persistent
 // lock instead of assuming that its owner has stopped and overwriting an in-flight update.
 function withLock(lock, fn) {
