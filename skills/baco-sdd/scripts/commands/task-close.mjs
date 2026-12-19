@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { currentBranch, diffQuiet, git, revParse, worktrees } from '../lib/git.mjs';
+import { currentBranch, diffQuiet, git, isAncestor, mergeBases, mergeTree, revParse, worktrees } from '../lib/git.mjs';
 import { deliveryDir, ENT_ID, numberedFiles } from '../lib/delivery.mjs';
 import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { affectedCommand, layerCommand, loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
@@ -36,6 +36,28 @@ function fastLayers(config) {
 
 const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 
+// True when the task's code at HEAD is still the code reviewed at `reviewed`. Bringing the delivery
+// branch into the task folder after the review (for browser tests, say) keeps the approval only when
+// HEAD's code is exactly a clean merge of the reviewed commit with the newest delivery commit HEAD
+// contains: the same result `task-close` would give by merging the reviewed commit into the delivery.
+// Any other change after the review fails, including a conflict resolved by hand (even one that kept
+// the task's side), a change slipped into the merge commit and a merge of another branch.
+function reviewedCodeIsCurrent(folder, reviewed, delivery, code, docs) {
+  if (!reviewed) return false;
+  const brought = mergeBases('HEAD', delivery, folder).filter(base => !isAncestor(base, reviewed, folder));
+  if (!brought.length) return diffQuiet(reviewed, 'HEAD', code, folder);
+  if (brought.length > 1) return false;
+  const merged = mergeTree(reviewed, brought[0], folder);
+  if (!merged || merged.conflicts.some(path => !path.startsWith(docs + '/'))) return false;
+  return diffQuiet(merged.tree, 'HEAD', code, folder);
+}
+
+// The newest commit of HEAD's first-parent line made before the uncommitted report was last written
+// (the commit the reviewer saw); a commit in the report's own second counts as later.
+function commitBefore(folder, seconds) {
+  return git(['rev-list', '--first-parent', '-1', '--before=@' + (seconds - 1), 'HEAD'], folder) || null;
+}
+
 function validateTask(task, ent, ctx, linked) {
   const { root } = ctx;
   const branch = 'baco/' + ent + '-' + task;
@@ -60,17 +82,13 @@ function validateTask(task, ent, ctx, linked) {
   ]);
   const changed = dirty.delete(report);
   if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
-  const code = ['.', ':(exclude)' + relative(folder, dir) + '/**'];
-  if (changed) {
-    const lastCode = git(['log', '-1', '--format=%ct', '--', ...code], folder);
-    if (Number(lastCode) >= Math.floor(statSync(join(folder, report)).mtimeMs / 1000)) {
-      return { error: failure(4, 'close.approval', { task, report }, data) };
-    }
-  } else {
-    const reviewed = git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
-    if (!reviewed || !diffQuiet(reviewed, 'HEAD', code, folder)) {
-      return { error: failure(4, 'close.approval', { task, report }, data) };
-    }
+  const docs = relative(folder, dir).split('\\').join('/');
+  const code = ['.', ':(exclude)' + docs + '/**'];
+  const reviewed = changed
+    ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
+    : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
+  if (!reviewedCodeIsCurrent(folder, reviewed, 'refs/heads/baco/' + ent, code, docs)) {
+    return { error: failure(4, 'close.approval', { task, report }, data) };
   }
   return { task, branch, folder, dir, report, changed, data };
 }

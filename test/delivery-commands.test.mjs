@@ -77,6 +77,15 @@ test('task-close refuses an uncommitted approval older than the task code before
   assert.equal((await close()).code, 0);
 });
 
+test('task-close accepts an approval whose only finding is a sugestão with a material impact label', async t => {
+  const { wt, close } = await task(t);
+  const time = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+  write(wt, report, approved + '## Achados\n- [sugestão] [impacto: risco] a.js:1 - o nome da função poderia ser mais claro\n');
+  utimesSync(join(wt, report), time, time);
+  const r = await close();
+  assert.equal(r.code, 0, r.err);
+});
+
 test('task-close refuses an uncommitted task file and does not touch the main checkout on another branch', async t => {
   const { root, wt, close } = await task(t);
   const tip = revParse('HEAD', wt);
@@ -114,6 +123,76 @@ test('task-close refuses stale approvals and a dirty main checkout, accepts a co
   assert.equal((await close()).code, 5);
   commit(root, {}, 'other task');
   assert.equal((await close()).code, 0);
+});
+
+// Runs fn with git commits dated `seconds` (work done in the task folder after its review was written).
+function dated(seconds, fn) {
+  const saved = { GIT_AUTHOR_DATE: process.env.GIT_AUTHOR_DATE, GIT_COMMITTER_DATE: process.env.GIT_COMMITTER_DATE };
+  process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = `@${seconds} +0000`;
+  try { return fn(); } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}
+const afterReview = wt => Number(git(['log', '-1', '--format=%ct'], wt)) + 60;
+const bring = (wt, s, ref = 'baco/ENT-001') => dated(s, () => git(['merge', '--no-ff', '--no-edit', ref], wt));
+
+test('task-close keeps an approval when the task folder only brought in the delivery branch after the review', async t => {
+  // Report not yet committed: two merges of the delivery branch, which moves on again before the close.
+  const first = await task(t);
+  const s = afterReview(first.wt);
+  commit(first.root, { 'b.js': 'from INT-01' }, 'INT-01');
+  bring(first.wt, s);
+  commit(first.root, { 'c.js': 'from INT-02' }, 'INT-02');
+  bring(first.wt, s + 1);
+  commit(first.root, { 'd.js': 'from T-002' }, 'T-002');
+  const r = await first.close();
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(['a.js', 'b.js', 'c.js', 'd.js'].map(f => read(first.root, f)), ['task', 'from INT-01', 'from INT-02', 'from T-002']);
+  // Report committed before the merge.
+  const second = await task(t);
+  commit(second.wt, {}, 'review');
+  commit(second.root, { 'b.js': 'from INT-01' }, 'INT-01');
+  bring(second.wt, afterReview(second.wt));
+  assert.equal((await second.close()).code, 0);
+});
+
+test('task-close refuses an approval when the task changed after the review, even inside a merge of the delivery branch', async t => {
+  // Own change, then the delivery branch (report committed).
+  const own = await task(t);
+  commit(own.wt, {}, 'review');
+  const s = afterReview(own.wt);
+  dated(s, () => commit(own.wt, { 'a.js': 'changed after the review' }, 'more'));
+  commit(own.root, { 'b.js': 'from INT-01' }, 'INT-01');
+  bring(own.wt, s + 1);
+  assert.equal((await own.close()).code, 4);
+  // A change slipped into the merge commit (report not committed).
+  const evil = await task(t);
+  commit(evil.root, { 'b.js': 'from INT-01' }, 'INT-01');
+  git(['merge', '--no-ff', '--no-commit', 'baco/ENT-001'], evil.wt);
+  write(evil.wt, 'a.js', 'changed in the merge');
+  dated(afterReview(evil.wt), () => git(['commit', '-q', '--no-edit', '-a'], evil.wt));
+  assert.equal((await evil.close()).code, 4);
+  // A conflict resolved by hand, even when it keeps the task's side.
+  const conflict = await task(t);
+  commit(conflict.root, { 'a.js': 'delivery' }, 'INT-01');
+  assert.throws(() => git(['merge', '--no-ff', '--no-edit', 'baco/ENT-001'], conflict.wt));
+  write(conflict.wt, 'a.js', 'task');
+  git(['add', 'a.js'], conflict.wt);
+  dated(afterReview(conflict.wt), () => git(['commit', '-q', '--no-edit'], conflict.wt));
+  assert.equal((await conflict.close()).code, 4);
+});
+
+test('task-close refuses an approval after a merge of another branch or a rebase on the delivery branch', async t => {
+  const other = await task(t);
+  git(['switch', '-q', '-c', 'side'], other.root);
+  commit(other.root, { 'b.js': 'not in the delivery' }, 'side');
+  git(['switch', '-q', 'baco/ENT-001'], other.root);
+  bring(other.wt, afterReview(other.wt), 'side');
+  assert.equal((await other.close()).code, 4);
+  const rebased = await task(t);
+  commit(rebased.root, { 'b.js': 'from INT-01' }, 'INT-01');
+  dated(afterReview(rebased.wt), () => git(['rebase', '-q', 'baco/ENT-001'], rebased.wt));
+  assert.equal((await rebased.close()).code, 4);
 });
 
 test('task-close aborts a conflict, keeping both branches and reporting files', async t => {
