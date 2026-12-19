@@ -700,6 +700,19 @@ Object.assign(messages.en, {
   'runtests.logs_not_ignored': '[baco] Warning: {path} holds the full test output and is not in .gitignore; add the line "{path}" to .gitignore.',
 });
 
+Object.assign(messages['pt-BR'], {
+  'zone.line': 'Horários em {zone}.',
+  'zone.line_process': 'Horários em {zone}, fuso do processo.',
+  'zone.line_utc': 'Horários em UTC: grave TZ em .baco/local.env.',
+  'zone.missing': 'Aviso: os horários saem em UTC porque falta TZ em .baco/local.env. Grave TZ=<zona IANA da pessoa> nesse arquivo (no Brasil, America/Sao_Paulo).',
+});
+Object.assign(messages.en, {
+  'zone.line': 'Times in {zone}.',
+  'zone.line_process': 'Times in {zone}, the process zone.',
+  'zone.line_utc': 'Times in UTC: write TZ in .baco/local.env.',
+  'zone.missing': 'Warning: times come out in UTC because TZ is missing from .baco/local.env. Write TZ=<the person\'s IANA zone> in that file (in Brazil, America/Sao_Paulo).',
+});
+
 export { messages };
 
 export function t(lang, key, params = {}) {

@@ -14,7 +14,7 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
-import { recordEvent } from '../lib/events.mjs';
+import { personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
@@ -550,7 +550,7 @@ async function settle(st, ctx) {
     // A call started before --note was required still gets a described row.
     const note = [st.note ?? `${st.agent} em ${st.harness}`, st.resumes ? `${st.resumes} retomada(s)` : null, outcome === 'written' ? null : outcome].filter(Boolean).join('; ');
     writeFileSync(st.costFile, appendCost(md, {
-      ent: st.ent, timestamp: formatTimestamp(now), phase: st.phase, agent: st.agent, model: st.model, effort: EFFORT[st.effort] ?? st.effort,
+      ent: st.ent, timestamp: formatTimestamp(now, personZone(ctx.root)), phase: st.phase, agent: st.agent, model: st.model, effort: EFFORT[st.effort] ?? st.effort,
       turns: st.usage.turns, tokens: st.usage.tokens, seconds: st.usage.seconds, note, harness: st.harness,
     }));
     costRecorded = true;

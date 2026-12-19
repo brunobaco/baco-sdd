@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { tables, fold } from '../lib/markdown.mjs';
-import { formatLocal, personZone, readEvents, wallTime } from '../lib/events.mjs';
+import { formatLocal, personZone, readEvents, wallTime, withZoneLine, zoneLine, zoneWarning } from '../lib/events.mjs';
 import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../lib/metrics.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, parentSessions, totals, TOOL_LEDGER } from '../lib/usage.mjs';
@@ -24,7 +24,7 @@ const NUMERIC = ['responses', 'input', 'cacheRead', 'cacheWrite', 'output', 'tot
 
 const esc = (v) => String(v).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
 const pad = (n) => String(n).padStart(2, '0');
-export const formatTimestamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const formatTimestamp = (d, zone = null) => formatLocal(d, zone).stamp;
 const num = (v) => (v === undefined || v === null || v === '' || v === DASH ? DASH : String(v));
 
 const ledgerHead = () => [`| ${HEADERS.join(' | ')} |`, `|${HEADERS.map(() => '---').join('|')}|`];
@@ -493,7 +493,7 @@ async function measure(args, ctx) {
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
   const window = sessions.length && time.since === null ? `${sessions.length} sessão(ões) escolhida(s)` : `${formatLocal(new Date(time.since), zone).stamp} a ${formatLocal(new Date(until), zone).stamp}`;
-  const messages = [...warnings, { key: 'cost.measure_title', params: { window } },
+  const messages = [...warnings, ...zoneWarning(ctx.root), { key: 'cost.measure_title', params: { window } },
     { key: 'cost.measure_sources', params: { conductor: result.sources.claude.conductorFiles, subagents: result.sources.claude.subagentFiles, codex: result.sources.codex.sessions } },
     {
       key: 'cost.measure_sources_more',
@@ -564,7 +564,7 @@ async function measure(args, ctx) {
     if (existsSync(file)) md = readFileSync(file, 'utf8');
     else if (dir) md = [`# Custo | ${ent}`, '', ...ledgerHead(), ''].join('\n');
     else { mkdirSync(join(file, '..'), { recursive: true }); md = '# Custo do projeto\n'; }
-    md = writeMeasured(md, { label, window, rows: result.rows });
+    md = withZoneLine(writeMeasured(md, { label, window, rows: result.rows }), zoneLine(ctx.root, 'pt-BR', new Date(until ?? Date.now())));
     md = writeStageTable(md, 'types', { label, rows: typeRows.file });
     md = writeStageTable(md, 'effective', {
       label, rows: result.effective.map((e) => [HARNESS_NAME[e.harness] ?? e.harness, e.who, e.model, e.effort ?? '-', e.planned.length ? e.planned.join(', ') : '-', t(ctx.lang, `cost.effective_status.${e.status}`), e.responses, e.total]),
@@ -596,6 +596,7 @@ function timelineCommand(args, ctx) {
   ];
   for (const g of timeline.gaps) messages.push({ key: 'cost.timeline_gap', params: { start: stamp(g.start), end: stamp(g.end), duration: formatDuration(g.end - g.start) } });
   if (file) messages.push({ key: 'cost.timeline_written', params: { file } });
+  messages.push(...zoneWarning(ctx.root));
   return { code: 0, data: { ent, timeline, written: file }, messages };
 }
 
@@ -666,7 +667,7 @@ export async function run(args, ctx) {
     const path = resolveFile(ctx, ent);
     const md = existsSync(path) ? readFileSync(path, 'utf8') : null;
     const now = ctx.now ? ctx.now() : new Date();
-    writeFileSync(path, appendCost(md, { ent, timestamp: formatTimestamp(now), ...v, ...n, note, harness }));
+    writeFileSync(path, withZoneLine(appendCost(md, { ent, timestamp: formatTimestamp(now, personZone(ctx.root)), ...v, ...n, note, harness }), zoneLine(ctx.root, 'pt-BR', now)));
     const created = md === null;
     return {
       code: 0, data: { ent, ...v, harness, ...n, ...(created ? { created: path } : {}) },
