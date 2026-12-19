@@ -77,6 +77,15 @@ test('task-close refuses an uncommitted approval older than the task code before
   assert.equal((await close()).code, 0);
 });
 
+test('task-close accepts an approval whose only finding is a sugestão with a material impact label', async t => {
+  const { wt, close } = await task(t);
+  const time = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+  write(wt, report, approved + '## Achados\n- [sugestão] [impacto: risco] a.js:1 - o nome da função poderia ser mais claro\n');
+  utimesSync(join(wt, report), time, time);
+  const r = await close();
+  assert.equal(r.code, 0, r.err);
+});
+
 test('task-close refuses an uncommitted task file and does not touch the main checkout on another branch', async t => {
   const { root, wt, close } = await task(t);
   const tip = revParse('HEAD', wt);
