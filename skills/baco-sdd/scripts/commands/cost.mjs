@@ -8,6 +8,7 @@ import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../li
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, parentSessions, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 import { TYPES } from '../lib/conductor-types.mjs';
+import { accountSources, readRoleCalls, uniqueDirs } from '../lib/rolecalls.mjs';
 import { compareEffective } from '../lib/effective.mjs';
 import { formatDuration, produceTimeline } from '../lib/timeline.mjs';
 import { t } from '../lib/messages.mjs';
@@ -432,16 +433,20 @@ async function measure(args, ctx) {
 
   const warnings = [];
   const roots = knownRoots(ctx.root, warnings);
+  // The role calls `baco harness-run` started (their state files live in the main checkout) name the
+  // role of the conversations they opened, and the account folders those calls used are read too.
+  const runs = readRoleCalls(mainCheckout(ctx.root) ?? ctx.root);
+  const accounts = accountSources(runs);
   const given = list(f['claude-dir']);
   for (const d of given) if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
-  const claudeDirs = given.length ? given : claudeProjectDirs(ctx.root, roots);
-  const codexDirs = [];
+  const claudeDirs = given.length ? given : uniqueDirs([...claudeProjectDirs(ctx.root, roots), ...accounts.claude]);
+  let codexDirs = [];
   if (f['no-codex'] !== true) {
     for (const d of new Set(list(f['codex-dir']))) {
       if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
       codexDirs.push(d);
     }
-    if (!codexDirs.length && existsSync(codexSessionsDir())) codexDirs.push(codexSessionsDir());
+    if (!codexDirs.length) codexDirs = uniqueDirs([...(existsSync(codexSessionsDir()) ? [codexSessionsDir()] : []), ...accounts.codex]);
   }
   let antigravityDir = null;
   if (f['no-antigravity'] !== true) {
@@ -487,7 +492,7 @@ async function measure(args, ctx) {
   }
   const phaseAt = (at) => (at === null || at === undefined ? null : markers.find((m) => m.at + 60000 >= at)?.phase ?? null);
   const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness, phaseAt,
-    conductorSessions: selected.length ? new Set(selected) : null });
+    conductorSessions: selected.length ? new Set(selected) : null, roleCalls: runs.calls });
   result.effective = compareEffective(result.effective, planned);
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
@@ -504,6 +509,7 @@ async function measure(args, ctx) {
         opencode: result.sources.opencode.sessions,
       },
     }];
+  if (result.sources.roleCalls) messages.push({ key: 'cost.measure_role_calls', params: { n: result.sources.roleCalls } });
   if (result.sources.antigravity.unreadable) messages.push({ key: 'cost.measure_antigravity_unreadable', params: { path: join(antigravityDir, 'conversation_summaries.db') } });
   if (result.sources.opencode.unreadable) messages.push({ key: 'cost.measure_opencode_unreadable', params: { path: opencodeDb } });
   if (result.skippedLines) messages.push({ key: 'cost.measure_bad_lines', params: { n: result.skippedLines } });
