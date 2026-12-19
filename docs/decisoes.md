@@ -1,5 +1,15 @@
 # Decisões
 
+## 2026-12-19 | Correções da 1.23.1
+
+O papel de uma chamada a outra ferramenta vem do estado do `harness-run`, a fonte que o motor grava ao disparar. Ficaram descartados o `entrypoint` da transcrição, que não traz o papel, e o texto do pedido, que é frágil. Por isso os estados em `.baco/logs/harness-run/` passam a ser fonte da medição e não podem ser apagados antes do `cost measure`.
+
+No `task-close`, a aprovação depois de trazer a branch da entrega é conferida pelo conteúdo (junção limpa do commit revisado com a entrega igual à ponta da tarefa), e não pela mensagem do commit de junção, que deixaria passar mudança enfiada na junção. Histórico cruzado, conflito fora da pasta da entrega ou git anterior à 2.38 continuam recusando. Uma `sugestão` vira `fora` qualquer que seja o rótulo de impacto, para nenhum leitor depois do parecer tratá-la como achado material.
+
+A espera curta sobe para o padrão de 540 s em vez de ser recusada, porque recusar gastaria mais uma resposta do condutor; subir só até o piso de 120 s ainda produziria vários ciclos por CI. Um `custo.md` antigo, sem a linha de fuso, não é reescrito por `cost add`: a linha entra só em arquivo novo e no `cost measure --write`.
+
+A regra da conferência enxuta (só `crítico` abre nova onda; `importante` novo com citação válida vira residual decidido pelo condutor) ficou como está. Mudou só o texto do aceite, que passa a dizer o que o revisor pediu.
+
 ## 2026-12-16 | Escopo e revisão por impacto
 
 Uma pendência anterior entra no plano por escolha da pessoa ou quando a entrega depende dela. Fluxos essenciais, compromissos aprovados, riscos materiais e provas necessárias justificam uma correção. Uma sugestão fora desse conjunto fica registrada para manutenção. Uma nova revisão se concentra no que mudou e nas consequências da mudança. Um teste modificado pode invalidar uma prova, mesmo sem mudança no produto.

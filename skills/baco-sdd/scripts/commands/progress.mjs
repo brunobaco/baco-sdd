@@ -5,7 +5,7 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { fold, headings, readText, tables } from '../lib/markdown.mjs';
 import { mainCheckout, refExists } from '../lib/git.mjs';
 import { t } from '../lib/messages.mjs';
-import { eventLogOn, eventLogRel, formatLocal, personZone, readEvents } from '../lib/events.mjs';
+import { eventLogOn, eventLogRel, formatLocal, personZone, readEvents, zoneWarning } from '../lib/events.mjs';
 import { gitMergedTasks, readProgress } from './board.mjs';
 import { waitingState } from './merge-check.mjs';
 import { openItems } from './acceptance-report.mjs';
@@ -150,5 +150,6 @@ export async function run(args, ctx) {
       messages.push({ key: 'progress.event_item', params: { time: String(e.local ?? '').slice(0, 16), task: e.task ? `${e.task} ` : '', text } });
     }
   }
+  messages.push(...zoneWarning(root));
   return { code: 0, data, messages };
 }

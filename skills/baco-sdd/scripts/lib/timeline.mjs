@@ -4,7 +4,7 @@
 // unknown time, never filled in.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatLocal, personZone, readEventFile, readEvents, wallTime } from './events.mjs';
+import { formatLocal, personZone, readEventFile, readEvents, wallTime, zoneLine } from './events.mjs';
 import { taskId } from './metrics.mjs';
 import { t } from './messages.mjs';
 
@@ -181,6 +181,7 @@ export function renderTimeline(tl, { root, lang = 'pt-BR', events = [] }) {
   const out = [
     `# ${L('title', { ent: tl.ent })}`, '',
     L('intro'), '',
+    zoneLine(root, lang, new Date(tl.last ?? Date.now())), '',
     `## ${L('indicators')}`, '',
     `| ${L('col.indicator')} | ${L('col.value')} |`, '|---|---|',
     `| ${L('i.approvalToLastTask')} | ${formatDuration(tl.indicators.approvalToLastTask)} |`,

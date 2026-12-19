@@ -169,8 +169,9 @@ function makeLedger() {
 }
 
 // `main`: { session, who } for a conversation's own file ('condutor', or 'avulsa' when Claude Code
-// is not the conductor's harness); null for a subagent transcript, whose `who` is its agent type.
-function readClaudeFile(path, who, main, ledger, opts, stats) {
+// is not the conductor's harness); null for a subagent transcript, whose `who` is its agent type, and
+// for a role call of `baco harness-run`, whose `who` is its role and `effort` the run's.
+function readClaudeFile(path, who, main, ledger, opts, stats, effort = null) {
   let line = 0;
   for (const o of readLines(path, () => stats.skippedLines++)) {
     line++;
@@ -192,7 +193,7 @@ function readClaudeFile(path, who, main, ledger, opts, stats) {
       paths: [b.input?.file_path, b.input?.path, b.input?.notebook_path].filter((p) => typeof p === 'string'),
     }));
     ledger.add({
-      key: id ? `claude:${id}` : null, calls,
+      key: id ? `claude:${id}` : null, calls, effort,
       harness: 'claude-code', model: m.model, who: whoHere,
       session: main && !sidechain ? main.session : null, at: Number.isNaN(at) ? null : at,
       input, cacheRead, cacheWrite, output: n(u.output_tokens), context: input + cacheRead + cacheWrite,
@@ -207,6 +208,15 @@ function mainRole(opts, harness, id) {
   return chosen ? 'condutor' : 'avulsa';
 }
 
+// The role of a conversation `baco harness-run` opened (`opts.roleCalls`: `<tool>:<id>` -> { agent,
+// effort }), or null. A conversation named by --conductor-session stays the conductor.
+function roleCall(opts, key, stats = null) {
+  if (opts.conductorSessions?.has(key)) return null;
+  const role = opts.roleCalls?.get(key) ?? null;
+  if (role && stats) stats.roleCalls.add(key);
+  return role;
+}
+
 function readClaude(dirs, ledger, opts, stats) {
   for (const dir of dirs) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -217,6 +227,8 @@ function readClaude(dirs, ledger, opts, stats) {
         if (opts.sessions && !opts.sessions.includes(id)) continue;
         if (staleFile(p, opts.since)) continue;
         stats.claudeConductor++;
+        const role = roleCall(opts, `claude-code:${id}`, stats);
+        if (role) { readClaudeFile(p, role.agent, null, ledger, opts, stats, role.effort ?? null); continue; }
         const who = mainRole(opts, 'claude-code', id);
         readClaudeFile(p, who, { session: `claude-code:${id}` }, ledger, opts, stats);
       } else if (e.isDirectory() && existsSync(join(p, 'subagents'))) {
@@ -295,6 +307,7 @@ function codexHeader(path) {
 function codexThreads(dirs, opts) {
   const files = [];
   const children = new Map();
+  const parents = new Map();
   const selected = new Set(opts.sessions);
   for (const path of dirs.flatMap(listJsonl)) {
     const meta = codexHeader(path);
@@ -305,16 +318,29 @@ function codexThreads(dirs, opts) {
     if (parent) {
       if (!children.has(parent)) children.set(parent, []);
       children.get(parent).push(id);
+      parents.set(id, parent);
     }
-    if (!opts.sessions && inside(meta.cwd, opts.roots)) selected.add(id);
+    // A role call this project's runs named belongs to it wherever it ran.
+    if (!opts.sessions && (inside(meta.cwd, opts.roots) || opts.roleCalls?.has(`codex:${id}`))) selected.add(id);
     files.push({ path, id, source: meta.source, model: meta.model });
   }
   // Set iteration visits newly added descendants and terminates even on cycles.
   for (const id of selected) for (const child of children.get(id) ?? []) selected.add(child);
-  return { selected, files: files.filter((f) => selected.has(f.id)) };
+  return { selected, parents, files: files.filter((f) => selected.has(f.id)) };
 }
 
-function readCodex(files, ledger, opts, stats) {
+// The role of the nearest ancestor thread that is a role call, for a Codex subagent with no role of its own.
+function inheritedRole(id, parents, opts) {
+  const visited = new Set([id]);
+  for (let cur = parents.get(id); cur && !visited.has(cur); cur = parents.get(cur)) {
+    visited.add(cur);
+    const role = roleCall(opts, `codex:${cur}`);
+    if (role) return role;
+  }
+  return null;
+}
+
+function readCodex(files, ledger, opts, stats, parents = new Map()) {
   const ids = new Set();
   for (const { path, id, source, model: initialModel } of files) {
     if (opts.recorded.has(`codex:${id}`)) continue;
@@ -323,10 +349,14 @@ function readCodex(files, ledger, opts, stats) {
     ids.add(id);
     stats.codexSessions = ids.size;
     let who = codexWho(source);
+    // A role call `baco harness-run` started (`codex exec`, or the subagent it spawned with no role
+    // of its own) counts as that role.
+    const role = roleCall(opts, `codex:${id}`, stats) ?? (who === 'subagente' ? inheritedRole(id, parents, opts) : null);
     // A Codex session that is no role of the conductor counts as the conductor only when Codex is
     // the conductor's harness; otherwise it is someone else's work (a file written in a session
     // opened for that), kept apart as 'avulsa'.
-    if (who === 'condutor' || (source === 'exec' && opts.conductorSessions?.has(`codex:${id}`))) {
+    if (role) who = role.agent;
+    else if (who === 'condutor' || (source === 'exec' && opts.conductorSessions?.has(`codex:${id}`))) {
       who = mainRole(opts, 'codex', id);
     }
     const session = `codex:${id}`;
@@ -378,7 +408,7 @@ function readCodex(files, ledger, opts, stats) {
       if (tracked) ledger.seen(session, 'codex', who, key, inside);
       if (!inside) continue;
       const at = Date.parse(o.timestamp ?? '');
-      ledger.add({ key, calls: mine, effort, harness: 'codex', model: o.payload?.model ?? model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
+      ledger.add({ key, calls: mine, effort: effort ?? role?.effort ?? null, harness: 'codex', model: o.payload?.model ?? model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
     }
   }
 }
@@ -496,6 +526,16 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
   }
 }
 
+function inheritedAgyRole(conv, byId, opts) {
+  const visited = new Set([conv.id]);
+  for (let cur = byId.get(conv.parent); cur && !visited.has(cur.id); cur = cur.parent ? byId.get(cur.parent) : null) {
+    visited.add(cur.id);
+    const role = roleCall(opts, `antigravity:${cur.id}`);
+    if (role) return role;
+  }
+  return null;
+}
+
 // Antigravity CLI keeps conversation metadata (workspace, agent name, parent id) in
 // conversation_summaries.db and per-step token usage in brain/<id>/.system_generated/logs/transcript.jsonl.
 // Conversations already recorded in uso-ferramentas.jsonl by `baco harness-answer` are skipped here.
@@ -507,9 +547,10 @@ function readAntigravity(dir, ledger, opts, stats) {
       if (opts.recorded.has(`antigravity:${id}`)) continue;
       const file = antigravityTranscriptPath(dir, id);
       if (!file || staleFile(file, opts.since)) continue;
-      const who = mainRole(opts, 'antigravity', id);
       stats.antigravitySessions++;
-      readAntigravityFile(file, id, who, true, ledger, opts, stats);
+      const role = roleCall(opts, `antigravity:${id}`, stats);
+      if (role) readAntigravityFile(file, id, role.agent, false, ledger, opts, stats);
+      else readAntigravityFile(file, id, mainRole(opts, 'antigravity', id), true, ledger, opts, stats);
     }
     return;
   }
@@ -557,9 +598,15 @@ function readAntigravity(dir, ledger, opts, stats) {
     if (!belongs(conv)) continue;
     const file = antigravityTranscriptPath(dir, conv.id);
     if (!file || staleFile(file, opts.since)) continue;
+    // A conversation `baco harness-run` opened that harness-answer did not record (the call died
+    // before its envelope) is its role, never the conductor; an unnamed subagent of it follows it.
+    const role = roleCall(opts, `antigravity:${conv.id}`, stats);
     if (conv.parent) {
       stats.antigravitySubagents++;
-      readAntigravityFile(file, conv.id, conv.agent || 'subagente', false, ledger, opts, stats);
+      readAntigravityFile(file, conv.id, conv.agent || inheritedAgyRole(conv, byId, opts)?.agent || 'subagente', false, ledger, opts, stats);
+    } else if (role) {
+      stats.antigravitySessions++;
+      readAntigravityFile(file, conv.id, role.agent, false, ledger, opts, stats);
     } else {
       stats.antigravitySessions++;
       const who = mainRole(opts, 'antigravity', conv.id);
@@ -705,19 +752,22 @@ export function totals(rows, harnessOverride = null) {
 // opts: { claudeDirs, codexDirs: [existing dirs] (or codexDir), antigravityDir: existing dir or null,
 // since/until: ms or null, sessions: [ids] or null, roots: [project paths a session must run inside],
 // conductorHarness: 'claude-code' (default), 'codex' or 'antigravity',
-// conductorSessions: optional set of explicit harness:id keys, independent of the spend filter }.
+// conductorSessions: optional set of explicit harness:id keys, independent of the spend filter,
+// roleCalls: optional Map `<tool>:<conversation>` -> { agent, effort } of the calls `baco harness-run`
+// started (lib/rolecalls.mjs): those conversations count as their role, not as `avulsa`, `exec` or
+// the conductor, and a Codex one is read even when it ran outside the project roots }.
 export function measureUsage(given) {
   const opts = { ...given, conductorHarness: given.conductorHarness || 'claude-code', recorded: new Set() };
   const stats = {
     claudeConductor: 0, claudeSubagents: 0, codexSessions: 0, toolCalls: 0,
     antigravitySessions: 0, antigravitySubagents: 0, antigravityUnreadable: false,
-    opencodeSessions: 0, opencodeUnreadable: false, skippedLines: 0,
+    opencodeSessions: 0, opencodeUnreadable: false, skippedLines: 0, roleCalls: new Set(),
   };
   const ledger = makeLedger();
   const codex = codexThreads(opts.codexDirs ?? (opts.codexDir ? [opts.codexDir] : []), opts);
   if (opts.toolLedger && existsSync(opts.toolLedger)) readToolLedger(opts.toolLedger, ledger, opts, stats, codex.selected);
   readClaude(opts.claudeDirs ?? [], ledger, opts, stats);
-  readCodex(codex.files, ledger, opts, stats);
+  readCodex(codex.files, ledger, opts, stats, codex.parents);
   if (opts.antigravityDir && existsSync(opts.antigravityDir)) {
     readAntigravity(opts.antigravityDir, ledger, opts, stats);
   }
@@ -754,6 +804,7 @@ export function measureUsage(given) {
       antigravity: { sessions: stats.antigravitySessions, subagentFiles: stats.antigravitySubagents, unreadable: stats.antigravityUnreadable },
       tools: { calls: stats.toolCalls },
       opencode: { sessions: stats.opencodeSessions, unreadable: stats.opencodeUnreadable },
+      roleCalls: stats.roleCalls.size,
     },
   };
 }

@@ -79,7 +79,7 @@ A finding requires correction when its concrete consequence fits one of these im
 - `[impacto: fluxo]` for a broken essential flow. Name the action, who relies on it and the effect.
 - `[impacto: risco]` for a relevant risk to data, access, integrity or money. Describe the condition and consequence, including for rare cases.
 - `[impacto: prova]` when evidence required to accept a criterion, flow or protection is missing, invalid or no longer proves it. Name the claim and explain the gap. A manual scenario waiting for the person's turn follows the gates for that evidence.
-- `[impacto: fora]` for an optional finding kept on record. Mark it or use `sugestão` for enhancements, cosmetic issues outside scope and atypical cases with no material consequence.
+- `[impacto: fora]` for an optional finding kept on record. Mark it or use `sugestão` for enhancements, cosmetic issues outside scope and atypical cases with no material consequence. A `sugestão` is optional whatever label it carries: the engine reads it as `fora`. Only a `crítico` marked `fora` makes the answer invalid.
 
 In mode `completo` (`review.mode`, the default when absent), every `crítico` and every `importante` with one of the first four impact labels opens a fix round, subject to its limit. Retain the optional findings in `## Pendências` of `progresso.md` as `aberta (fora da promessa)` and continue. The conductor checks that the claimed impact is supported by the evidence and uses the handling rules below to contest or escalate it. A `crítico` remains open until fixed or explicitly resolved by the person under the applicable gate. The external import accepts legacy findings without labels and requires a label on `importante` for new automated PR requests.
 

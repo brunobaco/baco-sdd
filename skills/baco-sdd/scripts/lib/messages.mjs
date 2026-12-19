@@ -700,6 +700,62 @@ Object.assign(messages.en, {
   'runtests.logs_not_ignored': '[baco] Warning: {path} holds the full test output and is not in .gitignore; add the line "{path}" to .gitignore.',
 });
 
+Object.assign(messages['pt-BR'], {
+  'zone.line': 'Horários em {zone}.',
+  'zone.line_process': 'Horários em {zone}, fuso do processo.',
+  'zone.line_utc': 'Horários em UTC: grave TZ em .baco/local.env.',
+  'zone.missing': 'Aviso: os horários saem em UTC porque falta TZ em .baco/local.env. Grave TZ=<zona IANA da pessoa> nesse arquivo (no Brasil, America/Sao_Paulo).',
+});
+Object.assign(messages.en, {
+  'zone.line': 'Times in {zone}.',
+  'zone.line_process': 'Times in {zone}, the process zone.',
+  'zone.line_utc': 'Times in UTC: write TZ in .baco/local.env.',
+  'zone.missing': 'Warning: times come out in UTC because TZ is missing from .baco/local.env. Write TZ=<the person\'s IANA zone> in that file (in Brazil, America/Sao_Paulo).',
+});
+
+Object.assign(messages['pt-BR'], {
+  'acceptance.sev.crítico.one': 'crítico',
+  'acceptance.sev.crítico.other': 'críticos',
+  'acceptance.sev.importante.one': 'importante',
+  'acceptance.sev.importante.other': 'importantes',
+  'acceptance.sev.sugestão.one': 'de sugestão',
+  'acceptance.sev.sugestão.other': 'de sugestão',
+  'acceptance.residuals.count.one': '{n} achado {sev}',
+  'acceptance.residuals.count.other': '{n} achados {sev}',
+  'acceptance.residuals.and': ' e ',
+  'acceptance.summary.review_residuals.one': 'Revisão externa: a revisão {verdict}; {items} ficou como residual decidido pelo condutor (ver Riscos e pendências).',
+  'acceptance.summary.review_residuals.other': 'Revisão externa: a revisão {verdict}; {items} ficaram como residuais decididos pelo condutor (ver Riscos e pendências).',
+  'acceptance.summary.review_overridden': 'Revisão externa: a revisão {verdict}; nenhum achado virou residual e a conferência manteve a entrega aprovada.',
+  'acceptance.review.verdict_residuals.one': 'Na última revisão externa, o revisor {verdict}; {items} ficou como residual decidido pelo condutor (ver Riscos e pendências).',
+  'acceptance.review.verdict_residuals.other': 'Na última revisão externa, o revisor {verdict}; {items} ficaram como residuais decididos pelo condutor (ver Riscos e pendências).',
+  'acceptance.review.verdict_overridden': 'Na última revisão externa, o revisor {verdict}; nenhum achado virou residual e a conferência manteve a entrega aprovada.',
+});
+Object.assign(messages.en, {
+  'acceptance.sev.crítico.one': 'critical',
+  'acceptance.sev.crítico.other': 'critical',
+  'acceptance.sev.importante.one': 'important',
+  'acceptance.sev.importante.other': 'important',
+  'acceptance.sev.sugestão.one': 'suggestion',
+  'acceptance.sev.sugestão.other': 'suggestion',
+  'acceptance.residuals.count.one': '{n} {sev} finding',
+  'acceptance.residuals.count.other': '{n} {sev} findings',
+  'acceptance.residuals.and': ' and ',
+  'acceptance.summary.review_residuals.one': 'External review: the review {verdict}; {items} stayed as a residual decided by the conductor (see Risks and pending items).',
+  'acceptance.summary.review_residuals.other': 'External review: the review {verdict}; {items} stayed as residuals decided by the conductor (see Risks and pending items).',
+  'acceptance.summary.review_overridden': 'External review: the review {verdict}; no finding became a residual and the conference kept the delivery approved.',
+  'acceptance.review.verdict_residuals.one': 'In the latest external review, the reviewer {verdict}; {items} stayed as a residual decided by the conductor (see Risks and pending items).',
+  'acceptance.review.verdict_residuals.other': 'In the latest external review, the reviewer {verdict}; {items} stayed as residuals decided by the conductor (see Risks and pending items).',
+  'acceptance.review.verdict_overridden': 'In the latest external review, the reviewer {verdict}; no finding became a residual and the conference kept the delivery approved.',
+});
+Object.assign(messages['pt-BR'], {
+  'ci.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+  'hrun.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+});
+Object.assign(messages.en, {
+  'ci.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+  'hrun.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+});
+
 export { messages };
 
 export function t(lang, key, params = {}) {
@@ -729,6 +785,7 @@ Object.assign(messages['pt-BR'], {
   'cost.measure_sources': 'Lidas: {conductor} conversa(s) do Claude Code, {subagents} transcrição(ões) de subagentes e {codex} sessão(ões) do Codex.',
   'cost.measure_bad_lines': '{n} linha(s) das transcrições sem JSON válido foram ignoradas.',
   'cost.measure_sources_more': 'Também: {antigravity} conversa(s) e {antigravitySubagents} subagente(s) do Antigravity, {tools} chamada(s) registradas pelo baco harness-answer e {opencode} sessão(ões) do OpenCode.',
+  'cost.measure_role_calls': '{n} conversa(s) de chamadas do baco harness-run contadas pelo papel que a chamada teve.',
   'cost.measure_antigravity_unreadable': '[baco] Aviso: não consegui ler o índice de conversas do Antigravity ({path}); o uso dele como condutor ficou de fora. É preciso Node 22.5 ou mais novo (node:sqlite).',
   'cost.measure_opencode_unreadable': '[baco] Aviso: não consegui ler o arquivo do OpenCode ({path}); o uso dele ficou de fora. É preciso Node 22.5 ou mais novo (node:sqlite).',
   'cost.measure_sources_not_ignored': '[baco] Aviso: {path} não está no .gitignore, então as pastas das tarefas não foram anotadas para medir depois da limpeza das branches; acrescente a linha "{path}" ao .gitignore.',
@@ -784,6 +841,7 @@ Object.assign(messages.en, {
   'cost.measure_sources': 'Read: {conductor} Claude Code conversation(s), {subagents} subagent transcript(s) and {codex} Codex session(s).',
   'cost.measure_bad_lines': '{n} transcript line(s) without valid JSON were skipped.',
   'cost.measure_sources_more': 'Also: {antigravity} Antigravity conversation(s) and {antigravitySubagents} subagent(s), {tools} call(s) recorded by baco harness-answer and {opencode} OpenCode session(s).',
+  'cost.measure_role_calls': '{n} conversation(s) of baco harness-run calls counted under the role each call had.',
   'cost.measure_antigravity_unreadable': '[baco] Warning: could not read the Antigravity conversation index ({path}); its usage as conductor was left out. Node 22.5 or newer is needed (node:sqlite).',
   'cost.measure_opencode_unreadable': '[baco] Warning: could not read the OpenCode file ({path}); its usage was left out. Node 22.5 or newer is needed (node:sqlite).',
   'cost.measure_sources_not_ignored': '[baco] Warning: {path} is not in .gitignore, so the task folders were not recorded for a measurement after the branch cleanup; add the line "{path}" to .gitignore.',
