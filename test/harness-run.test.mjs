@@ -825,6 +825,54 @@ test('harness-run: the cost row is recorded when the call names its delivery', a
   assert.equal(ev.detail.agent, 'task-reviewer');
 });
 
+// Claude Code and Codex print no usage on a call: `wait` reads the tokens from their transcripts
+// (fictitious ones here, written where each tool keeps them) and the seconds from the run itself.
+test('harness-run wait: the cost row of a Claude Code or Codex call gets its tokens from the transcripts and its seconds; every conversation is kept', async () => {
+  resetCalls();
+  const dir = await project();
+  const homes = tmp('baco-hrun-trans-');
+  const saved = { c: process.env.CLAUDE_CONFIG_DIR, x: process.env.CODEX_HOME };
+  process.env.CLAUDE_CONFIG_DIR = join(homes, 'claude');
+  process.env.CODEX_HOME = join(homes, 'codex');
+  const costFile = join(dir, 'docs', 'entregas', 'ENT-001-exemplo', 'custo.md');
+  const stateOf = (id) => JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'harness-run', `${id}.json`), 'utf8'));
+  const put = (file, lines) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n'); };
+  const at = new Date().toISOString();
+  try {
+    const s = await baco(dir, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'task-reviewer', '--model', 'sonnet', '--effort', 'medio',
+      '--prompt', 'Leia DEMORA', '--answer', '.baco/logs/rev.md', '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 revisao 1']);
+    assert.equal(s.code, 0, s.text);
+    const sid = stateOf(s.data.runs[0].id).sessionId;
+    const line = (id, input) => ({ type: 'assistant', timestamp: at, message: { id, model: 'claude-sonnet-9', content: [],
+      usage: { input_tokens: input, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 } } });
+    put(join(homes, 'claude', 'projects', dir.replace(/[^A-Za-z0-9]/g, '-'), `${sid}.jsonl`), [line('m1', 100), line('m2', 200)]);
+    assert.equal((await wait(dir)).data.finished[0].outcome, 'written');
+    assert.match(readFileSync(costFile, 'utf8').trim().split('\n').at(-1), /\| task-reviewer \| sonnet \| medium \| — \| 302 \| \d+ \| T-001 revisao 1 \| claude-code \|/);
+    assert.deepEqual(stateOf(s.data.runs[0].id).conversations, [sid]);
+
+    const d = new Date();
+    const day = join(homes, 'codex', 'sessions', String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
+    put(join(day, `rollout-x-${SESSION}.jsonl`), [
+      { timestamp: at, type: 'session_meta', payload: { id: SESSION, cwd: dir, source: 'exec' } },
+      { timestamp: at, type: 'token_usage_record', payload: { response_id: 'r-1', usage: { input_tokens: 4000, cached_input_tokens: 0, output_tokens: 20 } } },
+    ]);
+    const c = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto',
+      '--prompt', 'Leia o PR', '--answer', '.baco/logs/pr.md', '--ent', 'ENT-001', '--phase', '7', '--note', 'PR rodada 1']);
+    assert.equal(c.code, 0, c.text);
+    await wait(dir);
+    assert.match(readFileSync(costFile, 'utf8').trim().split('\n').at(-1), /\| pr-reviewer \| modelo-codex \| high \| — \| 4020 \| \d+ \| PR rodada 1 \| codex \|/);
+    assert.deepEqual(stateOf(c.data.runs[0].id).conversations, [SESSION]);
+
+    // No transcript found: the row keeps its dash, never a guessed number.
+    await baco(dir, ['harness-run', 'start', '--harness', 'claude-code', '--agent', 'task-reviewer', '--model', 'sonnet', '--effort', 'medio',
+      '--prompt', 'Leia', '--answer', '.baco/logs/rev2.md', '--ent', 'ENT-001', '--phase', '6', '--note', 'T-002 revisao 1']);
+    await wait(dir);
+    assert.match(readFileSync(costFile, 'utf8').trim().split('\n').at(-1), /\| medium \| — \| — \| \d+ \| T-002 revisao 1 \|/);
+  } finally {
+    for (const [k, v] of [['CLAUDE_CONFIG_DIR', saved.c], ['CODEX_HOME', saved.x]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});
+
 test('harness-run: a call started before --note was required still gets a described cost row', async () => {
   resetCalls();
   const dir = await project();
