@@ -422,6 +422,21 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
   const pending = pendingItems(trace, kinds);
   const gloss = (v) => { const k = `acceptance.verdict.${v}`; return T(k) === k ? v : T(k); };
   const plural = (what, n) => T(`acceptance.plain.${what}.${n === 1 ? 'one' : 'other'}`, { n });
+  // What the reviewer really said, and what the conference did with it: a lean conference approves
+  // when nothing is critical, so `verdict.verdict` can be `aprovado` over a reviewer's `ajustes`.
+  const said = verdict ? gloss(verdict.reviewerVerdict ?? verdict.verdict) : null;
+  const residuals = Array.isArray(verdict?.residuals) ? verdict.residuals : [];
+  const overridden = typeof verdict?.reviewerVerdict === 'string' && verdict.reviewerVerdict !== verdict.verdict;
+  const residualKey = residuals.length ? `residuals.${residuals.length === 1 ? 'one' : 'other'}` : overridden ? 'overridden' : null;
+  const residualItems = () => {
+    const bySeverity = new Map();
+    for (const r of residuals) bySeverity.set(r.severity, (bySeverity.get(r.severity) ?? 0) + 1);
+    const parts = [...bySeverity].map(([sev, n]) => {
+      const word = T(`acceptance.sev.${sev}.${n === 1 ? 'one' : 'other'}`);
+      return T(`acceptance.residuals.count.${n === 1 ? 'one' : 'other'}`, { n, sev: word === `acceptance.sev.${sev}.${n === 1 ? 'one' : 'other'}` ? sev : word });
+    });
+    return parts.length > 1 ? `${parts.slice(0, -1).join(', ')}${T('acceptance.residuals.and')}${parts.at(-1)}` : parts[0] ?? '';
+  };
 
   const summary = [
     T(decision.allowed ? 'acceptance.summary.allowed' : 'acceptance.summary.blocked'),
@@ -433,7 +448,7 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
       ].join(', '),
     }),
     T('acceptance.summary.counts', { total: inScopeCas.length, proven, failed, pending: count('pending'), uncovered: count('uncovered') }),
-    verdict ? T('acceptance.summary.review', { verdict: gloss(verdict.verdict) })
+    verdict ? (residualKey ? T(`acceptance.summary.review_${residualKey}`, { verdict: said, items: residualItems() }) : T('acceptance.summary.review', { verdict: said }))
       : waiver?.current ? T('acceptance.summary.review_waived', { by: waiver.by, date: waiver.date })
         : T('acceptance.summary.review_none'),
   ];
@@ -502,7 +517,7 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
   } else {
     const n = (sev) => (verdict.findings ?? []).filter((f) => f.severity === sev).length;
     review = [
-      T('acceptance.review.verdict', { verdict: gloss(verdict.verdict) }),
+      residualKey ? T(`acceptance.review.verdict_${residualKey}`, { verdict: said, items: residualItems() }) : T('acceptance.review.verdict', { verdict: said }),
       T('acceptance.review.counts', { critical: n('crítico'), important: n('importante'), suggestion: n('sugestão') }),
     ];
   }
