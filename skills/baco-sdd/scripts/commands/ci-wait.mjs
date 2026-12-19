@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../lib/git.mjs';
 import { globToRegExp } from '../lib/glob.mjs';
+import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
 export const usage = 'baco ci-wait (--run <id> | --pr <número> [--head <commit>]) [--max <segundos>] [--every <segundos>] [--json] [--cwd <dir>]';
 export const needsRepo = true;
@@ -110,7 +111,7 @@ function saveLogs(bin, root, runs) {
   return { logs, messages };
 }
 
-export async function run(args, ctx) {
+async function waitCi(args, ctx) {
   const f = args.flags;
   if (args._.length) return usageError();
   const hasRun = f.run !== undefined;
@@ -177,4 +178,20 @@ export async function run(args, ctx) {
     data: { target, head, state: 'failed', checks: last.checks, failed: failed.map((c) => c.name), logs: saved.logs, waitedSeconds: waited },
     messages: [{ key: 'ci.failed', params: { target, checks: names.join(', ') } }, ...saved.messages],
   };
+}
+
+// A `--max` below the floor would turn one wait into a loop of calls: it becomes the default wait,
+// and the output says so (lib/waitfloor.mjs).
+export async function run(args, ctx) {
+  const f = args.flags;
+  let raisedFrom = null;
+  let flags = f;
+  if (whole(f.max, MAX_WAIT_SECONDS)) {
+    const r = raiseWait(Number(f.max), DEFAULT_WAIT_SECONDS, ctx.env ?? process.env);
+    if (r.raisedFrom !== null) { raisedFrom = r.raisedFrom; flags = { ...f, max: String(r.max) }; }
+  }
+  const res = await waitCi({ ...args, flags }, ctx);
+  if (raisedFrom === null || res.code >= 64) return res;
+  return { ...res, data: { ...res.data, maxRaisedFrom: raisedFrom },
+    messages: [{ key: 'ci.max_raised', params: { asked: raisedFrom, min: waitFloor(ctx.env ?? process.env), used: DEFAULT_WAIT_SECONDS } }, ...res.messages] };
 }

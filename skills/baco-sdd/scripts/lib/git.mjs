@@ -189,6 +189,33 @@ export function mergeBase(a, b, cwd) {
   }
 }
 
+// Every best common ancestor of a and b (shas); empty when they share no history.
+export function mergeBases(a, b, cwd) {
+  try {
+    return execGit(['merge-base', '--all', a, b], cwd).split('\n').filter(Boolean);
+  } catch (e) {
+    if (e.status === 1) return [];
+    throw toError(e, ['merge-base', '--all', a, b], cwd);
+  }
+}
+
+// The merge of a and b computed without touching the index or the work tree (`git merge-tree
+// --write-tree`, git 2.38 or newer): { tree, conflicts } with the conflicted paths, or null when this
+// git cannot compute it.
+export function mergeTree(a, b, cwd) {
+  const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b];
+  let out;
+  try {
+    out = execGit(args, cwd);
+  } catch (e) {
+    if (e.status === 129) return null;
+    if (e.status !== 1 || typeof e.stdout !== 'string') throw toError(e, args, cwd);
+    out = e.stdout;
+  }
+  const [tree, ...paths] = out.split('\0');
+  return { tree: tree.trim(), conflicts: [...new Set(paths.filter(Boolean))] };
+}
+
 export function localBranches(cwd) {
   const out = git(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], cwd);
   return out ? out.split('\n') : [];

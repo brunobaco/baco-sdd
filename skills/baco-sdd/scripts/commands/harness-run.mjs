@@ -14,8 +14,10 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
-import { recordEvent } from '../lib/events.mjs';
+import { personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
+import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
+import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
@@ -27,7 +29,7 @@ export const usage = 'baco harness-run start --harness <entrada> --agent <papel>
 // account, the cleanup, the cost row and the Ratoeira conversations to conclude). The program and
 // its arguments are built here from the fixed shapes of ambientes.md, section 5; the conductor gives
 // only the harness entry, role, model, effort, folder, prompt and answer file, never a flag.
-export const RUN_DIR = join('.baco', 'logs', 'harness-run');
+export { RUN_DIR };
 export const MAX_RESUMES = 2;
 export const DEFAULT_WAIT_SECONDS = 540;
 const MAX_WAIT_SECONDS = 3600;
@@ -62,8 +64,6 @@ export const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'],
 // The agent name of each tool in a Ratoeira conversation link.
 const RATOEIRA_AGENT = { antigravity: 'antigravity', codex: 'codex', 'claude-code': 'claude' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SESSION_LINE = /session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-const AGY_SESSION = /"(?:conversationId|conversation_id|sessionId|session_id)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"|antigravity(?:%3A|:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 
 // Recover the tool's conversation UUID even when the run failed or died without an exit/envelope.
 function recoverConversation(st) {
@@ -482,7 +482,12 @@ async function settle(st, ctx) {
     }
     conversation = recoverConversation(st);
   }
-  if (conversation) st.conversation = conversation;
+  if (conversation) {
+    st.conversation = conversation;
+    // Every attempt's conversation, so `cost measure` names the role of each, after a resume or an
+    // account switch too.
+    st.conversations = [...new Set([...(Array.isArray(st.conversations) ? st.conversations : []), conversation])];
+  }
 
   // An Antigravity envelope already went through harness-answer. Only mark raw failures here.
   if (diagnostic) {
@@ -544,13 +549,20 @@ async function settle(st, ctx) {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
   }
+  // Claude Code and Codex print no usage: the tokens of all attempts come from their own transcripts
+  // (left empty when none is found), the seconds from the start of the call to the end of the last attempt.
+  if (st.tool !== 'antigravity') {
+    if (st.usage.tokens === null) st.usage.tokens = runTokens(st, env, now.getTime());
+    const ended = Date.parse(exit?.at ?? ''), started = Date.parse(st.startedAt ?? '');
+    if (st.usage.seconds === null && Number.isFinite(ended) && Number.isFinite(started) && ended >= started) st.usage.seconds = Math.round((ended - started) / 1000);
+  }
   let costRecorded = false;
   if (st.costFile) {
     const md = existsSync(st.costFile) ? readFileSync(st.costFile, 'utf8') : null;
     // A call started before --note was required still gets a described row.
     const note = [st.note ?? `${st.agent} em ${st.harness}`, st.resumes ? `${st.resumes} retomada(s)` : null, outcome === 'written' ? null : outcome].filter(Boolean).join('; ');
     writeFileSync(st.costFile, appendCost(md, {
-      ent: st.ent, timestamp: formatTimestamp(now), phase: st.phase, agent: st.agent, model: st.model, effort: EFFORT[st.effort] ?? st.effort,
+      ent: st.ent, timestamp: formatTimestamp(now, personZone(ctx.root)), phase: st.phase, agent: st.agent, model: st.model, effort: EFFORT[st.effort] ?? st.effort,
       turns: st.usage.turns, tokens: st.usage.tokens, seconds: st.usage.seconds, note, harness: st.harness,
     }));
     costRecorded = true;
@@ -593,7 +605,7 @@ function finishedMessages(f) {
   return out;
 }
 
-async function waitRuns(args, ctx) {
+async function waitRunsCore(args, ctx) {
   const f = args.flags;
   if (args._.length) return usageError();
   if (!validWait(f) || (f.all !== undefined && (f.all !== true || !f.id))) return usageError();
@@ -639,6 +651,22 @@ async function waitRuns(args, ctx) {
     messages.push({ key: finished.length ? 'hrun.still_running' : 'hrun.waiting', params: { n: running.length, ids: running.map((s) => s.id).join(', '), max } });
   }
   return { code: running.length && (f.all || !finished.length) ? 2 : 0, data: { finished, running, events, conclude, concludeBatch }, messages };
+}
+
+// A `--max` below the floor would turn one wait into a loop of calls: it becomes the default wait,
+// and the output says so (lib/waitfloor.mjs). Also reached by `start --wait`.
+async function waitRuns(args, ctx) {
+  const f = args.flags;
+  let raisedFrom = null;
+  let flags = f;
+  if (typeof f.max === 'string' && /^\d+$/.test(f.max.trim()) && Number(f.max) <= MAX_WAIT_SECONDS) {
+    const r = raiseWait(Number(f.max), DEFAULT_WAIT_SECONDS, ctx.env ?? process.env);
+    if (r.raisedFrom !== null) { raisedFrom = r.raisedFrom; flags = { ...f, max: String(r.max) }; }
+  }
+  const res = await waitRunsCore({ ...args, flags }, ctx);
+  if (raisedFrom === null || res.code >= 64) return res;
+  return { ...res, data: { ...res.data, maxRaisedFrom: raisedFrom },
+    messages: [{ key: 'hrun.max_raised', params: { asked: raisedFrom, min: waitFloor(ctx.env ?? process.env), used: DEFAULT_WAIT_SECONDS } }, ...res.messages] };
 }
 
 // Final independent audit of all auxiliary sessions (including failed and lost ones).

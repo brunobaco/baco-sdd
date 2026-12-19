@@ -750,3 +750,49 @@ test('command: a pending rule-only manual scenario blocks main (exit 2) and warn
   const md = readFileSync(join(dir, ENT, 'aceite.md'), 'utf8');
   assert.equal(md.split('- [ ] CT-009').length, 2);
 });
+
+// A lean conference approves with residuals when the reviewer asked for changes that were not
+// critical: the report must say what the reviewer said and what became a residual.
+const leanVerdict = (over = {}) => ({
+  verdict: 'aprovado', reviewerVerdict: 'ajustes', mode: 'enxuto',
+  findings: [
+    { severity: 'importante', impact: 'promessa', cite: { criterion: 'CA-001' }, location: 'src/a.js:1', text: 'Falta tratar a troca de conta' },
+    { severity: 'importante', impact: 'promessa', cite: { criterion: 'CA-001' }, location: 'src/b.js:2', text: 'Resposta fora de ordem' },
+  ],
+  residuals: [{ ref: 'achado 1', severity: 'importante' }, { ref: 'achado 2', severity: 'importante' }],
+  ...over,
+});
+const lean = (verdict, lang = 'pt-BR') => renderAcceptance({ entId: 'ENT-001', target: 'main', trace: provenTrace(), verdict, decision: mergeDecision({ trace: provenTrace(), verdict, rule: 'block' }), lang });
+
+test('acceptance: reviewer asked for changes and two important findings became residuals, pt-BR', () => {
+  const md = lean(leanVerdict());
+  assert.doesNotMatch(md, /aprovou a entrega/, 'the reviewer did not approve');
+  const summary = md.split('## Resumo para decisão')[1].split('\n## ')[0];
+  assert.match(summary, /a revisão pediu ajustes; 2 achados importantes ficaram como residuais decididos pelo condutor \(ver Riscos e pendências\)/);
+  const review = md.split('## Revisão externa')[1].split('\n## ')[0];
+  assert.match(review, /o revisor pediu ajustes; 2 achados importantes ficaram como residuais decididos pelo condutor \(ver Riscos e pendências\)/);
+  assert.match(md.split('## Riscos e pendências')[1], /Falta tratar a troca de conta/);
+  assert.match(md, /Decisão: pode integrar/);
+});
+
+test('acceptance: one residual in the singular, a mix of severities, and en', () => {
+  const one = lean(leanVerdict({ residuals: [{ ref: 'achado 1', severity: 'importante' }] }));
+  assert.match(one, /1 achado importante ficou como residual decidido pelo condutor/);
+  const mix = lean(leanVerdict({ residuals: [{ ref: 'a', severity: 'crítico' }, { ref: 'b', severity: 'importante' }, { ref: 'c', severity: 'importante' }] }));
+  assert.match(mix, /1 achado crítico e 2 achados importantes ficaram como residuais/);
+  const en = lean(leanVerdict(), 'en');
+  assert.doesNotMatch(en, /approved the delivery/);
+  assert.match(en, /the reviewer asked for changes; 2 important findings stayed as residuals decided by the conductor \(see Risks and pending items\)/);
+});
+
+test('acceptance: reviewer asked for changes and nothing became a residual', () => {
+  const md = lean(leanVerdict({ residuals: [], findings: [{ severity: 'sugestão', text: 'Renomear' }] }));
+  assert.doesNotMatch(md, /aprovou a entrega/);
+  assert.match(md, /o revisor pediu ajustes; nenhum achado virou residual e a conferência manteve a entrega aprovada/);
+});
+
+test('acceptance: a plain approval keeps the old wording; residuals after an approval are named', () => {
+  assert.match(lean({ verdict: 'aprovado', findings: [] }), /Na última revisão externa, o revisor aprovou a entrega\./);
+  const md = lean(leanVerdict({ reviewerVerdict: 'aprovado', residuals: [{ ref: 'a', severity: 'importante' }] }));
+  assert.match(md, /o revisor aprovou a entrega; 1 achado importante ficou como residual/);
+});

@@ -64,9 +64,12 @@ function parseFinding(line) {
       const marker = /^\[impacto\s*:\s*([^\]]*)\][\s*_\x60]*(.*)$/i.exec(rest);
       impact = marker && fold(marker[1].trim());
       if (!IMPACTS.has(impact)) throw bad();
-      if ((severity === 'crítico' && impact === 'fora') || (severity === 'sugestão' && impact !== 'fora')) {
+      if (severity === 'crítico' && impact === 'fora') {
         throw new VerdictError({ key: 'verdict.reason.inconsistent_impact', params: { severity, impact } });
       }
+      // A `sugestão` never asks for a fix, whatever label the reviewer gave it: it is read as `fora`,
+      // so no reader (fix class, required fix, mode enxuto) takes it for a material finding.
+      if (severity === 'sugestão') impact = 'fora';
       rest = marker[2];
     } else if (CITE_PREFIX.test(rest)) {
       if (cite !== undefined) throw bad();

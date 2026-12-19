@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { parseVerdict, VerdictError } from '../skills/baco-sdd/scripts/commands/import-verdict.mjs';
-import { hasScopeSection } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { hasScopeSection, leanOutcome, requiresFix } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
 import { renderHandoff } from '../skills/baco-sdd/scripts/commands/build-handoff.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
@@ -53,12 +53,29 @@ test('parseVerdict recognizes declared impact and keeps optional findings visibl
   for (const body of [
     'VEREDITO: aprovado\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
     'VEREDITO: ajustes\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
-    'VEREDITO: aprovado\n## Achados\n- [sugestão] [impacto: risco] a.ts:3 - trava indevida',
+    'VEREDITO: ajustes\n## Achados\n- [sugestão] [impacto: risco] a.ts:3 - só uma sugestão não pede ajustes',
     'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: desconhecido] a.ts:3 - trava indevida',
     'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
     'VEREDITO: bloqueio\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
     'VEREDITO: aprovado\n## Achados\n- [importante] [impacto: fora] [impacto: prova] a.ts:3 - falta prova',
   ]) assert.throws(() => parseVerdict(body), VerdictError, body);
+});
+
+test('parseVerdict reads a sugestão as optional whatever impact label it carries', () => {
+  for (const impact of ['promessa', 'fluxo', 'risco', 'prova', 'fora']) {
+    const body = `VEREDITO: aprovado\n## Achados\n- [sugestão] [impacto: ${impact}] a.ts:3 - nome de variável pouco claro\n`;
+    for (const options of [{}, { requireImpact: true }, { lean: true }]) {
+      const { verdict, findings } = parseVerdict(body, options);
+      assert.equal(verdict, 'aprovado');
+      assert.deepEqual(findings, [{ severity: 'sugestão', impact: 'fora', location: 'a.ts:3', text: 'nome de variável pouco claro' }]);
+      assert.equal(requiresFix(findings[0]), false);
+    }
+    const lean = leanOutcome(parseVerdict(body, { lean: true }), { criteria: new Set(['CA-001']), focus: [] });
+    assert.deepEqual([lean.fixes, lean.pending.map(p => p.reason)], [[], ['sugestao']]);
+  }
+  // A crítico marked out of the promise stays contradictory.
+  assert.throws(() => parseVerdict('VEREDITO: aprovado\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida\n'),
+    e => e instanceof VerdictError && e.reason.key === 'verdict.reason.inconsistent_impact');
 });
 
 test('import-verdict writes veredito and FIX tasks; 4th ajustes import exits 3', async () => {

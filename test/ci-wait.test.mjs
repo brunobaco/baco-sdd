@@ -12,6 +12,9 @@ import { makeRepo, commit } from './helpers/tmprepo.mjs';
 // re-reads the whole conversation) or a `gh ... --watch` that prints its whole table again on every
 // refresh. The `gh` here is a fake named by BACO_GH; it answers from a scenario file, in order.
 
+// The engine raises a --max below the floor to the default wait; these tests need the short waits.
+process.env.BACO_MIN_WAIT_SECONDS = '0';
+
 const temps = [];
 const tmp = (p = 'baco-ciwait-') => { const d = mkdtempSync(join(tmpdir(), p)); temps.push(d); return d; };
 after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
@@ -175,4 +178,21 @@ test('ci-wait --json gives the state, the checks and the saved logs', async () =
     delete process.env.BACO_GH;
     delete process.env.FAKE_GH_SCENARIO;
   }
+});
+
+test('ci-wait: a --max below the floor becomes the default wait and says so; at the floor it stays', async () => {
+  process.env.BACO_MIN_WAIT_SECONDS = '120';
+  try {
+    const raised = await ciWait({ 'run view': [run('completed', 'success')] }, ['--run', '42', '--max', '10', '--json']);
+    assert.equal(raised.code, 0, raised.out.stderr);
+    const data = JSON.parse(raised.out.stdout);
+    assert.equal(data.maxRaisedFrom, 10);
+    const human = await ciWait({ 'run view': [run('completed', 'success')] }, ['--run', '42', '--max', '119']);
+    assert.match(human.out.stdout, /--max 119 está abaixo do mínimo de 120 s e virou 540 s/);
+    assert.match(human.out.stdout, /o CI terminou e passou/);
+    const atFloor = await ciWait({ 'run view': [run('completed', 'success')] }, ['--run', '42', '--max', '120', '--json']);
+    assert.equal(JSON.parse(atFloor.out.stdout).maxRaisedFrom, undefined);
+    const dflt = await ciWait({ 'run view': [run('completed', 'success')] }, ['--run', '42']);
+    assert.doesNotMatch(dflt.out.stdout, /abaixo do mínimo/);
+  } finally { process.env.BACO_MIN_WAIT_SECONDS = '0'; }
 });

@@ -3,11 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { tables, fold } from '../lib/markdown.mjs';
-import { formatLocal, personZone, readEvents, wallTime } from '../lib/events.mjs';
+import { formatLocal, personZone, readEvents, wallTime, withZoneLine, zoneLine, zoneWarning } from '../lib/events.mjs';
 import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../lib/metrics.mjs';
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, parentSessions, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 import { TYPES } from '../lib/conductor-types.mjs';
+import { accountSources, readRoleCalls, uniqueDirs } from '../lib/rolecalls.mjs';
 import { compareEffective } from '../lib/effective.mjs';
 import { formatDuration, produceTimeline } from '../lib/timeline.mjs';
 import { t } from '../lib/messages.mjs';
@@ -24,7 +25,7 @@ const NUMERIC = ['responses', 'input', 'cacheRead', 'cacheWrite', 'output', 'tot
 
 const esc = (v) => String(v).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
 const pad = (n) => String(n).padStart(2, '0');
-export const formatTimestamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const formatTimestamp = (d, zone = null) => formatLocal(d, zone).stamp;
 const num = (v) => (v === undefined || v === null || v === '' || v === DASH ? DASH : String(v));
 
 const ledgerHead = () => [`| ${HEADERS.join(' | ')} |`, `|${HEADERS.map(() => '---').join('|')}|`];
@@ -432,16 +433,20 @@ async function measure(args, ctx) {
 
   const warnings = [];
   const roots = knownRoots(ctx.root, warnings);
+  // The role calls `baco harness-run` started (their state files live in the main checkout) name the
+  // role of the conversations they opened, and the account folders those calls used are read too.
+  const runs = readRoleCalls(mainCheckout(ctx.root) ?? ctx.root);
+  const accounts = accountSources(runs);
   const given = list(f['claude-dir']);
   for (const d of given) if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
-  const claudeDirs = given.length ? given : claudeProjectDirs(ctx.root, roots);
-  const codexDirs = [];
+  const claudeDirs = given.length ? given : uniqueDirs([...claudeProjectDirs(ctx.root, roots), ...accounts.claude]);
+  let codexDirs = [];
   if (f['no-codex'] !== true) {
     for (const d of new Set(list(f['codex-dir']))) {
       if (!existsSync(d)) return { code: 65, data: {}, messages: [{ key: 'cost.measure_dir_missing', params: { path: d } }] };
       codexDirs.push(d);
     }
-    if (!codexDirs.length && existsSync(codexSessionsDir())) codexDirs.push(codexSessionsDir());
+    if (!codexDirs.length) codexDirs = uniqueDirs([...(existsSync(codexSessionsDir()) ? [codexSessionsDir()] : []), ...accounts.codex]);
   }
   let antigravityDir = null;
   if (f['no-antigravity'] !== true) {
@@ -487,13 +492,13 @@ async function measure(args, ctx) {
   }
   const phaseAt = (at) => (at === null || at === undefined ? null : markers.find((m) => m.at + 60000 >= at)?.phase ?? null);
   const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness, phaseAt,
-    conductorSessions: selected.length ? new Set(selected) : null });
+    conductorSessions: selected.length ? new Set(selected) : null, roleCalls: runs.calls });
   result.effective = compareEffective(result.effective, planned);
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
   const window = sessions.length && time.since === null ? `${sessions.length} sessão(ões) escolhida(s)` : `${formatLocal(new Date(time.since), zone).stamp} a ${formatLocal(new Date(until), zone).stamp}`;
-  const messages = [...warnings, { key: 'cost.measure_title', params: { window } },
+  const messages = [...warnings, ...zoneWarning(ctx.root), { key: 'cost.measure_title', params: { window } },
     { key: 'cost.measure_sources', params: { conductor: result.sources.claude.conductorFiles, subagents: result.sources.claude.subagentFiles, codex: result.sources.codex.sessions } },
     {
       key: 'cost.measure_sources_more',
@@ -504,6 +509,7 @@ async function measure(args, ctx) {
         opencode: result.sources.opencode.sessions,
       },
     }];
+  if (result.sources.roleCalls) messages.push({ key: 'cost.measure_role_calls', params: { n: result.sources.roleCalls } });
   if (result.sources.antigravity.unreadable) messages.push({ key: 'cost.measure_antigravity_unreadable', params: { path: join(antigravityDir, 'conversation_summaries.db') } });
   if (result.sources.opencode.unreadable) messages.push({ key: 'cost.measure_opencode_unreadable', params: { path: opencodeDb } });
   if (result.skippedLines) messages.push({ key: 'cost.measure_bad_lines', params: { n: result.skippedLines } });
@@ -564,7 +570,7 @@ async function measure(args, ctx) {
     if (existsSync(file)) md = readFileSync(file, 'utf8');
     else if (dir) md = [`# Custo | ${ent}`, '', ...ledgerHead(), ''].join('\n');
     else { mkdirSync(join(file, '..'), { recursive: true }); md = '# Custo do projeto\n'; }
-    md = writeMeasured(md, { label, window, rows: result.rows });
+    md = withZoneLine(writeMeasured(md, { label, window, rows: result.rows }), zoneLine(ctx.root, 'pt-BR', new Date(until ?? Date.now())));
     md = writeStageTable(md, 'types', { label, rows: typeRows.file });
     md = writeStageTable(md, 'effective', {
       label, rows: result.effective.map((e) => [HARNESS_NAME[e.harness] ?? e.harness, e.who, e.model, e.effort ?? '-', e.planned.length ? e.planned.join(', ') : '-', t(ctx.lang, `cost.effective_status.${e.status}`), e.responses, e.total]),
@@ -596,6 +602,7 @@ function timelineCommand(args, ctx) {
   ];
   for (const g of timeline.gaps) messages.push({ key: 'cost.timeline_gap', params: { start: stamp(g.start), end: stamp(g.end), duration: formatDuration(g.end - g.start) } });
   if (file) messages.push({ key: 'cost.timeline_written', params: { file } });
+  messages.push(...zoneWarning(ctx.root));
   return { code: 0, data: { ent, timeline, written: file }, messages };
 }
 
@@ -666,7 +673,11 @@ export async function run(args, ctx) {
     const path = resolveFile(ctx, ent);
     const md = existsSync(path) ? readFileSync(path, 'utf8') : null;
     const now = ctx.now ? ctx.now() : new Date();
-    writeFileSync(path, appendCost(md, { ent, timestamp: formatTimestamp(now), ...v, ...n, note, harness }));
+    const next = appendCost(md, { ent, timestamp: formatTimestamp(now, personZone(ctx.root)), ...v, ...n, note, harness });
+    // The zone line goes into a new ledger, or replaces the one an earlier write left; a ledger that
+    // never had one keeps every other byte, as appendCost promises.
+    const named = md === null || /^(?:Horários em|Times in) /m.test(md);
+    writeFileSync(path, named ? withZoneLine(next, zoneLine(ctx.root, 'pt-BR', now)) : next);
     const created = md === null;
     return {
       code: 0, data: { ent, ...v, harness, ...n, ...(created ? { created: path } : {}) },
