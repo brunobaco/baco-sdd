@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mainCheckout, currentBranch } from './git.mjs';
 import { readLocalEnv } from './localenv.mjs';
+import { t } from './messages.mjs';
 
 export const eventLogRel = (ent) => `.baco/logs/eventos-${ent}.jsonl`;
 const base = (root) => mainCheckout(root) ?? root;
@@ -34,6 +35,37 @@ export function personZone(root) {
     const z = root ? readLocalEnv(root).vars.TZ : null;
     return validZone(z) ? z.trim() : null;
   } catch { return null; }
+}
+
+const UTC_NAMES = /^(?:UTC|UCT|GMT|Etc\/(?:UTC|UCT|GMT|Zulu|Universal)|Zulu|Universal)$/i;
+
+// True when no valid `TZ` is in `.baco/local.env` and the process runs in UTC (a server): every time
+// the engine prints or writes would be UTC without anyone having said so.
+export function zoneMissing(root) {
+  if (personZone(root)) return false;
+  try { return UTC_NAMES.test(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'); } catch { return true; }
+}
+
+// One line naming the zone the times of a file or a report use.
+export function zoneLine(root, lang = 'pt-BR', date = new Date()) {
+  const zone = personZone(root);
+  if (!zone && zoneMissing(root)) return t(lang, 'zone.line_utc');
+  const f = formatLocal(date, zone);
+  return t(lang, zone ? 'zone.line' : 'zone.line_process', { zone: f.zone ? `${f.offset} (${f.zone})` : f.offset });
+}
+
+// The warning of the commands that print times, or [] when the zone is known.
+export const zoneWarning = (root) => (zoneMissing(root) ? [{ key: 'zone.missing' }] : []);
+
+// Puts `line` (a `zoneLine`) right under the first heading of a Markdown file, replacing the one an
+// earlier write left there, so the file never carries two.
+export function withZoneLine(md, line) {
+  const kept = md.split('\n').filter((l) => !/^(?:Horários em|Times in) /.test(l));
+  const at = kept.findIndex((l) => /^# /.test(l));
+  if (at < 0) return [line, '', ...kept].join('\n');
+  const rest = kept.slice(at + 1);
+  while (rest.length && rest[0].trim() === '') rest.shift();
+  return [...kept.slice(0, at + 1), '', line, '', ...rest].join('\n');
 }
 
 // `2026-12-08 11:10 (UTC-03:00, America/Sao_Paulo)`: local date and time with offset and zone name.

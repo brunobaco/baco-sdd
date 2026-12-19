@@ -700,6 +700,62 @@ Object.assign(messages.en, {
   'runtests.logs_not_ignored': '[baco] Warning: {path} holds the full test output and is not in .gitignore; add the line "{path}" to .gitignore.',
 });
 
+Object.assign(messages['pt-BR'], {
+  'zone.line': 'Horários em {zone}.',
+  'zone.line_process': 'Horários em {zone}, fuso do processo.',
+  'zone.line_utc': 'Horários em UTC: grave TZ em .baco/local.env.',
+  'zone.missing': 'Aviso: os horários saem em UTC porque falta TZ em .baco/local.env. Grave TZ=<zona IANA da pessoa> nesse arquivo (no Brasil, America/Sao_Paulo).',
+});
+Object.assign(messages.en, {
+  'zone.line': 'Times in {zone}.',
+  'zone.line_process': 'Times in {zone}, the process zone.',
+  'zone.line_utc': 'Times in UTC: write TZ in .baco/local.env.',
+  'zone.missing': 'Warning: times come out in UTC because TZ is missing from .baco/local.env. Write TZ=<the person\'s IANA zone> in that file (in Brazil, America/Sao_Paulo).',
+});
+
+Object.assign(messages['pt-BR'], {
+  'acceptance.sev.crítico.one': 'crítico',
+  'acceptance.sev.crítico.other': 'críticos',
+  'acceptance.sev.importante.one': 'importante',
+  'acceptance.sev.importante.other': 'importantes',
+  'acceptance.sev.sugestão.one': 'de sugestão',
+  'acceptance.sev.sugestão.other': 'de sugestão',
+  'acceptance.residuals.count.one': '{n} achado {sev}',
+  'acceptance.residuals.count.other': '{n} achados {sev}',
+  'acceptance.residuals.and': ' e ',
+  'acceptance.summary.review_residuals.one': 'Revisão externa: a revisão {verdict}; {items} ficou como residual decidido pelo condutor (ver Riscos e pendências).',
+  'acceptance.summary.review_residuals.other': 'Revisão externa: a revisão {verdict}; {items} ficaram como residuais decididos pelo condutor (ver Riscos e pendências).',
+  'acceptance.summary.review_overridden': 'Revisão externa: a revisão {verdict}; nenhum achado virou residual e a conferência manteve a entrega aprovada.',
+  'acceptance.review.verdict_residuals.one': 'Na última revisão externa, o revisor {verdict}; {items} ficou como residual decidido pelo condutor (ver Riscos e pendências).',
+  'acceptance.review.verdict_residuals.other': 'Na última revisão externa, o revisor {verdict}; {items} ficaram como residuais decididos pelo condutor (ver Riscos e pendências).',
+  'acceptance.review.verdict_overridden': 'Na última revisão externa, o revisor {verdict}; nenhum achado virou residual e a conferência manteve a entrega aprovada.',
+});
+Object.assign(messages.en, {
+  'acceptance.sev.crítico.one': 'critical',
+  'acceptance.sev.crítico.other': 'critical',
+  'acceptance.sev.importante.one': 'important',
+  'acceptance.sev.importante.other': 'important',
+  'acceptance.sev.sugestão.one': 'suggestion',
+  'acceptance.sev.sugestão.other': 'suggestion',
+  'acceptance.residuals.count.one': '{n} {sev} finding',
+  'acceptance.residuals.count.other': '{n} {sev} findings',
+  'acceptance.residuals.and': ' and ',
+  'acceptance.summary.review_residuals.one': 'External review: the review {verdict}; {items} stayed as a residual decided by the conductor (see Risks and pending items).',
+  'acceptance.summary.review_residuals.other': 'External review: the review {verdict}; {items} stayed as residuals decided by the conductor (see Risks and pending items).',
+  'acceptance.summary.review_overridden': 'External review: the review {verdict}; no finding became a residual and the conference kept the delivery approved.',
+  'acceptance.review.verdict_residuals.one': 'In the latest external review, the reviewer {verdict}; {items} stayed as a residual decided by the conductor (see Risks and pending items).',
+  'acceptance.review.verdict_residuals.other': 'In the latest external review, the reviewer {verdict}; {items} stayed as residuals decided by the conductor (see Risks and pending items).',
+  'acceptance.review.verdict_overridden': 'In the latest external review, the reviewer {verdict}; no finding became a residual and the conference kept the delivery approved.',
+});
+Object.assign(messages['pt-BR'], {
+  'ci.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+  'hrun.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+});
+Object.assign(messages.en, {
+  'ci.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+  'hrun.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+});
+
 export { messages };
 
 export function t(lang, key, params = {}) {
