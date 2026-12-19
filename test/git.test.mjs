@@ -12,6 +12,25 @@ test('showFile returns null for a missing path', async () => {
   assert.equal(g.showFile('HEAD', 'a.md', dir), 'x');
 });
 
+test('mergeTree merges without touching the work tree and lists conflicts; mergeBases lists common ancestors', async t => {
+  const dir = await makeRepo({ 'a.md': 'base' }, t);
+  const base = g.revParse('HEAD', dir);
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('switch', '-q', '-c', 'side');
+  const side = commit(dir, { 'b.md': 'side' }, 'side');
+  git('switch', '-q', 'main');
+  const main = commit(dir, { 'c.md': 'main' }, 'main');
+  assert.deepEqual(g.mergeBases(main, side, dir), [base]);
+  const clean = g.mergeTree(main, side, dir);
+  assert.deepEqual(clean.conflicts, []);
+  assert.equal(git('ls-tree', '--name-only', clean.tree), 'a.md\nb.md\nc.md');
+  assert.equal(git('status', '--porcelain'), '');
+  const other = commit(dir, { 'a.md': 'main again' }, 'main again');
+  git('switch', '-q', 'side');
+  const theirs = commit(dir, { 'a.md': 'side again' }, 'side again');
+  assert.deepEqual(g.mergeTree(other, theirs, dir).conflicts, ['a.md']);
+});
+
 test('diffNames reports modifications, adds, deletes and renames', async () => {
   const dir = await makeRepo({ 'a.md': 'one\n', 'b.md': 'bbb\nbbb\nbbb\n', 'c.md': 'ccc\nccc\nccc\n' });
   const sha1 = g.revParse('HEAD', dir);
