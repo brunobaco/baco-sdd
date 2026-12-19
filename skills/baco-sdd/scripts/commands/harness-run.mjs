@@ -16,6 +16,7 @@ import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
 import { recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
+import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
@@ -27,7 +28,7 @@ export const usage = 'baco harness-run start --harness <entrada> --agent <papel>
 // account, the cleanup, the cost row and the Ratoeira conversations to conclude). The program and
 // its arguments are built here from the fixed shapes of ambientes.md, section 5; the conductor gives
 // only the harness entry, role, model, effort, folder, prompt and answer file, never a flag.
-export const RUN_DIR = join('.baco', 'logs', 'harness-run');
+export { RUN_DIR };
 export const MAX_RESUMES = 2;
 export const DEFAULT_WAIT_SECONDS = 540;
 const MAX_WAIT_SECONDS = 3600;
@@ -62,8 +63,6 @@ export const BINARIES = { antigravity: ['agy', 'antigravity'], codex: ['codex'],
 // The agent name of each tool in a Ratoeira conversation link.
 const RATOEIRA_AGENT = { antigravity: 'antigravity', codex: 'codex', 'claude-code': 'claude' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SESSION_LINE = /session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-const AGY_SESSION = /"(?:conversationId|conversation_id|sessionId|session_id)"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"|antigravity(?:%3A|:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 
 // Recover the tool's conversation UUID even when the run failed or died without an exit/envelope.
 function recoverConversation(st) {
@@ -482,7 +481,12 @@ async function settle(st, ctx) {
     }
     conversation = recoverConversation(st);
   }
-  if (conversation) st.conversation = conversation;
+  if (conversation) {
+    st.conversation = conversation;
+    // Every attempt's conversation, so `cost measure` names the role of each, after a resume or an
+    // account switch too.
+    st.conversations = [...new Set([...(Array.isArray(st.conversations) ? st.conversations : []), conversation])];
+  }
 
   // An Antigravity envelope already went through harness-answer. Only mark raw failures here.
   if (diagnostic) {
@@ -543,6 +547,13 @@ async function settle(st, ctx) {
   if (st.mode === 'implementer' && st.tool === 'antigravity') {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
+  }
+  // Claude Code and Codex print no usage: the tokens of all attempts come from their own transcripts
+  // (left empty when none is found), the seconds from the start of the call to the end of the last attempt.
+  if (st.tool !== 'antigravity') {
+    if (st.usage.tokens === null) st.usage.tokens = runTokens(st, env, now.getTime());
+    const ended = Date.parse(exit?.at ?? ''), started = Date.parse(st.startedAt ?? '');
+    if (st.usage.seconds === null && Number.isFinite(ended) && Number.isFinite(started) && ended >= started) st.usage.seconds = Math.round((ended - started) / 1000);
   }
   let costRecorded = false;
   if (st.costFile) {
