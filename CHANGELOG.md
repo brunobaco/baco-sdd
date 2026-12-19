@@ -1,5 +1,15 @@
 # Histórico de mudanças
 
+## 1.23.1 (2026-12-19)
+
+Correções levantadas na primeira entrega real conduzida com a 1.23.0, com o Antigravity conduzindo e o Claude Code e o Codex em papéis. Valem igual para Claude Code, Antigravity e Codex, porque estão no motor; a única parte por ferramenta é o limite de comando da espera, descrito em `references/dispatch.md`.
+
+- Custo por papel: `baco cost measure` lê os estados do `harness-run` (`.baco/logs/harness-run/`), inclusive as tentativas anteriores a uma troca de conta, e atribui ao papel certo as conversas do Claude Code (`claude -p`) e do Codex (`codex exec`), que antes saíam como `avulsa` e `exec`. Subagente sem papel herda o da chamada que o abriu, as pastas das contas (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) entram na leitura e o Antigravity como papel não vira condutor quando a chamada morre antes do envelope. `harness-run wait` grava tokens e segundos na linha do custo de Claude Code e Codex, lidos da transcrição.
+- `baco task-close`: uma `sugestão` com qualquer rótulo de impacto é opcional (antes `[sugestão] [impacto: risco]` derrubava o parecer), e trazer a branch da entrega para a cópia da tarefa não derruba mais a aprovação. A conferência é por conteúdo (`git merge-tree --write-tree` do commit revisado com a entrega): qualquer mudança da tarefa depois do parecer continua recusada, e agora também o conflito resolvido à mão mantendo o lado da tarefa, que antes passava e apagaria a mudança da entrega. O revisor de tarefa usa a mesma comparação a partir da segunda revisão.
+- Fuso da pessoa: a linha do tempo e o custo dizem em que fuso estão os horários; `baco progress`, `cost timeline` e `cost measure` avisam uma vez quando falta `TZ` em `.baco/local.env` numa máquina em UTC, e a configuração grava `TZ` quando falta. `cost add` e `harness-run` gravavam a hora do custo no fuso do processo e o `cost measure` a lia no fuso da pessoa; agora os dois usam o da pessoa.
+- Espera sem laço: em `baco ci-wait`, `harness-run wait` e `harness-run start --wait`, um `--max` abaixo de 120 s sobe para o padrão (540 s), com aviso. A referência traz o limite de comando do Claude Code e, para o Antigravity e o Codex, manda usar o maior limite configurável.
+- Relatório de aceite: quando o revisor externo pediu ajustes e a conferência enxuta seguiu com residuais, o resumo e a seção da revisão dizem o que o revisor pediu e quantos achados ficaram como residuais, em vez de "o revisor aprovou".
+
 ## 1.23.0 (2026-12-18)
 
 Análise de desempenho da primeira entrega real medida na 1.22.0 mostrou que o modo enxuto reduziu as rodadas externas, mas deixou gargalos operacionais no fechamento por tarefa, na conferência de revisão, na reconciliação e no encerramento de sessões auxiliares. Esta versão corrige esses pontos no motor, nos ganchos e no fluxo das fases 4, 5, 6, 7, 8 e 9, mantendo a compatibilidade com Claude Code, Antigravity e Codex.
