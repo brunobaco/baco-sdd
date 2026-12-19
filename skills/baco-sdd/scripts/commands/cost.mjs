@@ -667,7 +667,11 @@ export async function run(args, ctx) {
     const path = resolveFile(ctx, ent);
     const md = existsSync(path) ? readFileSync(path, 'utf8') : null;
     const now = ctx.now ? ctx.now() : new Date();
-    writeFileSync(path, withZoneLine(appendCost(md, { ent, timestamp: formatTimestamp(now, personZone(ctx.root)), ...v, ...n, note, harness }), zoneLine(ctx.root, 'pt-BR', now)));
+    const next = appendCost(md, { ent, timestamp: formatTimestamp(now, personZone(ctx.root)), ...v, ...n, note, harness });
+    // The zone line goes into a new ledger, or replaces the one an earlier write left; a ledger that
+    // never had one keeps every other byte, as appendCost promises.
+    const named = md === null || /^(?:Horários em|Times in) /m.test(md);
+    writeFileSync(path, named ? withZoneLine(next, zoneLine(ctx.root, 'pt-BR', now)) : next);
     const created = md === null;
     return {
       code: 0, data: { ent, ...v, harness, ...n, ...(created ? { created: path } : {}) },
