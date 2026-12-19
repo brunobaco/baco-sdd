@@ -713,6 +713,15 @@ Object.assign(messages.en, {
   'zone.missing': 'Warning: times come out in UTC because TZ is missing from .baco/local.env. Write TZ=<the person\'s IANA zone> in that file (in Brazil, America/Sao_Paulo).',
 });
 
+Object.assign(messages['pt-BR'], {
+  'ci.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+  'hrun.max_raised': 'Aviso: --max {asked} está abaixo do mínimo de {min} s e virou {used} s. Espere numa chamada só, de até 9 minutos (o limite de tempo do comando no host tem de ser maior), e repita só se sair com código 2. Nunca em laço de chamadas curtas.',
+});
+Object.assign(messages.en, {
+  'ci.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+  'hrun.max_raised': 'Warning: --max {asked} is below the minimum of {min} s and became {used} s. Wait in one call of up to 9 minutes (the host\'s command timeout must be higher) and repeat only on exit code 2. Never in a loop of short calls.',
+});
+
 export { messages };
 
 export function t(lang, key, params = {}) {

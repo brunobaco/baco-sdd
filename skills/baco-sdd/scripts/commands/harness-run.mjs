@@ -16,6 +16,7 @@ import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
 import { personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
+import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
 
@@ -593,7 +594,7 @@ function finishedMessages(f) {
   return out;
 }
 
-async function waitRuns(args, ctx) {
+async function waitRunsCore(args, ctx) {
   const f = args.flags;
   if (args._.length) return usageError();
   if (!validWait(f) || (f.all !== undefined && (f.all !== true || !f.id))) return usageError();
@@ -639,6 +640,22 @@ async function waitRuns(args, ctx) {
     messages.push({ key: finished.length ? 'hrun.still_running' : 'hrun.waiting', params: { n: running.length, ids: running.map((s) => s.id).join(', '), max } });
   }
   return { code: running.length && (f.all || !finished.length) ? 2 : 0, data: { finished, running, events, conclude, concludeBatch }, messages };
+}
+
+// A `--max` below the floor would turn one wait into a loop of calls: it becomes the default wait,
+// and the output says so (lib/waitfloor.mjs). Also reached by `start --wait`.
+async function waitRuns(args, ctx) {
+  const f = args.flags;
+  let raisedFrom = null;
+  let flags = f;
+  if (typeof f.max === 'string' && /^\d+$/.test(f.max.trim()) && Number(f.max) <= MAX_WAIT_SECONDS) {
+    const r = raiseWait(Number(f.max), DEFAULT_WAIT_SECONDS, ctx.env ?? process.env);
+    if (r.raisedFrom !== null) { raisedFrom = r.raisedFrom; flags = { ...f, max: String(r.max) }; }
+  }
+  const res = await waitRunsCore({ ...args, flags }, ctx);
+  if (raisedFrom === null || res.code >= 64) return res;
+  return { ...res, data: { ...res.data, maxRaisedFrom: raisedFrom },
+    messages: [{ key: 'hrun.max_raised', params: { asked: raisedFrom, min: waitFloor(ctx.env ?? process.env), used: DEFAULT_WAIT_SECONDS } }, ...res.messages] };
 }
 
 // Final independent audit of all auxiliary sessions (including failed and lost ones).

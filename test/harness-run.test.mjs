@@ -17,6 +17,9 @@ import { withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
 // the task folder, records the cost and lists the Ratoeira conversations to conclude. The tools
 // here are fakes on the PATH: no real AI call is ever made.
 
+// The engine raises a --max below the floor to the default wait; these tests need the short waits.
+process.env.BACO_MIN_WAIT_SECONDS = '0';
+
 const temps = [];
 const tmp = (p = 'baco-hrun-') => { const d = mkdtempSync(join(tmpdir(), p)); temps.push(d); return d; };
 after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
@@ -951,4 +954,17 @@ test('references: harness-run is the default way, per host, with batch concludin
   assert.ok(ref('configure.md').includes('`node *baco.mjs harness-run start *`'), 'configure.md: sandbox exception');
   assert.ok(ref('implementation.md').includes('gets this row from `baco harness-run wait`'), 'implementation.md: cost row from wait');
   assert.ok(readFileSync(join(SKILL_ROOT, 'SKILL.md'), 'utf8').includes('`baco harness-run`'), 'SKILL.md points to harness-run');
+});
+
+test('harness-run wait: a --max below the floor becomes the default wait and says so', async () => {
+  process.env.BACO_MIN_WAIT_SECONDS = '120';
+  try {
+    const dir = await project();
+    const r = await baco(dir, ['harness-run', 'wait', '--max', '10']);
+    assert.equal(r.data.maxRaisedFrom, 10, r.text);
+    const human = await baco(dir, ['harness-run', 'wait', '--max', '10'], { json: false });
+    assert.match(human.text, /--max 10 está abaixo do mínimo de 120 s e virou 540 s/);
+    const ok = await baco(dir, ['harness-run', 'wait', '--max', '120']);
+    assert.equal(ok.data.maxRaisedFrom, undefined);
+  } finally { process.env.BACO_MIN_WAIT_SECONDS = '0'; }
 });
