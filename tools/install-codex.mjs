@@ -1,18 +1,21 @@
 #!/usr/bin/env node
-// Use the active account's CODEX_HOME. Never edit config.toml or grant hook trust.
+// Use the active account's CODEX_HOME. Never edit config.toml by hand or grant hook trust: the Codex CLI
+// registers the plugin, and the person reviews the hooks in /hooks.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { agentMarker, buildCodexPlugin, marketName } from './codex.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
 
 const id = 'baco@' + marketName;
 const read = file => readFileSync(file, 'utf8');
-const cli = (...args) => execFileSync('codex', args, {
-  cwd: homedir(), encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024,
+const cliIn = (env, ...args) => execFileSync('codex', args, {
+  cwd: homedir(), env, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024,
 });
+const cli = (...args) => cliIn(process.env, ...args);
+const pendingOf = hooks => hooks.filter(h => !['managed', 'trusted'].includes(h.trustStatus)).length;
 
 export function installAgents(dest, dir) {
   const profiles = readdirSync(join(dest, 'agents'));
@@ -33,8 +36,8 @@ export function installAgents(dest, dir) {
   return profiles.length;
 }
 
-async function catalog() {
-  const server = spawn('codex', ['app-server'], { cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'] });
+async function catalog(env = process.env) {
+  const server = spawn('codex', ['app-server'], { cwd: homedir(), env, stdio: ['pipe', 'pipe', 'ignore'] });
   const timer = setTimeout(() => server.kill(), 30000);
   const lines = createInterface({ input: server.stdout });
   const responses = lines[Symbol.asyncIterator]();
@@ -64,15 +67,21 @@ async function catalog() {
   }
 }
 
-// Only share generated roles between accounts already using the same config AND plugin cache.
+// Only share generated roles between accounts already using the shared plugin cache AND a configuration file
+// kept in the shared folder: config.toml or another one, like the file a host keeps for business accounts.
+// Each configuration file holds its own plugin entry and hook trust, so `others` names one CODEX_HOME per
+// configuration file other than the active one, to register and check there too.
 function installationHomes() {
   const shared = join(homedir(), '.codex');
   const active = resolve(process.env.CODEX_HOME || shared);
-  const shares = path => ['config.toml', 'plugins'].every(name => {
-    const a = join(path, name), b = join(shared, name);
-    return existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b);
-  });
-  if (active !== shared && !shares(active)) return { home: active, mirrors: [] };
+  const real = path => (existsSync(path) ? realpathSync(path) : null);
+  const configOf = path => real(join(path, 'config.toml'));
+  const shares = path => {
+    const plugins = real(join(path, 'plugins'));
+    const config = configOf(path);
+    return Boolean(plugins && config && plugins === real(join(shared, 'plugins')) && dirname(config) === real(shared));
+  };
+  if (active !== shared && !shares(active)) return { home: active, mirrors: [], others: [] };
   const accounts = join(homedir(), '.config', 'ratoeira', 'codex-contas');
   const mirrors = new Set();
   if (active !== shared) mirrors.add(active);
@@ -82,14 +91,21 @@ function installationHomes() {
       if (entry.isDirectory() && shares(path)) mirrors.add(path);
     }
   }
-  return { home: shared, mirrors };
+  const others = new Map();
+  for (const path of [...mirrors, shared]) {
+    const config = configOf(path);
+    if (config && config !== configOf(active) && !others.has(config)) others.set(config, path);
+  }
+  return { home: shared, mirrors, others: [...others.values()] };
 }
 
 export async function installCodex() {
-  const { home, mirrors } = installationHomes();
+  const { home, mirrors, others } = installationHomes();
   const dest = join(home, 'baco-sdd-local');
-  const known = JSON.parse(cli('plugin', 'marketplace', 'list', '--json')).marketplaces.find(m => m.name === marketName);
-  if (known && resolve(known.root) !== dest) throw new Error('Marketplace de outra origem: ' + known.root);
+  const sameRoot = root => resolve(root) === dest || (existsSync(root) && existsSync(dest) && realpathSync(root) === realpathSync(dest));
+  const knownIn = env => JSON.parse(cliIn(env, 'plugin', 'marketplace', 'list', '--json')).marketplaces.find(m => m.name === marketName);
+  const known = knownIn(process.env);
+  if (known && !sameRoot(known.root)) throw new Error('Marketplace de outra origem: ' + known.root);
   const { plugin, version } = buildCodexPlugin({ dest });
   const agents = installAgents(dest, join(home, 'agents'));
   for (const mirror of mirrors) {
@@ -122,16 +138,31 @@ export async function installCodex() {
       if (match.length !== 1 || !match[0].enabled) throw new Error('Verifique o gancho ' + event + ' ' + suffix);
     }
   }
-  return { version, agents, skills: skills.length, hooks: hooks.length,
-    pending: hooks.filter(h => !['managed', 'trusted'].includes(h.trustStatus)).length };
+  const elsewhere = [];
+  for (const codexHome of others) {
+    const env = { ...process.env, CODEX_HOME: codexHome };
+    const there = knownIn(env);
+    if (there && !sameRoot(there.root)) throw new Error(`Marketplace de outra origem em ${codexHome}: ${there.root}`);
+    cliIn(env, 'plugin', 'marketplace', 'add', dest);
+    cliIn(env, 'plugin', 'add', id);
+    const plugged = JSON.parse(cliIn(env, 'plugin', 'list', '-m', marketName, '--json')).installed.find(p => p.pluginId === id);
+    if (!plugged?.enabled || plugged.version !== version) throw new Error('Plugin ausente, desativado ou de versão diferente em ' + codexHome);
+    const pending = pendingOf((await catalog(env)).hooks);
+    if (pending) elsewhere.push({ codexHome, pending });
+  }
+  return { version, agents, skills: skills.length, hooks: hooks.length, pending: pendingOf(hooks), elsewhere };
 }
 
 if (isMainModule(import.meta.url)) {
   try {
     const r = await installCodex();
     console.log(`Codex ${r.version}, ${r.agents} agentes, ${r.skills} skills, ${r.hooks} registros de ganchos.`);
-    if (r.pending) {
-      console.error(`Abra /hooks no Codex para revisar ${r.pending} registros pendentes do BACO. Depois rode a verificação novamente.`);
+    if (r.pending) console.error(`Abra /hooks no Codex para revisar ${r.pending} registros pendentes do BACO.`);
+    for (const { codexHome, pending } of r.elsewhere) {
+      console.error(`Abra /hooks no Codex com CODEX_HOME=${codexHome} para revisar ${pending} registros pendentes do BACO (outro arquivo de configuração das contas).`);
+    }
+    if (r.pending || r.elsewhere.length) {
+      console.error('Depois rode a verificação novamente.');
       process.exitCode = 2;
     }
   } catch (error) {
