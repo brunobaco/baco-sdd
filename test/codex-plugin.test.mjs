@@ -105,3 +105,43 @@ test('account mirrors keep shared configuration links and discover the same agen
     }
   }
 });
+
+test('accounts on another shared configuration file share the install, and every configuration is checked', t => {
+  if (process.platform === 'win32' || spawnSync('codex', ['--version']).error?.code === 'ENOENT') return t.skip();
+  const home = makeTempDirSync('baco-config-family-', t);
+  const shared = join(home, '.codex');
+  mkdirSync(join(shared, 'plugins'), { recursive: true });
+  writeFileSync(join(shared, 'config.toml'), '');
+  writeFileSync(join(shared, 'config-business.toml'), '');
+  const install = fileURLToPath(new URL('../tools/install-codex.mjs', import.meta.url));
+  const account = (name, config) => {
+    const dir = join(home, '.config/ratoeira/codex-contas', name);
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(join(shared, config), join(dir, 'config.toml'));
+    symlinkSync(join(shared, 'plugins'), join(dir, 'plugins'));
+    return dir;
+  };
+  const business = account('business', 'config-business.toml');
+  const personal = account('personal', 'config.toml');
+  const env = codexHome => ({ ...process.env, HOME: home, CODEX_HOME: codexHome });
+  const run = codexHome => spawnSync(process.execPath, [install], {
+    cwd: home, env: env(codexHome), encoding: 'utf8', timeout: 180000,
+  });
+  const enabledIn = codexHome => {
+    const list = spawnSync('codex', ['plugin', 'list', '-m', 'baco-sdd-local', '--json'], {
+      cwd: home, env: env(codexHome), encoding: 'utf8', timeout: 60000,
+    });
+    return JSON.parse(list.stdout).installed.some(p => p.pluginId === 'baco@baco-sdd-local' && p.enabled);
+  };
+  for (const [active, other] of [[business, personal], [personal, business]]) {
+    const result = run(active);
+    assert.equal(result.status, 2, result.stderr);
+    assert.doesNotMatch(result.stderr, /outra origem/);
+    assert.match(result.stderr, /\/hooks.*8 registros pendentes/);
+    assert.ok(result.stderr.includes(`CODEX_HOME=${other}`), result.stderr);
+    for (const dir of [shared, business, personal]) {
+      assert.equal(readdirSync(join(dir, 'agents')).filter(f => f.startsWith('baco-')).length, 18);
+    }
+    assert.ok(enabledIn(business) && enabledIn(personal));
+  }
+});

@@ -1,5 +1,9 @@
 # Decisões
 
+## 2026-12-21 | Instalador do Codex com mais de um arquivo de configuração (1.23.2)
+
+Contas do Codex dividem a instalação do BACO quando usam o mesmo cache de plugins e um arquivo de configuração guardado na pasta compartilhada (`~/.codex`), seja o `config.toml` ou outro, como o arquivo que o ambiente mantém para contas Business. O plugin é o mesmo para todas, mas cada arquivo de configuração tem a própria entrada do plugin e a própria aprovação dos ganchos; por isso o instalador registra e confere em cada arquivo, pela CLI do Codex, e aponta a conta que falta revisar. Ficaram descartados exigir o mesmo `config.toml` para dividir a instalação (regra anterior, que tratava a conta Business como instalação separada e travava) e copiar a aprovação de um arquivo para outro, porque a aprovação dos ganchos é da pessoa e o instalador nunca a concede.
+
 ## 2026-12-19 | Correções da 1.23.1
 
 O papel de uma chamada a outra ferramenta vem do estado do `harness-run`, a fonte que o motor grava ao disparar. Ficaram descartados o `entrypoint` da transcrição, que não traz o papel, e o texto do pedido, que é frágil. Por isso os estados em `.baco/logs/harness-run/` passam a ser fonte da medição e não podem ser apagados antes do `cost measure`.

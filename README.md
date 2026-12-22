@@ -255,7 +255,7 @@ From this checkout, use the Codex account that will conduct deliveries.
 node tools/install-codex.mjs
 ```
 
-This registers the local `baco-sdd-local` marketplace and installs `baco-*.toml` profiles under `$CODEX_HOME/agents` (default `~/.codex/agents`). Exit code 2 means hooks need review. Inspect the BACO entries in `/hooks`, trust the ones you recognize, rerun the installer and open a new conversation. Updates can require another review. Project trust for command rules is separate.
+This registers the local `baco-sdd-local` marketplace and installs `baco-*.toml` profiles under `$CODEX_HOME/agents` (default `~/.codex/agents`). Exit code 2 means hooks need review. Inspect the BACO entries in `/hooks`, trust the ones you recognize, rerun the installer and open a new conversation. Accounts that share the plugin cache but keep different configuration files in `~/.codex` share one install; each configuration file keeps its own hook trust, and the installer names the `CODEX_HOME` of each one still waiting for review. Updates can require another review. Project trust for command rules is separate.
 
 Try `$baco:status` or `$baco:executar ENT-001`. Roles inherit the model by default. The locator uses a read-only sandbox. Other roles follow their file contracts and the conductor inspects changes. Guards depend on client event coverage. With hooks inactive, check the branch and files before editing and monitor context manually.
 

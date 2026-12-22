@@ -1,5 +1,12 @@
 # Histórico de mudanças
 
+## 1.23.2 (2026-12-21)
+
+Correção do instalador do Codex (`tools/install-codex.mjs`), sem mudança no motor, na skill ou nos papéis.
+
+- Contas do Codex que usam o mesmo cache de plugins mas outro arquivo de configuração dentro de `~/.codex` (por exemplo, um arquivo próprio para contas Business) passam a dividir a mesma instalação. Antes, o instalador tratava a conta ativa como instalação separada e parava com "Marketplace de outra origem", sem verificar nada.
+- Como cada arquivo de configuração guarda a própria aprovação dos ganchos, o instalador registra o plugin e confere os ganchos em cada um, e diz o `CODEX_HOME` de cada conta que ainda precisa da revisão em `/hooks`.
+
 ## 1.23.1 (2026-12-19)
 
 Correções levantadas na primeira entrega real conduzida com a 1.23.0, com o Antigravity conduzindo e o Claude Code e o Codex em papéis. Valem igual para Claude Code, Antigravity e Codex, porque estão no motor; a única parte por ferramenta é o limite de comando da espera, descrito em `references/dispatch.md`.
