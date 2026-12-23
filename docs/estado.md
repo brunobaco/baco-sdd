@@ -104,7 +104,19 @@ Sem data. Pequenas evoluções do método que ficaram para depois da 1.0; adapta
 
 ## Próximo passo
 
-A primeira entrega real com `review.mode: enxuto` (1.23.0, Antigravity conduzindo) foi medida em 2026-12-19: 8h38 de trabalho entre a aprovação do plano e a junção, descontadas 2h30 de espera pela pessoa em três paradas; 2h07 de testes e CI; 1.793 respostas e 364,5 milhões de tokens do condutor (96% de cache lido), cerca de 54% dos 671,8 milhões medidos no fuso da pessoa; 3 pareceres externos (dois bloqueios e uma conferência com dois residuais). A próxima entrega, já na 1.23.1, mede de novo com o custo por papel e os horários no fuso da pessoa, e confere:
+A primeira entrega real com `review.mode: enxuto` (1.23.0, Antigravity conduzindo) foi medida em 2026-12-19: 8h38 de trabalho entre a aprovação do plano e a junção, descontadas 2h30 de espera pela pessoa em três paradas; 2h07 de testes e CI; 1.793 respostas e 364,5 milhões de tokens do condutor (96% de cache lido), cerca de 54% dos 671,8 milhões medidos no fuso da pessoa; 3 pareceres externos (dois bloqueios e uma conferência com dois residuais).
+
+A segunda entrega medida (1.23.2, Claude Code conduzindo e construindo, Codex revisando) terminou em 2026-12-23: 11h24 entre a aprovação do plano e a junção, sem parada para a pessoa, mais 3h35 no dia seguinte para dois ajustes pedidos na homologação; 6h02 de testes e CI nas duas etapas; 4 pareceres externos (dois pedidos de ajuste e duas aprovações); 682 respostas e 139 milhões de tokens do condutor em 23 conversas. Entram na próxima versão, junto com o item 38, se a pessoa aprovar:
+
+1. Rascunhos no quadro do GitHub, por dois caminhos. O gancho `board-sync` sincroniza qualquer `progresso.md` editado: a reconciliação deu baixa em pendências de entregas antigas e nasceram 66 rascunhos de oito entregas já encerradas. E só o `fix-wave --apply` grava `| Issue |` ou `| Quadro | fora |`: correção que nasce de pendência, da validação do aceite, de um veredito importado ou de pedido da pessoa fica sem a linha e vira rascunho (9 nesta entrega, um deles duplicando uma issue real e parado em "In progress"). O título da issue sai do texto do achado, cortado no meio.
+2. Falha instável obriga a repetir a bateria inteira. As duas repetições que passam valem para o `merge-check`, mas não para o `trace`, e `run-tests --affected` responde "nada a estender" quando não há mudança de código, mesmo com falha em aberto. Custou 72 minutos.
+3. Retomada pronta com tamanho máximo e pedido ao revisor montado pelo motor (item 38). Nas 23 conversas, 36% do gasto do condutor foi retomada, 36% trabalho e 28% depois do limite; a condutora escreveu à mão 29 arquivos de chamada.
+4. Claude Code como revisor por `claude -p`: a lista fechada de `--tools` tira a busca de ferramentas e carrega todas as integrações. Medido na mesma pasta: 288 mil tokens no começo, contra 22 mil com `--strict-mcp-config`. Não afeta o construtor, que não usa `--tools`.
+5. Custo: `cost measure` soma as conversas de outra etapa que rode em paralelo na mesma pasta (889 respostas em vez de 682, e 15 milhões de tokens do Codex que eram de uma spec); a coluna de esforço sai vazia no Claude Code; a linha do tempo não registra a junção feita por script do projeto e chama de "desconhecido" o tempo de espera pela pessoa.
+6. Parecer recusado por forma: observação positiva em lista dentro de `## Achados` e `[fechado]`/`[aberto]` em `## Achados anteriores` custaram duas chamadas de reemissão.
+7. A investigar: pareceres prontos esperaram até 15 minutos para serem recolhidos (57 minutos no total, sem sobreposição). Não está provado quanto disso atrasou a entrega.
+
+Da primeira medição, continuam para conferir:
 
 1. Trocas de conversa do condutor Antigravity com intervalo de 8 a 14 minutos (22 conversas condutoras na entrega medida): ver se o limite de troca ou o volume de leitura está desajustado para essa ferramenta.
 2. Correções que criam regressão só vista pela revisão externa (3 na entrega medida, todas com a bateria verde): ver se o revisor de cada correção confere os efeitos colaterais antes de mudar o método.
