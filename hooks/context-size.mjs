@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PostToolUse hook (Antigravity: PreInvocation, since its PostToolUse cannot add context): in a BACO project, measures the conversation's context from the transcript Claude
-// Code hands to the hook and, past `context.handoff_at` (default 180000 tokens, or 30000 tokens before
+// Code hands to the hook and, past `context.handoff_at` (default 300000 tokens, or 30000 tokens before
 // Claude Code's own summary, at about its `autoCompactWindow` setting minus 33000, when that is smaller),
 // tells the conductor, in any phase, to switch to a new conversation without asking. It also reminds the conductor, at most
 // once per 30 minutes per session, to update `## Retomada` when a task branch is open and the delivery's

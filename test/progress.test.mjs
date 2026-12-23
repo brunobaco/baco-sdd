@@ -198,7 +198,7 @@ test('retomadaReminderDue: recent engine events count as activity, so no reminde
 test('rules: one response with many calls, per host; where the delivery is from baco progress; earlier switch', async () => {
   const read = (p) => readFileSync(new URL(`../skills/baco-sdd/${p}`, import.meta.url), 'utf8');
   const skill = read('SKILL.md');
-  for (const p of ['**One response, many calls.**', 'as parallel tool calls in one response', '`baco progress ENT-NNN`', 'only at milestones', 'default 180000']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  for (const p of ['**One response, many calls.**', 'as parallel tool calls in one response', '`baco progress ENT-NNN`', 'only at milestones', 'default 300000']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
   const dispatch = read('references/dispatch.md');
   for (const p of ['## 5. One response, many tool calls', '| Claude Code | yes |', '| Codex | yes |', '| Antigravity | not documented |', 'Bookkeeping never takes a response of its own', 'stays alone']) assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
   const impl = read('references/implementation.md');

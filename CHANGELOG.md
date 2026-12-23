@@ -1,5 +1,10 @@
 # Histórico de mudanças
 
+## Não lançada
+
+- Padrão de `context.handoff_at` sobe de 180000 para 300000, em Claude Code, Antigravity e Codex. Medido numa entrega real no Claude Code: a conversa nova só começa o trabalho útil perto de 188 mil tokens, então trocar em 180 mil custa mais do que economiza. Projeto com 180000 escrito na configuração recebe uma vez o aviso e a pergunta 8 de novo; qualquer outro valor fica como está.
+- A pergunta 8 explica os dois custos (conversa longa e troca cedo demais) e sugere `autoCompactWindow: 400000` quando a janela é menor que 363000, para o aviso caber antes do resumo automático.
+
 ## 1.23.2 (2026-12-21)
 
 Correção do instalador do Codex (`tools/install-codex.mjs`), sem mudança no motor, na skill ou nos papéis.

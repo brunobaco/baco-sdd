@@ -167,7 +167,7 @@ Token cost is the user's top risk.
 
 ## Conversation size
 
-Use `context.handoff_at` (default 180000 tokens) or the active `context.by_tool` override. The plugin warns at the effective limit and again every further 100000 tokens. Claude Code: warn 30000 tokens before its automatic summary (`autoCompactWindow` minus 33000) if earlier. Codex: see [dispatch.md](references/dispatch.md), section 3. Without hooks, watch the host’s size indicator. Never stop a step halfway.
+Use `context.handoff_at` (default 300000 tokens) or the active `context.by_tool` override. The plugin warns at the effective limit and again every further 100000 tokens. Claude Code: warn 30000 tokens before its automatic summary (`autoCompactWindow` minus 33000) if earlier. Codex: see [dispatch.md](references/dispatch.md), section 3. Without hooks, watch the host’s size indicator. Never stop a step halfway.
 
 Past the threshold, in any phase or mode, never ask whether to switch, whether the person is present or not ([dispatch.md](references/dispatch.md), section 3):
 
