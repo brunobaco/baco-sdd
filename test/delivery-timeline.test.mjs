@@ -188,6 +188,11 @@ test('timeline: a gap that ends with a recorded answer of the person is waiting 
   assert.ok(tl.gaps.every((x) => x.end <= Date.parse(at('12:10')) || x.start >= Date.parse(at('14:10'))));
   const md = (await call(dir, 'cost', 'timeline', 'ENT-001', '--write'), readFileSync(join(dir, ENT, 'linha-do-tempo.md'), 'utf8'));
   assert.match(md, /Espera pela pessoa \(até a resposta registrada\) \| 2 h 00 min/);
+  // The hour may carry its offset, which then wins over the person's zone.
+  for (const line of ['- `2026-03-10 11:10 -03:00 | pode seguir`', '- 2026-03-10 14:10 (+00:00) | pode seguir', '- 2026-03-10 19:40+05:30 | pode seguir']) {
+    writeFileSync(join(dir, ENT, 'progresso.md'), `# Progresso\n\n## Instruções da pessoa\n\n${line}\n`);
+    assert.equal((await timelineOf(dir)).indicators.waitingPerson, 120 * min, line);
+  }
 });
 
 test('cleanup-branches --apply writes the timeline and the consolidated events before deleting the events file', async () => {

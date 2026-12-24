@@ -68,19 +68,19 @@ function gitJunction(root, ent, config) {
   return null;
 }
 
-// When the person answered, from the `AAAA-MM-DD HH:MM | ...` lines of `Instruções da pessoa`, read
-// in their zone. A line without the time of day does not count.
+// When the person answered, from the `AAAA-MM-DD HH:MM | ...` lines of `Instruções da pessoa`: by the
+// offset after the hour when there is one, else in their zone. A line without the hour does not count.
 function answerTimes(root, dir) {
   const file = join(dir, 'progresso.md');
   if (!existsSync(file)) return [];
   const section = readFileSync(file, 'utf8').split(/^## +/m).find((s) => /^Instruções da pessoa\s*$/m.test(s.split('\n')[0]));
   const zone = personZone(root);
-  return [...(section ?? '').matchAll(/^\s*[-*]\s+`?(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})`?\s*\|/gm)]
-    .map((m) => wallTime(zone, +m[1], +m[2], +m[3], +m[4], +m[5]))
+  return [...(section ?? '').matchAll(/^\s*[-*]\s+`?(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(?:\s*\(?([+-]\d{2}:\d{2})\)?)?`?\s*\|/gm)]
+    .map(([, day, hour, offset]) => (offset ? Date.parse(`${day}T${hour}:00${offset}`) : wallTime(zone, ...day.split('-').map(Number), ...hour.split(':').map(Number))))
     .filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
 }
 
-const role = (e) =>String(e.detail?.agent ?? '').toLowerCase().replace(/^baco[:-]/, '').replace(/_/g, '-');
+const role = (e) => String(e.detail?.agent ?? '').toLowerCase().replace(/^baco[:-]/, '').replace(/_/g, '-');
 
 // Union length of [start, end] intervals, and the gaps between them inside [from, to].
 export function unionOf(intervals) {

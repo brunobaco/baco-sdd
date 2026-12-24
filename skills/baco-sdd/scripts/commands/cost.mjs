@@ -373,7 +373,7 @@ function deliveryStart(ctx, dir) {
 }
 
 const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
-const list = (v) =>(v === undefined ? [] : [].concat(v)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
+const list = (v) => (v === undefined ? [] : [].concat(v)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
 
 // The folders whose conversations belong to the project: the repo, its worktrees now, and every
 // worktree seen by an earlier measurement, kept in a git-ignored file of this machine, so a

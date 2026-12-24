@@ -64,7 +64,7 @@ function runCites(cites_, calls, ent) {
   return !calls.some(Boolean) || cites(citedDeliveries(calls), ent);
 }
 
-const idOf =(key) => key.slice(key.indexOf(':') + 1).toLowerCase();
+const idOf = (key) => key.slice(key.indexOf(':') + 1).toLowerCase();
 
 // `conversations`: key -> { kind: 'main' | 'run' | 'loose', role }. `responses`: each with the key
 // of its conversation (a subagent carries the one that opened it, with `side`) and its calls.

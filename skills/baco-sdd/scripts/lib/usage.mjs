@@ -480,7 +480,7 @@ function readToolLedger(file, ledger, opts, stats, codexIds) {
     opts.recorded.add(k);
     const run = roleCall(opts, k);
     if (run) ledger.conversation(k, 'run', run);
-    if (opts.sessions &&!(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
+    if (opts.sessions && !(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
     if (!calls.has(k)) calls.set(k, []);
     // Antigravity 1.5.25 reports thinking as a subset of output. Its transcript
     // and CLI agree on output_tokens. Keep separate counts on older envelopes
@@ -742,7 +742,7 @@ function readOpenCode(file, ledger, opts, stats) {
       if (root === m.session_id) ledger.conversation(`opencode:${root}`, 'main');
       ledger.add({
         conv: `opencode:${root}`, side: root !== m.session_id, calls: calls.get(m.id) ?? [],
-        key: `opencode:${m.id}`,harness: 'opencode', model: typeof d.modelID === 'string' && d.modelID ? d.modelID : 'desconhecido',
+        key: `opencode:${m.id}`, harness: 'opencode', model: typeof d.modelID === 'string' && d.modelID ? d.modelID : 'desconhecido',
         who, session: null, at, input, cacheRead, cacheWrite, output: n(t.output) + n(t.reasoning), context: input + cacheRead + cacheWrite,
       });
     }
