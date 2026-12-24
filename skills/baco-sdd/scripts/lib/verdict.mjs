@@ -136,6 +136,10 @@ function previousItem(body) {
 // An earlier finding still open that the review did not set aside as optional (a `crítico` never is).
 export const stillOpen = (p) => p.resolved === false && p.severity !== 'sugestão' && (p.severity === 'crítico' || p.impact !== 'fora');
 
+// Those an answer leaves open without repeating them, by their place, among its own findings.
+export const leftOpen = (parsed) => (parsed.previous ?? [])
+  .filter((p) => stillOpen(p) && !(p.location && parsed.findings.some((f) => f.location === p.location)));
+
 // A line that only counts findings (`crítico: 0`, `0 importantes`) or says there is none.
 const SEVERITY_WORD = '(?:criticos?|importantes?|sugestao|sugestoes)';
 const COUNT = `(?:${SEVERITY_WORD}\\s*:\\s*(?:0|nenhuma?)|(?:0|nenhuma?)\\s+${SEVERITY_WORD})`;

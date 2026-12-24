@@ -305,6 +305,32 @@ test('task-close still refuses an approval over an open crítico', async (t) => 
   }
 });
 
+test('task-close says what an accepted approval leaves open', async (t) => {
+  for (const mode of ['completo', 'enxuto']) {
+    // No severity given: the approval stands, and the conductor hears about it.
+    const open = await close(t, mode, doc('aprovado', 'Achados anteriores', '- [fechado] achado 1: `src/a.js:1` - corrigido', '- [aberto] achado 2: `src/a.js:9` - ficou para depois'));
+    assert.equal(open.code, 0, `${mode}: ${open.out}${open.err}`);
+    assert.match(open.out, /T-001 deixa um achado anterior aberto: .*ficou para depois/);
+    assert.doesNotMatch(open.out, /corrigido/);
+    const notes = await close(t, mode, CASE_1);
+    assert.match(notes.out, /T-001-revisao-01\.md.*2 linha\(s\) sem gravidade/);
+    assert.doesNotMatch(notes.out, /deixa um achado/);
+    // Repeated among the findings of the same answer, or a sugestão: nothing more to say.
+    const said = await close(t, mode, `${doc('aprovado', 'Achados anteriores', '- [aberto] achado 2: `src/a.js:9` - nome longo', '- [aberto] sugestão, `src/a.js:20` - outro')}\n## Achados\n- [sugestão] [impacto: fora] \`src/a.js:9\` - nome longo\n`);
+    assert.equal(said.code, 0, said.out + said.err);
+    assert.doesNotMatch(said.out, /deixa um achado|sem gravidade/);
+  }
+});
+
+test('import-verdict does not say that an open earlier finding got no task when it came back as a finding', async (t) => {
+  const root = await project(t, 'completo');
+  write(root, '.baco/logs/r.md', `${doc('ajustes', 'Achados anteriores', '- [aberto] FIX-01 `a.js:1` - falta')}\n## Achados\n- [crítico] [impacto: promessa] \`a.js:1\` - falta\n`);
+  const r = await cli(root, 'import-verdict', 'ENT-001', '.baco/logs/r.md');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /FIX-01\.md/);
+  assert.doesNotMatch(r.out, /segue aberto/);
+});
+
 test('import-verdict warns about observations and about earlier findings still open', async (t) => {
   for (const mode of ['completo', 'enxuto']) {
     const root = await project(t, mode);

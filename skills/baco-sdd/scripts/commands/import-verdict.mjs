@@ -4,7 +4,7 @@ import { computeDeliveryScope, deliveryDir, nextNumber, nextFindingNumber, lates
 import { fold, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
 import { cutTitle } from '../lib/github-issues.mjs';
-import { parseVerdict, hasScopeSection, requiresFix, stillOpen, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
+import { parseVerdict, hasScopeSection, requiresFix, leftOpen, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
 
 export { parseVerdict, VerdictError };
 export const usage = 'baco import-verdict <ENT-NNN> <file|-> [--json] [--cwd <dir>]';
@@ -121,7 +121,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   }
   // Earlier findings still open get no new task (under check, the conferência decides): say so.
   const checked = new Set(marker?.checks ?? []);
-  const leftOpen = (parsed.previous ?? []).filter((p) => stillOpen(p) && !checked.has(p.id));
+  const open = leftOpen(parsed).filter((p) => !checked.has(p.id));
   const lean = outcome ? {
     mode: 'enxuto',
     ...(verdict !== parsed.verdict ? { reviewerVerdict: parsed.verdict } : {}),
@@ -155,7 +155,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   const observations = parsed.observations ?? [];
   const data = { verdict, round, fixes, ...(observations.length ? { observations } : {}), ...(lean ? { mode: lean.mode, ...(lean.reviewerVerdict ? { reviewerVerdict: lean.reviewerVerdict } : {}), pending: lean.pending, residuals: lean.residuals, outOfScope: lean.outOfScope } : {}) };
   messages.unshift({ key: 'verdict.imported', params: { verdict, round, fixes: fixes.length } });
-  for (const p of leftOpen) messages.push({ key: 'verdict.previous_open', params: { text: p.text } });
+  for (const p of open) messages.push({ key: 'verdict.previous_open', params: { text: p.text } });
   parsed.findings.forEach((f, i) => {
     if (f.unknownImpact) messages.push({ key: 'verdict.unknown_impact', params: { n: i + 1, label: f.unknownImpact } });
   });
