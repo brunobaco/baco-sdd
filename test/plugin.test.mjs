@@ -43,6 +43,19 @@ const roleHeader = (file) => Object.fromEntries(
     .map((l) => /^- (\w+): (.+)$/.exec(l)).filter(Boolean).map(([, k, v]) => [k.toLowerCase(), v.trim()]),
 );
 
+test('every frontmatter value is YAML a strict parser reads: what has a colon, a hash or a leading symbol goes in quotes', () => {
+  const files = [join(SKILL_ROOT, 'SKILL.md'), ...['agents', 'commands'].flatMap((d) => readdirSync(join(REPO, d)).filter((f) => f.endsWith('.md')).map((f) => join(REPO, d, f)))];
+  assert.ok(files.length > 25, 'agents and commands found');
+  for (const file of files) {
+    const head = /^---\n([\s\S]*?)\n---\n/.exec(read(file))[1];
+    for (const line of head.split('\n')) {
+      const value = /^\s*[\w-]+:\s+(.+)$/.exec(line)?.[1];
+      if (!value || /^("([^"\\]|\\["\\nt])*"|'([^']|'')*'|[>|][+-]?)$/.test(value)) continue;
+      assert.doesNotMatch(value, /:(\s|$)|\s#|^[-?:,[\]{}#&*!|>'"%@`]/, `${file}: ${line}`);
+    }
+  }
+});
+
 test('one agent per role, frontmatter matches the role header', () => {
   const files = readdirSync(join(REPO, 'agents')).filter((f) => f.endsWith('.md')).sort();
   assert.deepEqual(files, Object.keys(AGENTS).map((n) => `${n}.md`).sort());
