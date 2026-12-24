@@ -115,12 +115,25 @@ test('a model written in the Harness column is called only by a tool that runs i
 test('a model the plan wrote and its tool cannot run is never replaced by the one of the level', () => {
   const exact = { harnesses: { ...config.harnesses, antigravity: { models: { medio: 'gemini-8-neon-high' } } } };
   const read = (...rows) => shown(reviewerFor(agentRows(plan(...rows), exact), exact, { ids: ['T-001'], cls: 'standard' }));
-  for (const [harness, models] of [['antigravity: gpt-9-sol, alto', 'conforme a lista'], ['antigravity', 'gpt-9-sol, alto'], ['antigravity', '`T-001`: gpt-9-sol, alto']]) {
+  for (const [harness, models] of [['antigravity: gpt-9-sol, alto', 'conforme a lista'], ['antigravity', 'gpt-9-sol, alto'], ['antigravity', '`T-001`: gpt-9-sol, alto'],
+    ['antigravity: gpt-9-sol', 'alto'], ['antigravity/gpt-9-sol@alto', '-']]) {
     assert.deepEqual(read(row(harness, models)), ['antigravity null null'], `${harness} | ${models}`);
     assert.deepEqual(unreadReviewers(plan(row(harness, models)), exact, [{ id: 'T-001', classe: 'padrão' }]).tasks, ['T-001']);
   }
+  // Only the entry it was written for is left without a call: the others keep what the plan gave them.
+  for (const [harness, models] of [['claude-code/opus@alto; reserva: antigravity', 'reserva: antigravity: gpt-9-sol, alto'], ['claude-code/opus@alto; reserva: antigravity', 'reserva: gpt-9-sol, alto'],
+    ['claude-code: opus, alto; reserva: antigravity: gpt-9-sol', 'alto'], ['claude-code; reserva: antigravity', 'opus, alto; reserva: gpt-9-sol, alto']]) {
+    assert.deepEqual(read(row(harness, models)), ['claude-code opus high', 'antigravity null null'], `${harness} | ${models}`);
+  }
+  // An effort alone beside the harness goes with the model of the other cell, not with the one of the level.
+  for (const [harness, models, expected] of [['codex: alto', 'gpt-9-sol', ['codex gpt-9-sol high']], ['codex: alto', 'gpt-9-sol, baixo; reserva: gemini-8-neon-high', ['codex gpt-9-sol low']],
+    ['codex: alto; reserva: claude-code: medio', 'gpt-9-sol; opus', ['codex gpt-9-sol high', 'claude-code opus medium']], ['codex: alto, gpt-9-sol', '-', ['codex gpt-9-sol high']], ['codex: alto', 'opus', ['codex null null']]]) {
+    assert.deepEqual(read(row(harness, models, { level: 'forte' })), expected, `${harness} | ${models}`);
+  }
   // With no model written for it, the level gives one; so does a reserve next to a valid choice.
   assert.deepEqual(read(row('antigravity', 'conforme a lista')), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(read(row('antigravity: baixo', '-')), ['antigravity gemini-8-neon-high high'], 'the effort is in the name');
+  assert.deepEqual(read(row('antigravity; reserva: claude-code', 'reserva: claude-code: gpt-9-sol, alto')), ['antigravity gemini-8-neon-high high', 'claude-code null null']);
   assert.deepEqual(read(row('codex; reserva: antigravity', 'gpt-9-sol, alto')), ['codex gpt-9-sol high', 'antigravity gemini-8-neon-high high']);
 });
 
@@ -133,6 +146,10 @@ test('a row whose role names other tasks is not for a planned one, neither by cl
   // Tasks only mentioned in what the row does leave it as it was.
   const noted = plan(row('codex', 'gpt-9-sol, alto', { what: 'revisa cada tarefa; na T-007 confere a migração' }));
   assert.deepEqual(review(noted, { id: 'T-003' }), ['codex gpt-9-sol high']);
+  // Mentioned beside a role that names another task, it is not the one the row is for.
+  const beside = row('codex', 'gpt-9-sol, alto', { role: 'revisor de tarefa (T-002)', what: 'revisa a integração com a T-001' });
+  assert.deepEqual(review(plan(beside, row('claude-code', 'sonnet, alto', { role: 'revisor de tarefa (T-001)' })), { id: 'T-001' }), ['claude-code sonnet high']);
+  assert.deepEqual([review(plan(beside), { id: 'T-001' }), review(plan(beside), { id: 'T-002' })], [[], ['codex gpt-9-sol high']]);
   const usual = row('codex', 'gpt-9-sol, alto');
   const last = plan(usual, row('antigravity', 'gemini-8-neon-high', { role: 'task_reviewer_last padrão (T-001)' }));
   assert.deepEqual(review(last, { id: 'T-001', last: true }), ['antigravity gemini-8-neon-high high']);

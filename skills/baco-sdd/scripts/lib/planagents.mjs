@@ -260,13 +260,16 @@ function modelGroups(cell, entries, vocab) {
 // Whether a model is of the family `name`: `gpt-9-astra` carries `astra`.
 export const carries = (model, name) => fold(model) === fold(name) || fold(model).split(/[-/]/).includes(fold(name));
 
-// Each entry with the choices written for it: by its own colon, by the harness, by the pinned family,
-// then in order. A group left over (a reserve only the model cell names) stays with the harness that runs it.
-// `refused`: the entry has no choice because the model written for it, or one of the row, runs on no tool
-// named there; the model of the level never takes its place.
+// Each entry with the choices written for it: by its own colon, by the harness, by the pinned family, then in
+// order. An effort alone after the colon (`codex: alto`) goes with the model of the other cell. A group left
+// over (a reserve only the model cell names) stays with the harness that runs it.
+// `refused`: the entry has no model its tool runs, and one was written for it that the tool does not run (in
+// its own cell, or left over in the model cell for its harness or for none); the model of the level never
+// takes its place. The other entries of the row keep what the plan gave them.
 function assign(entries, groups, config, vocab) {
   const free = new Set(groups);
-  const mine = (entry) => (c) => c.model === null || canRun(config, entry.harness, c.model);
+  const runs = (entry, model) => canRun(config, entry.harness, model);
+  const mine = (entry) => (c) => c.model === null || runs(entry, c.model);
   const take = (entry, harness) => {
     const group = [...free].find((g) => g.harness === harness && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin)))));
     if (!group) return null;
@@ -274,14 +277,20 @@ function assign(entries, groups, config, vocab) {
     return group.choices.filter(mine(entry));
   };
   const own = entries.map((e) => {
-    const written = e.spec ? choicesOf(e.spec, vocab) : [];
+    const spec = e.spec ? choicesOf(e.spec, vocab) : [];
+    const written = spec.filter((c) => c.model);
     const listed = written.filter(mine(e));
-    return { entry: e, choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [], refused: written.length > listed.length };
+    return {
+      entry: { ...e, effort: e.effort ?? spec.find((c) => !c.model)?.effort ?? null },
+      written: [e.pin, ...written.map((c) => c.model)].filter(Boolean),
+      choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [],
+    };
   });
-  const spare = [...free].flatMap((g) => g.choices.filter((c) => c.model)
-    .map((c) => ({ entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && canRun(config, e.harness, c.model)), choices: [c] })));
-  const lost = spare.some((s) => !s.entry);
-  return { own: own.map((o) => ({ ...o, refused: !o.choices.length && (o.refused || lost) })), spare: spare.filter((s) => s.entry) };
+  const left = [...free].flatMap((g) => g.choices.filter((c) => c.model)
+    .map((c) => ({ harness: g.harness, entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && runs(e, c.model)), choices: [c] })));
+  const refused = ({ entry, written, choices }) => !choices.some((c) => c.model) && !(entry.pin && runs(entry, entry.pin))
+    && (written.length > 0 || left.some((s) => !s.entry && (s.harness ?? entry.harness) === entry.harness));
+  return { own: own.map((o) => ({ ...o, refused: refused(o) })), spare: left.filter((s) => s.entry) };
 }
 
 // The choices for one task, the one to call first: those that name it, then those of its class, then of the
@@ -363,7 +372,7 @@ export const runnable = (option) => Boolean(option?.model && option?.effort && !
 export function reviewerRow(rows, config, { ids, cls, last = false, builder = null }) {
   const names = (r) => ids.some((id) => r.ids.has(id));
   const planned = ids.some((id) => id.startsWith('T-'));
-  const open = rows.filter((r) => !planned || !r.only.size || names(r));
+  const open = rows.filter((r) => !planned || !r.only.size || ids.some((id) => r.only.has(id)));
   const covering = (role) => {
     const own = open.filter((r) => r.role === role);
     return own.find(names) ?? own.find((r) => CLASS_WORDS[cls].test(r.title)) ?? own.find((r) => classOf(r.title) === null && !r.ids.size);
