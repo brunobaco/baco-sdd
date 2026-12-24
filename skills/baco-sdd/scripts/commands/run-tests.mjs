@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { testLayers, layerCommand, queuedLayers, smokeCommand, affectedCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
-import { caseFile, caseKey, normFile, parseJUnit } from '../lib/junit.mjs';
+import { caseFile, caseKey, mergeReportCases, normFile, parseJUnit } from '../lib/junit.mjs';
 import {
   classifyFailures, codePathspecs, codeChanges, currentCode, extensionChain, FLAKY_PASSES, fullPathMatches, gitText, LOGS_DIR,
   matchesBattery, readStamp, resolvedByExtensions, SHA_RE, sha256, STAMP_FILE, treeDirty,
@@ -231,11 +231,14 @@ function repoTestFile(root, file) {
 const failureLabels = (failures) => [...new Set(failures.map((f) => `${f.name} (${f.file || f.layer})`))].join(', ');
 const flakyData = (failures) => (failures.length ? { flaky: failures.map(({ layer, name, file }) => ({ layer, name, file: file ?? null })) } : {});
 
-// Whether a filtered run of `layer` failed a test that the reports beside it do not show failing: one that
-// passed in the battery, or one an extension resolved. Only such a failure is offered to trace, which would
-// keep it for good; the others are in the battery's own report until an extension resolves them.
-function newFailure(battery, layer, cases) {
-  const shown = new Set(classifyFailures(battery, battery.extensions ?? []).failures.filter((f) => f.layer === layer && f.status !== 'resolved').map(caseKey));
+// Whether a filtered run failed a test that the reports beside it (`files` of `dir`, read as trace reads
+// them) do not show failing: one that passed in the battery, one an extension resolved, or one of a report
+// written again since. Only such a failure is offered to trace, which would keep it for good; the others
+// stay visible in the report that has them until an extension resolves them.
+function newFailure(dir, files, cases) {
+  if (!cases.some((c) => c.status === 'failed')) return false;
+  const beside = mergeReportCases(files.map((file) => ({ file, cases: junitCases(dir, [file]) })));
+  const shown = new Set(beside.filter((c) => c.status === 'failed').map(caseKey));
   return cases.some((c) => c.status === 'failed' && !shown.has(caseKey(c)));
 }
 
@@ -736,7 +739,7 @@ export async function run(args, ctx) {
             messages.push({ key: 'runtests.rerun_recorded', params: { path: STAMP_FILE, layer } });
           }
           // A new failure, or a test now skipped, is offered to trace like that of any filtered run.
-          if (newFailure(stamp, layer, cases) || lost) saveReports(stage, written, junitDir, `${FILTERED_PREFIX}${relative(junitDir, stage).slice(AFFECTED_STAGE.length)}@`);
+          if (lost || newFailure(junitDir, [...junitSnapshot(junitDir).keys()], cases)) saveReports(stage, written, junitDir, `${FILTERED_PREFIX}${relative(junitDir, stage).slice(AFFECTED_STAGE.length)}@`);
           const again = open.filter((f) => record?.failed.includes(f.name));
           if (again.length) return stop(1, 'runtests.affected.failed_again', { tests: failureLabels(again) });
           if (record?.invalidated) return stop(1, 'runtests.affected.adverse', { layers: layer });
@@ -781,7 +784,7 @@ export async function run(args, ctx) {
       const skipped = cases.filter((c) => c.status === 'skipped');
       const earlier = skipped.length && preserve ? junitCases(backup ?? junitDir, [...canonicalBefore.keys()]) : [];
       const skippedProof = skipped.some((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname));
-      const adverse = skippedProof || (preserve ? newFailure(previous, layer, cases) : failures.length > 0);
+      const adverse = skippedProof || (preserve ? newFailure(backup ?? junitDir, [...canonicalBefore.keys()], cases) : failures.length > 0);
       // Which reports are this layer's, as they were when it ended (a later layer may overwrite one).
       const reports = fullBattery ? changed.map((file) => ({ file: prefix + file, sha256: sha256(readFileSync(join(source, file))) })) : [];
       let paths = changed.map((file) => join(source, file));

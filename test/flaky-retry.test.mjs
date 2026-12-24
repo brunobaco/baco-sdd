@@ -238,6 +238,21 @@ test('a re-run that breaks another test invalidates the battery, and the trace s
   assert.equal((await cli(dir, ['--affected'])).code, 65);
 });
 
+test('a failing re-run is offered to the trace unless the reports beside it already show that failure', async () => {
+  const again = ['--layer', 'api', '--quick', '--', 'tests/soma.test.js'];
+  const offered = (dir) => readdirSync(join(dir, '.baco/junit')).filter((f) => f.startsWith('.baco-filtered-') && f.endsWith('.xml'));
+  const shown = await failedBattery();
+  assert.equal((await cli(shown, again, { FAIL_ON: '1' })).code, 1);
+  assert.deepEqual(offered(shown), [], 'the battery report shows it, until an extension resolves it');
+  await refusedTrace(shown, 'failed in the battery and in the re-run');
+  // The whole layer ran again and passed, so its report no longer shows the failure of the battery.
+  const replaced = await failedBattery();
+  assert.equal((await cli(replaced, ['--layer', 'api'])).code, 0);
+  assert.equal((await cli(replaced, again, { FAIL_ON: '1' })).code, 1);
+  assert.equal(offered(replaced).length, 1);
+  await refusedTrace(replaced, 'the last run of the test failed');
+});
+
 test('a re-run that shows nothing, or during which the code changed, proves nothing', async () => {
   const silent = await failedBattery();
   let r = await cli(silent, ['--affected'], { SILENT: '1' });
