@@ -144,9 +144,22 @@ test('a conferência line takes the state before or after the finding, and any o
     assert.deepEqual([id, resolved, location, text], ['FIX-01', true, 'src/a.js:10', 'valida o dono'], line);
   }
   for (const line of ['- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor', '- FIX-01 a.js:10 - não resolvido: falta o dono',
-    '- ainda aberto FIX-01 a.js:10 - falta', '- [resolvido] FIX-01 a.js:10 - resolvido parcialmente', '- FIX-01 a.js:10 - aberto']) {
+    '- ainda aberto FIX-01 a.js:10 - falta', '- [resolvido] FIX-01 a.js:10 - resolvido parcialmente', '- FIX-01 a.js:10 - aberto',
+    '- [fechado] FIX-01 a.js:10 - fechado na tela, mas ainda aberto no servidor', '- [fechado] FIX-01 a.js:10 - fechado na tela mas não resolvido no servidor',
+    '- FIX-01 a.js:10 - fechado na tela, porém continua aberto', '- [resolvido] FIX-01 a.js:10 - parcialmente corrigido', '- [resolvido] FIX-01 a.js:10 - pendente de teste',
+    '- [resolvido] FIX-01 a.js:10 - pendente o teste do servidor', '- [resolvido] FIX-01 a.js:10 - itens 1 e 2: pendentes no servidor']) {
     assert.equal(check(line).resolved, false, line);
   }
+  // A state word that is part of a sentence does not take the place of the state the line says.
+  for (const [line, text] of [['- [resolvido] FIX-01 a.js:10 - Pendentes e concluídos agora aparecem em abas separadas.', 'Pendentes e concluídos agora aparecem em abas separadas.'],
+    ['- [resolvido] FIX-01 a.js:10 - Aberto o modal, o foco vai para o primeiro campo', 'Aberto o modal, o foco vai para o primeiro campo'],
+    ['- FIX-01 a.js:10 - resolvido: a lista atualiza, mas aberto o modal ela espera', 'a lista atualiza, mas aberto o modal ela espera'],
+    ['- FIX-01 a.js:10 - Pendentes e concluídos em abas separadas: resolvido', 'Pendentes e concluídos em abas separadas: resolvido']]) {
+    const { resolved, text: said } = check(line);
+    assert.deepEqual([resolved, said], [true, text], line);
+  }
+  // With no other state in the line, it is the only word there is about it.
+  assert.equal(check('- FIX-01 a.js:10 - pendentes e concluídos na mesma aba').resolved, false);
   assert.equal(check('- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor').text, 'fechado na tela, aberto no servidor');
   assert.equal(check('- FIX-01 a.js:10 - não resolvido: falta o dono').text, 'falta o dono');
   // Two findings in one line, something else before the identifier, or no evidence: not read by guess.
@@ -488,4 +501,12 @@ test('fix-wave reports an earlier finding left open by the final review', async 
   const r = await cli(root, 'fix-wave', 'ENT-001', '--final', `${dir}/revisao/revisao-final-01.md`, '--json');
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(JSON.parse(r.out).pending.map((p) => p.reason), ['previous_open']);
+});
+
+test('fix-wave refuses a final review that approves over an open conferência item, saying why', async (t) => {
+  const root = await project(t, 'enxuto');
+  write(root, `${dir}/revisao/revisao-final-01.md`, doc('aprovado', 'Conferência', '- [aberto] FIX-01 a.js:10 - crítico, ainda permite acesso indevido'));
+  const r = await cli(root, 'fix-wave', 'ENT-001', '--final', `${dir}/revisao/revisao-final-01.md`, '--json');
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.equal(JSON.parse(r.out).error.key, 'verdict.invalid');
 });

@@ -160,14 +160,15 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
     const match = /revisao-final-(\d+)(-(?:back|front)-end)?\.md$/i.exec(basename(path));
     const round = number(match ? Number(match[1]) : i + 1);
     const source = 'revisão final ' + round;
-    let parsed;
-    try { parsed = parseVerdict(readText(resolve(ctx.cwd, path)), { lean: true }); }
-    catch (e) {
+    let parsed, outcome;
+    try {
+      parsed = parseVerdict(readText(resolve(ctx.cwd, path)), { lean: true });
+      if (parsed.verdict === 'bloqueio') return failure(3, 'wave.blocked', { path });
+      outcome = leanOutcome(parsed, context);
+    } catch (e) {
       if (!(e instanceof VerdictError)) throw e;
       return failure(1, 'verdict.invalid', { reason: t(ctx.lang, e.reason.key, e.reason.params) });
     }
-    if (parsed.verdict === 'bloqueio') return failure(3, 'wave.blocked', { path });
-    const outcome = leanOutcome(parsed, context);
     pending.push(...outcome.pending.map(p => ({ ...p, report: path })));
     for (const text of parsed.outOfScope ?? []) pending.push({ report: path, text, reason: 'fora' });
     for (const p of outcome.open ?? []) pending.push({ report: path, text: p.text, reason: 'previous_open' });

@@ -104,13 +104,23 @@ function citedSeverity(body) {
   return /\bsugest(?:ao|oes)\b/.test(text) ? SEVERITIES.sugestao : null;
 }
 
+// An open state word that belongs to a sentence: its plural subject (`Pendentes e concluídos agora aparecem`)
+// or what comes first in it (`Aberto o modal, o foco muda`). Followed by what completes a state (`aberto no
+// servidor`, `pendente de teste`), or in doubt, it is the state.
+const COMPLEMENT = '(?:n[ao]s?|em|d[aeo]s?|por|porque|pois|para|pra|com|sem|ate|so|somente|apenas|ainda|quando|se)\\b';
+const IN_SENTENCE = new RegExp(`^(?:(?:re)?abert[oa]s|pendentes)\\s+(?!${COMPLEMENT})[a-z]|^(?:re)?abert(?:o\\s+o|a\\s+a)\\s`);
+
 // Every state the line says: the one that opens it and the ones that follow a separator (dash, hyphen
 // between spaces, colon, comma, semicolon, opening parenthesis or bracket, end of a sentence does not
-// count). A state word in the middle of a sentence is just a word.
+// count), or a `mas` that corrects one of those. A state word in the middle of a sentence is just a word;
+// one that starts a sentence is a state only when the line says no other.
 function statesOf(body) {
   const text = plain(body.replace(/`[^`]*`/g, ' x '));
-  const after = [...text.matchAll(/(?:[—–:;,([]|\s-(?=\s))\s*/g)].map((m) => stateOf(text.slice(m.index + m[0].length)));
-  return [openingState(body), ...after].filter((state) => state !== null);
+  const after = (separator) => [...text.matchAll(separator)].map((m) => text.slice(m.index + m[0].length)).filter((s) => stateOf(s) !== null);
+  const labels = (list) => list.filter((s) => !IN_SENTENCE.test(s)).map(stateOf);
+  const found = after(/(?:[—–:;,([]|\s-(?=\s))\s*/g);
+  const said = [openingState(body), ...labels(found)].filter((state) => state !== null);
+  return said.length ? [...said, ...labels(after(/\b(?:mas|porem)\s+/g))] : found.map(stateOf);
 }
 
 // Set aside in words or by its label: `(fora da promessa)`, `fora da rodada`, `Promessa: fora`.
