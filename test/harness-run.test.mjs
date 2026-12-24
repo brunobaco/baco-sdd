@@ -919,7 +919,10 @@ test('harness-run: a call started before --note was required still gets a descri
 // 1.22: the effort a call runs with is the effort the plan approved, and an account is verified by the calls it answers.
 const taskFile = (row) => `# T-001 | exemplo\n\n| Campo | Valor |\n|---|---|\n| Entrega | \`ENT-001\` |\n| Harness e modelo | \`${row}\` |\n`;
 const withTask = (row) => project({ 'docs/entregas/ENT-001-exemplo/tarefas/T-001.md': taskFile(row) });
-const planned = (extra) => reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1', ...extra]);
+// The task's row is about who builds it, so these calls are of an implementer; a reviewer is compared
+// with the plan's agents table (review-task.test.mjs).
+const planned = (extra) => reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1', ...extra])
+  .map((a) => (a === 'task-reviewer' ? 'implementer-standard' : a));
 
 test('harness-run start: a call whose effort differs from the plan is refused before anything is chosen or called', async () => {
   resetCalls();
@@ -933,7 +936,7 @@ test('harness-run start: a call whose effort differs from the plan is refused be
   assert.equal(calls().length, 0);
   assert.equal(existsSync(join(dir, '.baco', 'logs', 'harness-run')), false, 'no run was created');
   // Codex: the plan says medium and the call asks for high.
-  const cx = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto', '--prompt', 'Leia', '--answer', '.baco/logs/r.md',
+  const cx = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'alto', '--prompt', 'Leia', '--answer', '.baco/logs/r.md',
     '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 rodada 1']);
   assert.equal(cx.code, 1);
   assert.equal(cx.data.refused[0].key, 'hrun.effort_differs');

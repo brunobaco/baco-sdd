@@ -8,7 +8,8 @@ import { prepareCodex, restoreCodex, strictCodex } from '../lib/codex-task.mjs';
 import { harnessTool } from '../lib/config.mjs';
 import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
 import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
-import { compareEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
+import { compareEffort, effectiveEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
+import { plannedReviewer, roleOf } from '../lib/planagents.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
@@ -20,7 +21,7 @@ import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.
 import { deliveriesInPaths } from '../lib/stages.mjs';
 import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
-const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
+const TASK_IN = /\b((?:T|FIX|INT|CI)-\d+)\b/;
 
 export const needsRepo = true;
 export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--verify denial] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
@@ -241,7 +242,15 @@ async function startOne(c, ctx, root) {
   // The effort the plan approved for the task against the one this call runs with: never a silent change.
   let planned = null;
   const plannedTask = v.ent ? TASK_IN.exec(v.note ?? '')?.[1] : null;
-  if (plannedTask) {
+  const role = roleOf(v.agent);
+  if (plannedTask && !implementer && role !== null && role !== 'implementer') {
+    // The task's row is about who builds it; a reviewer's effort is in the plan's agents table.
+    try {
+      const plan = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'plano.md'), 'utf8');
+      const approved = plannedReviewer(plan, ctx.config, v.agent, { names: [v.harness], model: v.model, effort: effectiveEffort({ tool, model: v.model, effort: v.effort }) });
+      planned = approved && { model: approved.model, effort: approved.effort };
+    } catch { planned = null; }
+  } else if (plannedTask) {
     try {
       const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
       planned = plannedFor(planCell(md), [v.harness, toolName, tool], tool);
