@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRepo as makeRepoRaw, commit } from './helpers/tmprepo.mjs';
 import { parseLocalEnv, readLocalEnv } from '../skills/baco-sdd/scripts/lib/localenv.mjs';
-import { acquireQueue, QueueTimeoutError, QueueBlockedError } from '../skills/baco-sdd/scripts/lib/queue.mjs';
+import { acquireQueue, QueueTimeoutError, QueueBlockedError, takeOver } from '../skills/baco-sdd/scripts/lib/queue.mjs';
 import { shellQuote, codePathspecs } from '../skills/baco-sdd/scripts/commands/run-tests.mjs';
 
 const BACO = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));
@@ -83,6 +83,13 @@ test('queue: a stale lock (dead pid) is taken over', async () => {
   assert.equal(JSON.parse(read(tmp, `${LOCK}/owner.json`)).pid, process.pid);
   q.release();
   assert.ok(!existsSync(join(tmp, LOCK)));
+});
+
+test('queue: a lock with no owner file, judged abandoned, is put back when a live run took it meanwhile', () => {
+  const tmp = tmpQ();
+  holdLock(tmp, { pid: process.ppid, token: 'new' });
+  assert.equal(takeOver(join(tmp, LOCK), null), true);
+  assert.equal(JSON.parse(read(tmp, `${LOCK}/owner.json`)).token, 'new');
 });
 
 test('queue: a live holder makes it wait (onWait once) and time out with the holder', async () => {
