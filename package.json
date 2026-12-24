@@ -1,6 +1,6 @@
 {
   "name": "baco-sdd",
-  "version": "1.23.2",
+  "version": "1.24.0",
   "private": true,
   "type": "module",
   "description": "BACO-SDD verification engine: spec-driven development from idea to verified delivery.",
