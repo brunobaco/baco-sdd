@@ -147,19 +147,24 @@ test('a conferência line takes the state before or after the finding, and any o
     '- ainda aberto FIX-01 a.js:10 - falta', '- [resolvido] FIX-01 a.js:10 - resolvido parcialmente', '- FIX-01 a.js:10 - aberto',
     '- [fechado] FIX-01 a.js:10 - fechado na tela, mas ainda aberto no servidor', '- [fechado] FIX-01 a.js:10 - fechado na tela mas não resolvido no servidor',
     '- FIX-01 a.js:10 - fechado na tela, porém continua aberto', '- [resolvido] FIX-01 a.js:10 - parcialmente corrigido', '- [resolvido] FIX-01 a.js:10 - pendente de teste',
-    '- [resolvido] FIX-01 a.js:10 - pendente o teste do servidor', '- [resolvido] FIX-01 a.js:10 - itens 1 e 2: pendentes no servidor']) {
+    '- [resolvido] FIX-01 a.js:10 - pendente o teste do servidor', '- [resolvido] FIX-01 a.js:10 - itens 1 e 2: pendentes no servidor',
+    '- FIX-01 a.js:10 - corrigido no cadastro, pendentes as verificações de permissão na edição e na exclusão',
+    '- [resolvido] FIX-01 a.js:10 - corrigido no cadastro, pendentes testes de permissão', '- [resolvido] FIX-01 a.js:10 - corrigido na tela, mas pendentes os testes',
+    '- FIX-01 a.js:10 - resolvido na tela, aberto o problema no servidor', '- FIX-01 a.js:10 - resolvido na tela, abertas duas falhas no servidor']) {
     assert.equal(check(line).resolved, false, line);
   }
-  // A state word that is part of a sentence does not take the place of the state the line says.
+  // An open and a closed word together name two groups of things, not the state of the finding.
   for (const [line, text] of [['- [resolvido] FIX-01 a.js:10 - Pendentes e concluídos agora aparecem em abas separadas.', 'Pendentes e concluídos agora aparecem em abas separadas.'],
-    ['- [resolvido] FIX-01 a.js:10 - Aberto o modal, o foco vai para o primeiro campo', 'Aberto o modal, o foco vai para o primeiro campo'],
-    ['- FIX-01 a.js:10 - resolvido: a lista atualiza, mas aberto o modal ela espera', 'a lista atualiza, mas aberto o modal ela espera'],
-    ['- FIX-01 a.js:10 - Pendentes e concluídos em abas separadas: resolvido', 'Pendentes e concluídos em abas separadas: resolvido']]) {
+    ['- [resolvido] FIX-01 a.js:10 - Fechados e abertos agora aparecem em abas separadas', 'Fechados e abertos agora aparecem em abas separadas'],
+    ['- FIX-01 a.js:10 - Pendentes e concluídos em abas separadas: resolvido', 'Pendentes e concluídos em abas separadas: resolvido'],
+    ['- FIX-01 - Pendentes e concluídos agora aparecem em abas separadas: resolvido', 'Pendentes e concluídos agora aparecem em abas separadas: resolvido']]) {
     const { resolved, text: said } = check(line);
     assert.deepEqual([resolved, said], [true, text], line);
   }
-  // With no other state in the line, it is the only word there is about it.
-  assert.equal(check('- FIX-01 a.js:10 - pendentes e concluídos na mesma aba').resolved, false);
+  // With no state in the line, the finding is still open.
+  for (const line of ['- FIX-01 a.js:10 - pendentes e concluídos na mesma aba', '- FIX-01 a.js:10 - fechados e abertos na mesma aba', '- FIX-01 a.js:10 - corrigidos e pendentes de teste os dois casos']) {
+    assert.equal(check(line).resolved, false, line);
+  }
   assert.equal(check('- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor').text, 'fechado na tela, aberto no servidor');
   assert.equal(check('- FIX-01 a.js:10 - não resolvido: falta o dono').text, 'falta o dono');
   // Two findings in one line, something else before the identifier, or no evidence: not read by guess.

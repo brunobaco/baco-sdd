@@ -73,21 +73,19 @@ function bareSeverity(line) {
   return unbracketedSeverity(`- ${rest}`);
 }
 
-// The state of an earlier finding: the word that opens the line, possibly after its severity, its
-// identifiers or the number of the review it came from.
+// Where the line about an earlier finding opens with a state word, possibly after its severity, its
+// identifiers or the number of the review it came from: the text from that word on, or null.
 function openingState(body) {
   let text = plain(body);
   for (;;) {
     text = text.replace(/^[\s,;:.()—–-]+/, '');
     const bracket = /^\[\s*([^\]]*?)\s*\]/.exec(text);
     if (bracket) {
-      const state = stateOf(text.slice(1));
-      if (state !== null) return state;
+      if (stateOf(text.slice(1)) !== null) return text.slice(1);
       text = text.slice(bracket[0].length);
       continue;
     }
-    const state = stateOf(text);
-    if (state !== null) return state;
+    if (stateOf(text) !== null) return text;
     const skip = /^(?:\d+[.)]|(?:[a-z]+-)+\d+|(?:revisao|rodada|achado)\s*#?\d+|critico|bloqueante|importante|sugestao|e(?=\s))/.exec(text);
     if (!skip) return null;
     text = text.slice(skip[0].length);
@@ -104,23 +102,25 @@ function citedSeverity(body) {
   return /\bsugest(?:ao|oes)\b/.test(text) ? SEVERITIES.sugestao : null;
 }
 
-// An open state word that belongs to a sentence: its plural subject (`Pendentes e concluídos agora aparecem`)
-// or what comes first in it (`Aberto o modal, o foco muda`). Followed by what completes a state (`aberto no
-// servidor`, `pendente de teste`), or in doubt, it is the state.
-const COMPLEMENT = '(?:n[ao]s?|em|d[aeo]s?|por|porque|pois|para|pra|com|sem|ate|so|somente|apenas|ainda|quando|se)\\b';
-const IN_SENTENCE = new RegExp(`^(?:(?:re)?abert[oa]s|pendentes)\\s+(?!${COMPLEMENT})[a-z]|^(?:re)?abert(?:o\\s+o|a\\s+a)\\s`);
+// An open and a closed word together, which name two groups of things (`Pendentes e concluídos agora aparecem
+// em abas separadas`) and never the state of one finding. The only reading of a state word as part of a
+// sentence: any other shape is in doubt, and counts.
+const OPEN_ONES = '(?:(?:re)?abert[oa]s|pendentes)';
+const DONE_ONES = '(?:fechad|resolvid|corrigid|concluid|finalizad|encerrad|aprovad|arquivad|cancelad|feit|pag)[oa]s';
+const TWO_GROUPS = new RegExp(`^(?:${OPEN_ONES}\\s+(?:e|ou)\\s+${DONE_ONES}|${DONE_ONES}\\s+(?:e|ou)\\s+${OPEN_ONES})\\b`);
 
 // Every state the line says: the one that opens it and the ones that follow a separator (dash, hyphen
 // between spaces, colon, comma, semicolon, opening parenthesis or bracket, end of a sentence does not
-// count), or a `mas` that corrects one of those. A state word in the middle of a sentence is just a word;
-// one that starts a sentence is a state only when the line says no other.
+// count), or a `mas` that corrects one of those. A state word in the middle of a sentence is just a word.
+// A line that only names two groups says none, and its finding is still open.
 function statesOf(body) {
   const text = plain(body.replace(/`[^`]*`/g, ' x '));
   const after = (separator) => [...text.matchAll(separator)].map((m) => text.slice(m.index + m[0].length)).filter((s) => stateOf(s) !== null);
-  const labels = (list) => list.filter((s) => !IN_SENTENCE.test(s)).map(stateOf);
-  const found = after(/(?:[—–:;,([]|\s-(?=\s))\s*/g);
-  const said = [openingState(body), ...labels(found)].filter((state) => state !== null);
-  return said.length ? [...said, ...labels(after(/\b(?:mas|porem)\s+/g))] : found.map(stateOf);
+  const states = (list) => list.filter((s) => !TWO_GROUPS.test(s)).map(stateOf);
+  const found = [openingState(body), ...after(/(?:[—–:;,([]|\s-(?=\s))\s*/g)].filter((s) => s !== null);
+  const said = states(found);
+  if (said.length) return [...said, ...states(after(/\b(?:mas|porem)\s+/g))];
+  return found.length ? [false] : [];
 }
 
 // Set aside in words or by its label: `(fora da promessa)`, `fora da rodada`, `Promessa: fora`.
