@@ -1,10 +1,22 @@
-// The full battery stamp extended by diff (`run-tests --affected`): which code changed between two
-// commits, which changes always need the whole battery (tests.full_paths), and whether a stamp's
-// chain of extensions still holds. Shared by run-tests (writes and reuses the stamp) and merge-check.
+// The full battery stamp: which code it proves, its extensions by diff (`run-tests --affected`), the
+// changes that always need the whole battery (tests.full_paths) and what became of each failure.
+// Shared by run-tests (writes and reuses the stamp), merge-check and trace.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { globToRegExp } from './glob.mjs';
+import { caseKey, normFile } from './junit.mjs';
 
 export const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+// Battery stamp: written by a full `run-tests --all` (no --quick, no extra args).
+export const LOGS_DIR = '.baco/logs';
+export const STAMP_FILE = `${LOGS_DIR}/bateria-completa.json`;
+
+export function readStamp(root) {
+  try { return JSON.parse(readFileSync(join(root, STAMP_FILE), 'utf8')); } catch { return null; }
+}
 
 // Pathspecs of what counts as code for the battery: everything except the delivery records
 // (<docs_root>/entregas/**) and the Markdown documents under <docs_root> (specs, QA files, plans).
@@ -91,4 +103,144 @@ export function resolvedByExtensions(extensions) {
     }
   }
   return out;
+}
+
+export const gitText = (args, root) => {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 ? r.stdout.trim() : null;
+};
+
+// Uncommitted changes to code (codePathspecs), leaving out what the engine and the tests write
+// (.baco/logs/, the JUnit folder). When git cannot tell, the tree counts as dirty (fail safe).
+export function treeDirty(root, config) {
+  const specs = [...codePathspecs(config), `:(exclude)${LOGS_DIR}/**`];
+  const junit = String(config?.tests?.junit_dir ?? '.baco/junit').replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  if (junit && !junit.startsWith('/') && !junit.startsWith('..')) specs.push(`:(exclude)${junit}/**`);
+  const out = gitText(['status', '--porcelain', '--untracked-files=all', '--', ...specs], root);
+  return out === null ? true : out !== '';
+}
+
+// The code of this checkout now, to compare with the stamp's: { head, dirty }.
+export const currentCode = (root, config) => ({ head: gitText(['rev-parse', 'HEAD'], root), dirty: treeDirty(root, config) });
+
+// Whether `code` ({ head, dirty }) is the code the stamp proves: its head or, when extended by diff,
+// the head of its last extension (an unbroken chain), with no code change since. A commit that only
+// changes documents keeps it.
+export function matchesBattery(root, code, stamp, config) {
+  if (!stamp || stamp.dirty !== false || !code || code.dirty !== false || !code.head || !SHA_RE.test(String(stamp.head))) return false;
+  const chain = extensionChain(root, stamp, config);
+  if (!chain.ok) return false;
+  if (chain.head === code.head) return true;
+  return spawnSync('git', ['diff', '--quiet', chain.head, code.head, '--', ...codePathspecs(config)], { cwd: root, stdio: 'ignore' }).status === 0;
+}
+
+// A flaky test fails once and then passes in FLAKY_PASSES re-runs of only what failed, on the same
+// code; failing in any re-run makes it a real failure, so re-running more often never turns a
+// failure into a pass.
+export const FLAKY_PASSES = 2;
+
+const textList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+const sameFile = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+// Whether a re-run entry shows a battery failure passing, in at least `times` cases (the test may run in
+// several browsers, which the report does not name: an entry with options, which may have chosen some of
+// them, does not tell). By name and file. An entry recorded before `passedIn` names no file per test: its
+// arguments must point to this file and to none of the `others`, the failures of the same name elsewhere.
+// An entry that failed, was invalidated, lists the name as failed too, or has no name lists proves nothing.
+function showsPassing(rerun, failure, times, others) {
+  if (rerun.exit !== 0 || rerun.invalidated === true || textList(rerun.failed).includes(failure.name)) return false;
+  if (!textList(rerun.passed).includes(failure.name)) return false;
+  const args = textList(rerun.args);
+  if (times > 1 && args.some((a) => a.startsWith('-'))) return false;
+  if (rerun.passedIn === undefined) {
+    const given = (f) => !f.file || args.some((a) => sameFile(normFile(a), normFile(f.file)));
+    return times === 1 && given(failure) && !others.some(given);
+  }
+  if (!Array.isArray(rerun.passedIn)) return false;
+  const key = caseKey(failure);
+  return rerun.passedIn.filter((p) => p && p.name === failure.name && (!failure.file || (typeof p.file === 'string' && caseKey(p) === key))).length >= times;
+}
+
+// What became of each battery failure, for `merge-check`, `trace` and `run-tests --affected`:
+// - `resolved`: an extension re-ran it and saw it passing, and it did not fail after that;
+// - `flaky`: FLAKY_PASSES re-runs show it passing and none shows it failing;
+// - `failed_again`: it failed in a re-run, so it is a real failure;
+// - `unproven`: anything else. Re-runs do not count once the stamp was extended (other code).
+// Returns { failures: [{ layer, name, file, status }], unlisted, adverse }: `unlisted` are the failed
+// layers that named no failure, `adverse` the layers whose filtered run changed the battery's result.
+export function classifyFailures(stamp, extensions = []) {
+  const resolved = resolvedByExtensions(extensions);
+  const reruns = (Array.isArray(stamp?.reruns) ? stamp.reruns : []).filter((r) => r && typeof r === 'object');
+  const out = { failures: [], unlisted: [], adverse: [...new Set(reruns.filter((r) => r.invalidated === true).map((r) => r.layer))] };
+  for (const l of Array.isArray(stamp?.layers) ? stamp.layers : []) {
+    if (l.exit === 0) continue;
+    const failures = (Array.isArray(l.failures) ? l.failures : []).filter((f) => f && typeof f === 'object');
+    if (!failures.length) { out.unlisted.push(l.layer); continue; }
+    const own = reruns.filter((r) => r.layer === l.layer);
+    const named = (f) => typeof f.name === 'string' && f.name !== '' && (f.file == null || typeof f.file === 'string');
+    const statusOf = (f) => {
+      if (!named(f)) return 'unproven';
+      const failedAgain = own.filter((r) => textList(r.failed).includes(f.name));
+      const proof = resolved.get(`${l.layer}\0${f.name}\0${f.file ?? ''}`);
+      // Only a failure known to predate the fix is superseded.
+      if (proof) return failedAgain.some((r) => !(Date.parse(r.at) < Date.parse(proof.at))) ? 'failed_again' : 'resolved';
+      if (failedAgain.length) return 'failed_again';
+      if (extensions.length) return 'unproven';
+      // Every run of the test must show again: the report does not say in which browser it failed.
+      const same = failures.filter((x) => named(x) && caseKey(x) === caseKey(f));
+      const times = Math.max(same.length, ...same.map((x) => (Number.isInteger(x.cases) ? x.cases : 1)));
+      const others = failures.filter((x) => named(x) && x.name === f.name && !same.includes(x));
+      return own.filter((r) => showsPassing(r, f, times, others)).length >= FLAKY_PASSES ? 'flaky' : 'unproven';
+    };
+    for (const f of failures) out.failures.push({ layer: l.layer, name: f.name, file: f.file, status: statusOf(f) });
+  }
+  return out;
+}
+
+export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+// The failed cases of the battery's own reports whose failure is flaky (classifyFailures), turned into
+// passed ones marked `flaky: true`. `reports` is [{ file, cases }], `head` the commit being traced.
+// Any doubt keeps every case as it is: the stamp must be whole and hold for this code, with no
+// filtered run that changed its result; the reports of the layer must be the ones the battery
+// recorded, in tests.junit_dir and unchanged since (sha256), with exactly the failures of the stamp.
+// Returns { reports, flaky: [{ layer, name, file }] }.
+export function acceptFlaky(reports, { root, config, head }) {
+  const none = { reports, flaky: [] };
+  const stamp = readStamp(root);
+  if (!stamp || !Array.isArray(stamp.reruns) || !Array.isArray(stamp.layers)
+    || !stamp.layers.every((l) => l && typeof l === 'object' && typeof l.layer === 'string')) return none;
+  if (new Set(stamp.layers.map((l) => l.layer)).size !== stamp.layers.length) return none;
+  if (stamp.layers.every((l) => l.exit === 0)) return none;
+  const code = currentCode(root, config);
+  if (!head || code.head !== head || !matchesBattery(root, code, stamp, config)) return none;
+  const { failures, adverse } = classifyFailures(stamp, extensionChain(root, stamp, config).extensions);
+  if (adverse.length || !failures.some((f) => f.status === 'flaky')) return none;
+
+  const junitDir = resolve(root, config?.tests?.junit_dir ?? '.baco/junit');
+  const reportsOf = (l) => (Array.isArray(l.reports) ? l.reports : []);
+  const claims = stamp.layers.flatMap(reportsOf).map((r) => r?.file);
+  const marked = new Map(); // case -> marked case
+  const flaky = [];
+  for (const l of stamp.layers) {
+    const own = failures.filter((f) => f.layer === l.layer);
+    if (!own.some((f) => f.status === 'flaky')) continue;
+    const found = reportsOf(l).map((r) => {
+      if (typeof r?.file !== 'string' || claims.filter((c) => c === r.file).length !== 1) return null;
+      const path = resolve(junitDir, r.file);
+      const report = reports.find((x) => resolve(x.file) === path);
+      try { return report && sha256(readFileSync(path)) === r.sha256 ? report : null; } catch { return null; }
+    });
+    if (!found.length || found.includes(null)) continue;
+    const failed = found.flatMap((r) => r.cases).filter((c) => c.status === 'failed');
+    for (const key of new Set(own.map(caseKey))) {
+      const same = own.filter((f) => caseKey(f) === key);
+      const cases = failed.filter((c) => caseKey(c) === key);
+      if (cases.length !== same.length || same.some((f) => f.status !== 'flaky')) continue;
+      for (const c of cases) marked.set(c, { ...c, status: 'passed', flaky: true });
+      flaky.push({ layer: l.layer, name: same[0].name, file: same[0].file ?? null });
+    }
+  }
+  if (!flaky.length) return none;
+  return { reports: reports.map((r) => ({ ...r, cases: r.cases.map((c) => marked.get(c) ?? c) })), flaky };
 }

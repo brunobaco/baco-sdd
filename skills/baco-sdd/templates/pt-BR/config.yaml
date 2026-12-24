@@ -231,13 +231,13 @@ provenance:
 #   uses_ai: off              # on = o sistema usa IA; o método também liga quando uma spec ou ADR traz IA
 
 # Tamanho da conversa. Conversa muito longa fica mais cara a cada passo e lembra pior dos detalhes;
-# como o estado do trabalho fica salvo nos arquivos, continuar numa conversa nova custa pouco.
+# trocar cedo demais também custa, porque cada conversa nova relê os arquivos para se situar.
 # Passado esse tamanho, em qualquer fase, o agente salva onde parou e continua numa conversa nova
 # sem perguntar (fora da Ratoeira, deixa o pedido pronto para colar e segue nesta).
 context:
-  handoff_at: 180000   # a partir de quantos tokens de contexto continuar numa conversa nova
-  # by_tool: { antigravity: 250000, claude-code: 180000, codex: 180000 }  # exemplo opcional por ferramenta
+  handoff_at: 300000   # a partir de quantos tokens de contexto continuar numa conversa nova
                        # (cada passo relê a conversa inteira; a nova retoma pelos arquivos)
+  # by_tool: { antigravity: 300000, claude-code: 300000, codex: 250000 }  # exemplo opcional por ferramenta
 # O começo enxuto da conversa (integrações que o projeto não usa, desligadas só nele) não fica
 # aqui: fica em .claude/settings.local.json (Claude Code) ou .codex/config.toml (Codex), fora do git.
 

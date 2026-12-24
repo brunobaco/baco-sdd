@@ -14,7 +14,7 @@
 //   become a permission card nobody answers.
 // In any BACO project (even before `Situação: rodando`, e.g. phase 4 checks or phase 6 section 1A),
 // a Bash/run_command call to another AI tool (`antigravity`/`agy`, `codex exec`, `opencode run`,
-// `claude -p`, and `baco harness-run start`, which starts them) must run alone (at most
+// `claude -p`, and `baco harness-run start` or `review-task --start`, which start them) must run alone (at most
 // `cd <dir> &&` before it), never chained with `;`, `&&` after the call, `||`, `|`, newlines or shell
 // loops, which break sandbox exceptions and falsely trigger `permissions.ask` rules. Also in any BACO
 // project, `baco harness-answer` and `baco harness-run wait` must run with their output whole (no
@@ -199,6 +199,9 @@ function externalHarnessOf(segment) {
   // written for it in Claude Code (`node *baco.mjs harness-run start *`) matches.
   const after = engineCommandEnd(tokens, i, 'harness-run');
   if (after !== -1 && tokens[after] === 'start') return 'baco harness-run start';
+  // `baco review-task ... --start` starts the reviewer through that same harness-run.
+  const review = engineCommandEnd(tokens, i, 'review-task');
+  if (review !== -1 && tokens.slice(review).includes('--start')) return 'baco review-task --start';
   return null;
 }
 
@@ -274,6 +277,8 @@ function runsHarnessAnswer(segment) {
   let i = 0;
   while (i < tokens.length && (SHELL_PREFIX_WORDS.has(tokens[i]) || ENV_ASSIGN.test(tokens[i]))) i++;
   if (engineCommandEnd(tokens, i, 'harness-answer') !== -1) return true;
+  const review = engineCommandEnd(tokens, i, 'review-task');
+  if (review !== -1) return tokens.slice(review).includes('--start') && tokens.slice(review).includes('--wait');
   const after = engineCommandEnd(tokens, i, 'harness-run');
   return after !== -1 && (tokens[after] === 'wait' ||
     (tokens[after] === 'start' && tokens.slice(after + 1).includes('--wait')));
@@ -292,7 +297,7 @@ function hidesStdout(segment) {
 // True when `baco harness-answer` or `baco harness-run wait` runs with its output piped into another
 // command or its stdout redirected away from the conductor.
 export function findFilteredHarnessAnswer(command) {
-  if (!command || !/harness-(?:answer|run)/.test(command)) return false;
+  if (!command || !/harness-(?:answer|run)|review-task/.test(command)) return false;
   const { segments, operators } = splitShellSegments(command);
   for (let i = 0; i < segments.length; i++) {
     if (!runsHarnessAnswer(segments[i])) continue;
@@ -349,7 +354,7 @@ const cardProneReason = (run, prog, mode) => `BACO, execução autônoma (${run.
 
 const rmVariableReason = (run) => `BACO, execução autônoma (${run.id}): "rm" com variável no alvo cai numa trava do Claude Code que pede o ok de uma pessoa em qualquer modo, Bypass inclusive (uma variável vazia viraria "rm -rf /"), e sem ninguém olhando o pedido expira e o comando é recusado. Para tirar a pasta de uma tarefa juntada, use "baco worktree-remove <pasta>": ele apaga só os arquivos vazios conhecidos e roda "git worktree remove" sem forçar. Para outro arquivo, escreva o caminho por extenso, sem variável.${handoffStatusNote(run)}`;
 
-const filteredAnswerReason ='BACO: rode o "baco harness-answer" e o "baco harness-run wait" sozinhos e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas deles dizem o que fazer em seguida: na Ratoeira, quais conversas concluir com os links prontos; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
+const filteredAnswerReason ='BACO: rode o "baco harness-answer", o "baco harness-run wait" e o "baco review-task --start --wait" sozinhos e sem filtro, lendo a saída inteira (sem "| head", "| tail", "| grep", "| cut" e sem "> arquivo"; "2>&1" pode). As linhas deles dizem o que fazer em seguida: na Ratoeira, quais conversas concluir com os links prontos; numa cota esgotada, a próxima conta; numa negação, a retomada. Cortar a saída já deixou conversas abertas numa entrega real.';
 
 function escapeRegExp(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');

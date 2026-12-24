@@ -81,6 +81,7 @@ Tarefa com parada humana leva a palavra `PARADA` ao lado do código na coluna `T
 | Papel | O que faz | Nível | Harness | Modelo e esforço | Máximo de revisões |
 |---|---|---|---|---|---|
 | `<ex.: implementador padrão>` | `<o que faz>` | `<leve, medio ou forte>` | `<ferramenta de IA, de harnesses; com roles, também as reservas em ordem: "reserva: <ferramenta>">` | `<modelo e esforço reais, de cada uma>` | `<revisões por tarefa, contando a primeira: de review.task_rounds (mecânica 2, padrão 3, arriscada 4) ou outro com o motivo; só a correção antes da última revisão usa um nível acima>` |
+| `<revisor de tarefa>` | `revisa cada tarefa, só leitura` | `<leve, medio ou forte>` | `<ferramentas em ordem, por exemplo: "codex; reserva: claude-code">` | `<modelo exato e esforço de cada uma, na mesma ordem, por exemplo: "modelo exato, alto; sonnet, alto">` | `não se aplica` |
 | `<revisor do PR>` | `revisa o PR da entrega, só leitura, sem ver docs/entregas/` | `forte` | `<ferramenta com modelo de família independente da construção, também nas reservas>` | `<modelo e esforço reais>` | `<review.external_rounds_max>` |
 | `<localizador, se for usado>` | `acha onde está a informação e devolve o trecho literal` | `leve` | `<ferramenta>` | `<modelo e esforço reais>` | `não se aplica` |
 

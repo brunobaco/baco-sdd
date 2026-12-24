@@ -7,7 +7,7 @@ import { affectedCommand, layerCommand, loadConfig, protectedBranches, reviewMod
 import { codeChanges, fullPathMatches } from '../lib/battery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
-import { leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
+import { leanOutcome, leftOpen, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { leanContext } from './import-verdict.mjs';
 import { removeSandboxEmptyStubs } from './cleanup-branches.mjs';
 import { run as remove } from './worktree-remove.mjs';
@@ -16,13 +16,16 @@ import { logCommandEvent } from '../lib/events.mjs';
 
 export const usage = 'baco task-close <TASK-ID>... --ent ENT-NNN [--json] [--cwd <dir>]';
 
-function approved(ctx, dir, file) {
+// What a report that approves its task leaves for the conductor to see: earlier findings still open and the
+// number of lines read as observations. null when it does not approve.
+function readApproval(ctx, dir, file) {
   try {
     const lean = reviewMode(ctx.config) === 'enxuto';
     const parsed = parseVerdict(readText(file), { lean });
-    return parsed.verdict === 'aprovado' && (!lean || !leanOutcome(parsed, leanContext(ctx, dir)).fixes.length);
+    if (parsed.verdict !== 'aprovado' || (lean && leanOutcome(parsed, leanContext(ctx, dir)).fixes.length)) return null;
+    return { open: leftOpen(parsed).map((p) => p.text), observations: parsed.observations?.length ?? 0 };
   } catch (e) {
-    if (e instanceof VerdictError) return false;
+    if (e instanceof VerdictError) return null;
     throw e;
   }
 }
@@ -36,6 +39,23 @@ function fastLayers(config) {
 
 const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 
+// Every file of a task folder that is not in HEAD as it is on disk (staged, changed or untracked).
+export const uncommitted = (folder) => new Set([
+  ...names(folder, ['diff', '--no-renames', '--name-only', '-z', 'HEAD']),
+  ...names(folder, ['diff', '--cached', '--no-renames', '--name-only', '-z']),
+  ...names(folder, ['ls-files', '-z', '--others', '--exclude-standard']),
+]);
+
+// What HEAD is compared with to see what the task changed since the commit `reviewed`: that commit
+// or, when the delivery branch was brought into the task folder after it, the tree of the clean merge of
+// both, so what came from the delivery does not count. `base` is null when git cannot compute that merge.
+export function reviewBase(folder, reviewed, delivery) {
+  const brought = mergeBases('HEAD', delivery, folder).filter(base => !isAncestor(base, reviewed, folder));
+  if (!brought.length) return { base: reviewed, brought: false, conflicts: [] };
+  const merged = brought.length === 1 ? mergeTree(reviewed, brought[0], folder) : null;
+  return { base: merged?.tree ?? null, brought: true, conflicts: merged?.conflicts ?? [] };
+}
+
 // True when the task's code at HEAD is still the code reviewed at `reviewed`. Bringing the delivery
 // branch into the task folder after the review (for browser tests, say) keeps the approval only when
 // HEAD's code is exactly a clean merge of the reviewed commit with the newest delivery commit HEAD
@@ -44,12 +64,9 @@ const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 // the task's side), a change slipped into the merge commit and a merge of another branch.
 function reviewedCodeIsCurrent(folder, reviewed, delivery, code, docs) {
   if (!reviewed) return false;
-  const brought = mergeBases('HEAD', delivery, folder).filter(base => !isAncestor(base, reviewed, folder));
-  if (!brought.length) return diffQuiet(reviewed, 'HEAD', code, folder);
-  if (brought.length > 1) return false;
-  const merged = mergeTree(reviewed, brought[0], folder);
-  if (!merged || merged.conflicts.some(path => !path.startsWith(docs + '/'))) return false;
-  return diffQuiet(merged.tree, 'HEAD', code, folder);
+  const { base, conflicts } = reviewBase(folder, reviewed, delivery);
+  if (!base || conflicts.some(path => !path.startsWith(docs + '/'))) return false;
+  return diffQuiet(base, 'HEAD', code, folder);
 }
 
 // The newest commit of HEAD's first-parent line made before the uncommitted report was last written
@@ -57,6 +74,12 @@ function reviewedCodeIsCurrent(folder, reviewed, delivery, code, docs) {
 function commitBefore(folder, seconds) {
   return git(['rev-list', '--first-parent', '-1', '--before=@' + (seconds - 1), 'HEAD'], folder) || null;
 }
+
+// The commit a report judged: the one before it was last written while uncommitted (`changed`), else
+// the commit that recorded it.
+export const reviewedCommit = (folder, report, changed) => (changed
+  ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
+  : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder) || null);
 
 function validateTask(task, ent, ctx, linked) {
   const { root } = ctx;
@@ -68,29 +91,24 @@ function validateTask(task, ent, ctx, linked) {
   const dir = deliveryDir(folder, ctx.config, ent);
   const rev = join(dir, 'revisao');
   const last = numberedFiles(rev, task + '-revisao').at(-1);
-  if (!last || !safePath(folder, join(rev, last.name)) || !approved(ctx, dir, join(rev, last.name))) {
-    return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
-  }
+  const approval = last && safePath(folder, join(rev, last.name)) ? readApproval(ctx, dir, join(rev, last.name)) : null;
+  if (!approval) return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
   const report = relative(folder, join(rev, last.name)).split('\\').join('/');
-  const data = { task, branch, report, merge: null, removed: false };
+  const data = { task, branch, report, merge: null, removed: false, ...(approval.open.length ? { open: approval.open } : {}), ...(approval.observations ? { observations: approval.observations } : {}) };
+  const notes = approval.open.map(text => ({ key: 'close.still_open', params: { task, text } }));
+  if (approval.observations) notes.push({ key: 'close.observations', params: { report: last.name, n: approval.observations } });
   if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };
   removeSandboxEmptyStubs(folder);
-  const dirty = new Set([
-    ...names(folder, ['diff', '--no-renames', '--name-only', '-z', 'HEAD']),
-    ...names(folder, ['diff', '--cached', '--no-renames', '--name-only', '-z']),
-    ...names(folder, ['ls-files', '-z', '--others', '--exclude-standard']),
-  ]);
+  const dirty = uncommitted(folder);
   const changed = dirty.delete(report);
   if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
   const docs = relative(folder, dir).split('\\').join('/');
   const code = ['.', ':(exclude)' + docs + '/**'];
-  const reviewed = changed
-    ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
-    : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
+  const reviewed = reviewedCommit(folder, report, changed);
   if (!reviewedCodeIsCurrent(folder, reviewed, 'refs/heads/baco/' + ent, code, docs)) {
     return { error: failure(4, 'close.approval', { task, report }, data) };
   }
-  return { task, branch, folder, dir, report, changed, data };
+  return { task, branch, folder, dir, report, changed, data, notes };
 }
 
 export async function run(args, ctx) {
@@ -141,6 +159,8 @@ export async function run(args, ctx) {
   }
 
   const afterHead = revParse('HEAD', root);
+  const notes = prepared.flatMap(p => p.notes);
+  const merged = result => ({ ...result, messages: [...result.messages, ...notes] });
   const data = tasks.length === 1
     ? prepared[0].data
     : { task: tasks.join(', '), tasks: prepared.map(p => p.data), merge: afterHead, removed: true };
@@ -180,16 +200,16 @@ export async function run(args, ctx) {
       if (result.code) testCode = Math.max(testCode, result.code);
     }
   } catch (e) {
-    return failure(9, 'close.tests', { task: data.task, failures: e.message }, data);
+    return merged(failure(9, 'close.tests', { task: data.task, failures: e.message }, data));
   }
   data.runs = runs.map(({ layer, quick, affected, exit, failures, log }) => ({ layer, quick, ...(affected ? { affected: true } : {}), exit, failures, log }));
   if (testCode) {
     const failed = data.runs.filter(r => r.exit || r.failures.length).map(r => r.layer + ' ' + r.failures.map(f => f.name).join(', ') + ' (' + r.log + ')');
     const failures = failed.join(', ') || (firstIssue && t(ctx.lang, firstIssue.key, firstIssue.params)) || layers.join(', ');
-    return failure(9, 'close.tests', { task: data.task, failures }, data);
+    return merged(failure(9, 'close.tests', { task: data.task, failures }, data));
   }
   const executed = data.runs.map(r => r.layer).join(', ') || '-';
-  return tasks.length === 1
-    ? { code: 0, data, messages: [{ key: 'close.done', params: { task: tasks[0], ent, layers: executed } }] }
-    : { code: 0, data, messages: [{ key: 'close.done_batch', params: { tasks: tasks.join(', '), ent, layers: executed } }] };
+  return merged({ code: 0, data, messages: [tasks.length === 1
+    ? { key: 'close.done', params: { task: tasks[0], ent, layers: executed } }
+    : { key: 'close.done_batch', params: { tasks: tasks.join(', '), ent, layers: executed } }] });
 }

@@ -54,7 +54,8 @@ test('parseVerdict recognizes declared impact and keeps optional findings visibl
     'VEREDITO: aprovado\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
     'VEREDITO: ajustes\n## Achados\n- [crítico] [impacto: fora] a.ts:3 - trava indevida',
     'VEREDITO: ajustes\n## Achados\n- [sugestão] [impacto: risco] a.ts:3 - só uma sugestão não pede ajustes',
-    'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: desconhecido] a.ts:3 - trava indevida',
+    // An unknown impact name is only form (see verdict-forms.test.mjs); an empty one stays refused.
+    'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: ] a.ts:3 - trava indevida',
     'VEREDITO: ajustes\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
     'VEREDITO: bloqueio\n## Achados\n- [importante] [impacto: fora] a.ts:3 - texto mais curto',
     'VEREDITO: aprovado\n## Achados\n- [importante] [impacto: fora] [impacto: prova] a.ts:3 - falta prova',

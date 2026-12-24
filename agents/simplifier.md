@@ -1,6 +1,6 @@
 ---
 name: simplifier
-description: Looks at what reviews or implementers added to a spec or a diff and proposes only cuts: defenses, complexity and behavior nobody asked for. Dispatched by the BACO-SDD conductor in phases 2 and 7.
+description: "Looks at what reviews or implementers added to a spec or a diff and proposes only cuts: defenses, complexity and behavior nobody asked for. Dispatched by the BACO-SDD conductor in phases 2 and 7."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write

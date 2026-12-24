@@ -43,10 +43,13 @@ export function accountTool(tool) {
 const QUOTA = /quota|rate[ _-]?limit|resource[ _]exhausted|\b429\b|usage limit|limit reached|exhausted|too many requests|\bresets? in\b|(?:out of|insufficient|not enough|no remaining) credits?|credit balance is too low|credits? (?:are )?(?:depleted|exceeded|insufficient)/i;
 const LOGIN = /\blog ?in\b|not logged in|unauthenticated|unauthori[sz]ed|\b401\b|invalid_grant|oauth (?:token|error)|sign ?in\b|authentication (?:failed|required)|invalid (?:api key|token)/i;
 const INVALID = /invalid|unknown|unsupported|not supported|does not support|not (?:a )?valid|not found|not available|unavailable|does not exist|may not exist|not allowed|must be one of|unrecognized|unexpected argument|isn't supported/i;
+// Claude Code names the limit in between ("You've hit your session limit", "You've reached your <model>
+// limit for this week") or the credits. The limit of one call (context, output tokens, turns) is not quota.
+const PLAN_LIMIT = /\b(?:hit|reached) your (?:(?!\S*(?:context|output|token|turn))\S+ ){0,4}limit\b|(?:['’]re|\bis|\bare) out of (?:extra )?usage\b|\bhit your spend cap\b/i;
 export function classifyFailure(text) {
   if (typeof text !== 'string') return null;
   if (LOGIN.test(text)) return 'login';
-  if (/\bhit your (?:daily|weekly|monthly) limit\b/i.test(text)) return 'quota';
+  if (PLAN_LIMIT.test(text)) return 'quota';
   for (const line of text.split('\n').reverse()) {
     if (/issue with the selected model|invalid model selection|model \S+ is not recognized/i.test(line)) return 'model';
     if (!INVALID.test(line)) continue;

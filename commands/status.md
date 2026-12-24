@@ -1,5 +1,5 @@
 ---
-description: Mostra onde o projeto está: specs, entregas em andamento e o próximo passo.
+description: "Mostra onde o projeto está: specs, entregas em andamento e o próximo passo."
 argument-hint: "[spec ou entrega específica, opcional]"
 disable-model-invocation: true
 ---

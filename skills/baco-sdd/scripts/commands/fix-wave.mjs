@@ -1,15 +1,20 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { deliveryDir, ENT_ID, nextFindingNumber, numberedFiles } from '../lib/delivery.mjs';
 import { failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { git, isAncestor, localBranches, worktrees } from '../lib/git.mjs';
 import { headings, readText } from '../lib/markdown.mjs';
-import { parseId } from '../lib/ids.mjs';
-import { leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
+import { criteriaOf, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { t } from '../lib/messages.mjs';
-import { parentIssue, taskIssues } from './board.mjs';
+import { githubProject } from '../lib/config.mjs';
+import { createCorrectionIssue, findIssue, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
+import { landedTasks, skipBoard, taskIssue, testOnlyCorrection, withRow, writeAtomic } from '../lib/task-file.mjs';
+import { acquireBoardLock, linkAndNote, lockError, readRecord, recordedIssue, recordRel, rememberIssue, saveRecord } from '../lib/board-state.mjs';
+import { parentIssue } from './board.mjs';
 import { findingTaskText, leanContext, readFindingTask } from './import-verdict.mjs';
+
+// Shorter than board's: the conductor waits for this command, whose tool call may be cut at 2 minutes.
+const LOCK_WAIT_MS = 60_000;
 
 export const usage = 'baco fix-wave ENT-NNN [--final <report>]... [--apply] [--no-github] [--json] [--cwd <dir>]';
 
@@ -17,70 +22,68 @@ const number = n => String(n).padStart(2, '0');
 const locationOf = value => value?.replace(/`/g, '').trim() || null;
 const filesOf = location => (location ?? '').split(/[,;]\s*/).map(s => s.trim().replace(/:\d+(?:[-:]\d+)*$/, '')).filter(Boolean);
 const risky = f => f.severity === 'crítico' || f.impact === 'risco';
-const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|e2e|spec)\/|\.(?:test|spec)\.[^./]+$/i;
-const isTestOnlyGroup = (members) => {
-  const files = members.flatMap(m => filesOf(m.location));
-  return files.length > 0 && files.every(f => TEST_FILE.test(f));
-};
+const bodyOf = (task, writes) => writes.get(task.id) ?? task.body;
 
-function ghRun(args, root) {
-  const r = spawnSync(process.env.BACO_GH || 'gh', args, { cwd: root, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
-  if (r.error) return { ok: false, error: r.error.message, stdout: '' };
-  if (r.status !== 0) return { ok: false, error: String(r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status}`, stdout: r.stdout ?? '' };
-  return { ok: true, stdout: r.stdout ?? '' };
-}
-
-function upsertTableRow(md, field, value) {
-  const rowRe = new RegExp(`^\\|\\s*${field}\\s*\\|.*$`, 'im');
-  if (rowRe.test(md)) return md.replace(rowRe, `| ${field} | ${value} |`);
-  return md.replace(/^(\|\s*Branch\s*\|.*)$/m, `$1\n| ${field} | ${value} |`);
-}
-
-function createGroupIssue(ent, group, members, parentUrl, root) {
-  const existingUrl = members.map(m => taskIssues(m.body)[0]).find(Boolean);
-  if (existingUrl) return { url: existingUrl, created: false };
-  const lead = members[0];
-  const heading = headings(lead.body).find(h => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() || group.ids.join(', ');
-  const title = `${ent} ${group.ids[0]} | ${heading}`.slice(0, 200);
-  const body = [
-    `Ajuste de revisão da ${ent}: ${group.ids.join(', ')}.`,
-    parentUrl ? `Issue mãe: ${parentUrl}` : '',
-    '',
-    ...group.files.map(f => `- \`${f}\``),
-  ].filter(Boolean).join('\n');
-  const created = ghRun(['issue', 'create', '--title', title, '--body', body], root);
-  if (!created.ok) return { error: created.error };
-  const url = /https:\/\/github\.com\/[^\s]+\/issues\/\d+/.exec(created.stdout)?.[0] ?? null;
-  if (!url) return { error: 'URL da issue não retornada pelo gh' };
-  const pMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/.exec(parentUrl ?? '');
-  const cMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/.exec(url);
-  if (pMatch && cMatch && pMatch[1] === cMatch[1] && pMatch[2] === cMatch[2]) {
-    const idRes = ghRun(['api', `repos/${cMatch[1]}/${cMatch[2]}/issues/${cMatch[3]}`, '--jq', '.id'], root);
-    if (idRes.ok && /^\d+$/.test(idRes.stdout.trim())) {
-      ghRun(['api', `repos/${pMatch[1]}/${pMatch[2]}/issues/${pMatch[3]}/sub_issues`, '-X', 'POST', '-F', `sub_issue_id=${idRes.stdout.trim()}`], root);
-    }
+// Gives the issue of a product group to its product `members` that have none, without touching a row that
+// is already there: each member's own issue first (the board record, then GitHub), else the group's, else a
+// new one with a marker per member. Members kept off the board get nothing. Returns
+// { url, created, rows: Map(id -> url), error }.
+function groupIssue({ ent, group, members, writes, parentUrl, index, record, save, root, lang }) {
+  const own = new Map(members.map(m => [m.id, taskIssue(bodyOf(m, writes))]));
+  const need = members.filter(m => !own.get(m.id) && !skipBoard(bodyOf(m, writes)));
+  const rows = new Map();
+  let shared = [...own.values()].find(Boolean) ?? null;
+  for (const m of need) {
+    const known = record ? recordedIssue(record, parentUrl, ent, m.id) : null;
+    if (known) rows.set(m.id, known);
   }
-  return { url, created: true };
+  const unknown = need.filter(m => !rows.has(m.id));
+  shared ??= rows.values().next().value ?? null;
+  if (!unknown.length) return { url: shared, rows };
+  const listed = index();
+  if (!listed.ok) return { url: shared, rows, error: listed.error };
+  for (const m of unknown) {
+    const url = findIssue(listed.issues, { parentUrl, ent, id: m.id });
+    if (url) rows.set(m.id, url);
+  }
+  shared ??= rows.values().next().value ?? null;
+  const rest = unknown.filter(m => !rows.has(m.id));
+  let created = false;
+  if (!shared) {
+    const heading = headings(rest[0].body).find(h => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim();
+    const ids = rest.map(m => m.id);
+    const made = createCorrectionIssue({ ent, ids, heading, files: group.files.filter(f => ids.includes(basename(f, '.md'))), parentUrl, lang }, root);
+    if (!made.url) return { url: null, rows, error: made.error };
+    shared = made.url;
+    created = true;
+  }
+  for (const m of rest) rows.set(m.id, shared);
+  for (const url of new Set(unknown.map(m => rows.get(m.id)))) {
+    const ids = unknown.filter(m => rows.get(m.id) === url).map(m => m.id);
+    if (!record) { linkSubIssue(parentUrl, url, root); continue; }
+    rememberIssue(record, parentUrl, ent, ids, url);
+    save();
+    linkAndNote(record, parentUrl, ent, ids, url, root);
+    save();
+  }
+  return { url: shared, created, rows };
 }
 
 function existing(dir, id) {
   const task = readFindingTask(dir, id);
   const body = readText(join(dir, id + '.md'));
-  const cited = parseId(task.cite?.toUpperCase());
-  const criterion = cited?.kind === 'CA' ? cited.id : null;
   const risk = task.severity === 'crítico' || /^- \*\*Impacto:\*\* risco|^\|\s*Classe\s*\|\s*`?arriscada/im.test(body);
   const mechanical = /^\|\s*Classe\s*\|\s*`?mecânica/im.test(body);
-  return { ...task, body, risk, mechanical, criterion, location: locationOf(task.location) };
+  return { ...task, body, risk, mechanical, criteria: criteriaOf(task), location: locationOf(task.location) };
 }
 
 // A task can bridge several previously disjoint groups. Preserve the input order
 // even then: the first ID determines the branch on every retry.
-function groupTasks(tasks, ent, dir) {
+function groupTasks(tasks, ent, dir, config) {
   const owner = new Map();
   const groups = [];
   for (const task of tasks) {
-    const keys = filesOf(task.location).map(file => 'file:' + file);
-    if (task.criterion) keys.push('ca:' + task.criterion);
+    const keys = [...filesOf(task.location).map(file => 'file:' + file), ...task.criteria.map(ca => 'ca:' + ca)];
     const hits = new Set(keys.map(k => owner.get(k)).filter(Boolean));
     const group = groups.find(g => hits.has(g)) ?? new Set();
     if (!hits.size) groups.push(group);
@@ -95,7 +98,7 @@ function groupTasks(tasks, ent, dir) {
     const members = tasks.filter(task => group.has(task.id));
     const ids = members.map(task => task.id);
     const name = ent + '-' + ids[0];
-    return { ids, kind: isTestOnlyGroup(members) ? 'test-only' : 'product',
+    return { ids, kind: members.every(x => testOnlyCorrection(x.body, config)) ? 'test-only' : 'product',
       class: members.some(x => x.risk) ? 'arriscada' : members.every(x => x.mechanical) ? 'mecânica' : 'padrão',
       branch: 'baco/' + name, worktree: '.worktrees/' + name, files: ids.map(id => join(dir, id + '.md')) };
   });
@@ -105,9 +108,22 @@ export async function run(args, ctx) {
   const [ent] = args._;
   const reports = [].concat(args.flags.final ?? []);
   const apply = args.flags.apply === true;
-  const noGithub = args.flags['no-github'] === true;
   if (args._.length !== 1 || !ENT_ID.test(ent) || reports.some(p => typeof p !== 'string' || !p) ||
       (args.flags.apply !== undefined && !apply)) return failure(64, 'cli.usage', { usage });
+  deliveryDir(ctx.root, ctx.config, ent); // a missing delivery fails before the wait
+  if (!apply || !Array.isArray(ctx.config.tracker) || !ctx.config.tracker.includes('github')) return wave(ent, reports, { apply }, ctx);
+  // The background board run writes Issue rows in the same task files: read and write them alone. Without
+  // the lock the wave still goes on, off GitHub, and board creates the issues later.
+  let lock = null, locked = null;
+  try { lock = await acquireBoardLock(ctx.root, ent, LOCK_WAIT_MS); } catch (e) { locked = lockError(e); }
+  try {
+    return wave(ent, reports, { apply, github: args.flags['no-github'] !== true, locked }, ctx);
+  } finally {
+    lock?.release();
+  }
+}
+
+function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
   const { root, config } = ctx;
   const delivery = deliveryDir(root, config, ent);
   const dir = join(delivery, 'tarefas');
@@ -122,14 +138,16 @@ export async function run(args, ctx) {
       !isAncestor('refs/heads/' + branch, 'refs/heads/baco/' + ent, root);
   };
   const tasks = [];
+  const landed = landedTasks(root, config, dir);
   for (const prefix of ['FIX', 'INT']) {
     for (const { name } of numberedFiles(dir, prefix)) {
       const path = join(dir, name);
       if (!safePath(root, path)) return unsafe(path);
       const task = existing(dir, name.slice(0, -3));
-      // A closed FIX stays known, so a finding it already took is never created again.
-      if (prefix === 'FIX' && !isOpen(task)) { task.closed = true; tasks.push(task); continue; }
-      if (!task.severity) return failure(1, 'wave.invalid', { path });
+      // A closed task stays known, so a finding it already took is never created again. Delivered work is
+      // closed even with its branch gone: it is not built again, and its closed issue goes to nobody else.
+      task.closed = landed.has(task.id) || (prefix === 'FIX' && !isOpen(task));
+      if (!task.closed && !task.severity) return failure(1, 'wave.invalid', { path });
       tasks.push(task);
     }
   }
@@ -142,25 +160,27 @@ export async function run(args, ctx) {
     const match = /revisao-final-(\d+)(-(?:back|front)-end)?\.md$/i.exec(basename(path));
     const round = number(match ? Number(match[1]) : i + 1);
     const source = 'revisão final ' + round;
-    let parsed;
-    try { parsed = parseVerdict(readText(resolve(ctx.cwd, path)), { lean: true }); }
-    catch (e) {
+    let parsed, outcome;
+    try {
+      parsed = parseVerdict(readText(resolve(ctx.cwd, path)), { lean: true });
+      if (parsed.verdict === 'bloqueio') return failure(3, 'wave.blocked', { path });
+      outcome = leanOutcome(parsed, context);
+    } catch (e) {
       if (!(e instanceof VerdictError)) throw e;
       return failure(1, 'verdict.invalid', { reason: t(ctx.lang, e.reason.key, e.reason.params) });
     }
-    if (parsed.verdict === 'bloqueio') return failure(3, 'wave.blocked', { path });
-    const outcome = leanOutcome(parsed, context);
     pending.push(...outcome.pending.map(p => ({ ...p, report: path })));
     for (const text of parsed.outOfScope ?? []) pending.push({ report: path, text, reason: 'fora' });
+    for (const p of outcome.open ?? []) pending.push({ report: path, text: p.text, reason: 'previous_open' });
     for (const { finding, index } of outcome.fixes) {
       const origin = source + ', achado ' + index + (match?.[2] ? ' (' + match[2].slice(1) + ')' : '');
-      const criterion = finding.cite?.criterion;
+      const criteria = criteriaOf(finding);
       const location = locationOf(finding.location);
       const line = '- **Também apontado por:** ' + origin;
       const taken = tasks.find(x => x.closed && x.body.split('\n').includes(line));
       if (taken) { duplicates.push({ id: taken.id, origin }); continue; }
       const fix = tasks.find(x => x.id.startsWith('FIX-') && !x.closed && location && x.location === location &&
-        (!criterion || !x.criterion || x.criterion === criterion));
+        (!criteria.length || !x.criteria.length || x.criteria.some(ca => criteria.includes(ca))));
       if (fix) {
         if (!fix.body.split('\n').includes(line)) {
           fix.body = fix.origin ? fix.body.replace(/^(- \*\*Origem:\*\* .*)$/m, m => m + '\n' + line) : fix.body.trimEnd() + '\n' + line + '\n';
@@ -172,15 +192,15 @@ export async function run(args, ctx) {
         const id = 'INT-' + number(next++);
         const body = findingTaskText(ent, id, finding, origin, config);
         writes.set(id, body);
-        tasks.push({ id, origin, body, risk: risky(finding), criterion, location });
+        tasks.push({ id, origin, body, risk: risky(finding), criteria, location });
         created.push(id);
       }
     }
   }
 
   // Keep closed INT origins until now so replaying a report never creates them again.
-  const open = tasks.filter(task => task.id.startsWith('FIX-') ? !task.closed : isOpen(task));
-  const groups = groupTasks(open, ent, relative(root, dir));
+  const open = tasks.filter(task => !task.closed && (task.id.startsWith('FIX-') || isOpen(task)));
+  const groups = groupTasks(open, ent, relative(root, dir), config);
   // The branch records which group actually closed an INT, even when the next
   // verdict replaces the group's leading FIX.
   for (const { ids, branch } of groups) {
@@ -190,6 +210,7 @@ export async function run(args, ctx) {
     }
   }
   const data = { groups, pending, duplicates, created, applied: false, issues: [], githubWarnings: [] };
+  const warnings = [];
   if (apply) {
     if (!onDelivery(ctx, ent) || checkout[0]?.path !== root) return failure(65, 'work.checkout', { ent });
     const add = [];
@@ -201,34 +222,53 @@ export async function run(args, ctx) {
       if (wt || existsSync(path) || branches.has(g.branch)) return unsafe(path);
       add.push(g);
     }
-    const useGithub = !noGithub && Array.isArray(config.tracker) && config.tracker.includes('github');
     const progPath = join(delivery, 'progresso.md');
-    const parentUrl = useGithub && existsSync(progPath) ? parentIssue(readText(progPath)) : null;
+    const parentUrl = github && existsSync(progPath) ? parentIssue(readText(progPath)) : null;
+    if (locked && parentUrl) {
+      data.githubWarnings.push(locked);
+      warnings.push({ key: 'wave.github_locked', params: { ent, error: locked } });
+    }
+    const setRow = (task, field, value) => {
+      const cur = bodyOf(task, writes);
+      const nextBody = withRow(cur, field, value);
+      if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
+    };
+    const project = githubProject(config);
+    const record = parentUrl && project && !locked ? readRecord(root, ent, project) : null;
+    // The record only spares questions to GitHub: without it the wave goes on, with the rows in the files.
+    let unsaved = null;
+    const save = () => { try { saveRecord(root, ent, project, record); } catch (e) { unsaved ??= e.message; } };
+    let listed;
+    const index = () => (listed ??= listIssues(repoOf(parentUrl), root));
     for (const g of groups) {
-      const members = open.filter(x => g.ids.includes(x.id));
-      if (g.kind === 'test-only') {
-        for (const task of members) {
-          const cur = writes.get(task.id) ?? task.body;
-          const nextBody = upsertTableRow(cur, 'Quadro', 'fora (só teste)');
-          if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
-        }
-      } else if (useGithub && parentUrl) {
-        const res = createGroupIssue(ent, g, members, parentUrl, root);
-        if (res.url) {
-          g.issue = res.url;
-          if (res.created) data.issues.push({ group: g.ids[0], ids: g.ids, url: res.url });
-          for (const task of members) {
-            const cur = writes.get(task.id) ?? task.body;
-            const nextBody = upsertTableRow(cur, 'Issue', res.url);
-            if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
-          }
-        } else if (res.error) {
-          data.githubWarnings.push(`${g.ids[0]}: ${res.error}`);
-        }
+      // A test-only correction stays off the board, also in the group of a product one.
+      const members = [];
+      for (const task of open.filter(x => g.ids.includes(x.id))) {
+        if (testOnlyCorrection(task.body, config)) setRow(task, 'Quadro', 'fora (só teste)');
+        else members.push(task);
+      }
+      if (!members.length || !parentUrl || locked) continue;
+      const res = groupIssue({ ent, group: g, members, writes, parentUrl, index, record, save, root, lang: ctx.lang });
+      if (res.url) g.issue = res.url;
+      if (res.created) data.issues.push({ group: g.ids[0], ids: members.map(m => m.id), url: res.url });
+      for (const task of members) if (res.rows.has(task.id)) setRow(task, 'Issue', res.rows.get(task.id));
+      if (res.error) {
+        data.githubWarnings.push(`${g.ids[0]}: ${res.error}`);
+        warnings.push({ key: 'wave.github_failed', params: { ent, group: g.ids[0], error: res.error } });
       }
     }
+    if (unsaved) {
+      data.githubWarnings.push(unsaved);
+      warnings.push({ key: 'wave.record_failed', params: { path: recordRel(ent), error: unsaved } });
+    }
     if (writes.size) mkdirSync(dir, { recursive: true });
-    for (const [id, body] of writes) writeFileSync(join(dir, id + '.md'), body, { flag: created.includes(id) ? 'wx' : 'w' });
+    for (const [id, body] of writes) {
+      const path = join(dir, id + '.md');
+      if (created.includes(id)) { writeFileSync(path, body, { flag: 'wx' }); continue; }
+      // Without the lock another run may have written the Issue row since the file was read: keep it.
+      const disk = locked ? taskIssue(readText(path)) : null;
+      writeAtomic(path, disk && !taskIssue(body) ? withRow(body, 'Issue', disk) : body);
+    }
     for (const g of add) {
       git(['worktree', 'add', '-q', '-b', g.branch, g.worktree, 'baco/' + ent], root);
       // A checkout of HEAD lacks the uncommitted findings. Give each worker its
@@ -246,5 +286,7 @@ export async function run(args, ctx) {
   const messages = [{ key: 'wave.summary', params: { count: groups.length, pending: pending.length, apply } }];
   for (const g of groups) messages.push({ key: 'wave.group', params: { ...g, files: g.files.join(', ') } });
   for (const p of pending) messages.push({ key: 'wave.pending', params: { text: p.text, reason: t(ctx.lang, 'verdict.lean.reason.' + p.reason) } });
+  if (data.issues.length) messages.push({ key: 'wave.issues', params: { n: data.issues.length, items: data.issues.map(i => `${i.ids.join(', ')} (${i.url})`).join('; ') } });
+  messages.push(...warnings);
   return { code: 0, data, messages };
 }

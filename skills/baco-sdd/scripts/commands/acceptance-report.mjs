@@ -263,6 +263,7 @@ export function mergeTraces(traces) {
   const byCa = new Map();
   const others = new Map();
   const orphanTests = [];
+  const flaky = new Map();
   for (const tr of traces) {
     for (const s of othersOf(tr)) {
       const prev = others.get(s.id);
@@ -274,8 +275,10 @@ export function mergeTraces(traces) {
       byCa.set(c.ca, { ...prev, status: rank(c.status) > rank(prev.status) ? c.status : prev.status, scenarios: [...prev.scenarios, ...scenariosOf(c)] });
     }
     for (const o of Array.isArray(tr?.orphanTests) ? tr.orphanTests : []) if (!orphanTests.includes(o)) orphanTests.push(o);
+    // Every trace of the delivery lists the battery's flaky failures: once each.
+    for (const f of Array.isArray(tr?.flaky) ? tr.flaky : []) flaky.set(JSON.stringify([f.layer, f.name, f.file]), f);
   }
-  return { cas: [...byCa.values()], otherScenarios: [...others.values()], orphanTests };
+  return { cas: [...byCa.values()], otherScenarios: [...others.values()], orphanTests, ...(flaky.size ? { flaky: [...flaky.values()] } : {}) };
 }
 
 const normPath = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
@@ -469,7 +472,8 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
     const how = (s.result === 'manual_ok' || s.result === 'manual_fail') && ev && typeof ev === 'object'
       ? T('acceptance.proof.evidence', { where: ev.where || '-', date: ev.date || '-', delivery: ev.delivery || '-' })
       : T(`acceptance.where.${where}`);
-    return `${T(`acceptance.result.${s.result}`)} (${how})`;
+    const result = T(`acceptance.result.${s.result}`);
+    return `${s.flaky === true ? T('acceptance.result.flaky', { result }) : result} (${how})`;
   };
   const rows = inScopeCas.map((c) => {
     const status = T(`acceptance.status.${STATUSES.includes(c.status) ? c.status : 'failed'}`);
@@ -525,6 +529,8 @@ export function renderAcceptance({ entId, target, trace, verdict, decision, lang
   const risks = [];
   if (pending.manual.length) risks.push(`- ${T('acceptance.risks.pending', { items: pending.manual.map((id) => `${id} (${T('acceptance.pending.manual')})`).join(', ') })}`);
   if (pending.auto.length) risks.push(`- ${T('acceptance.risks.pending', { items: pending.auto.map((id) => `${id} (${T('acceptance.pending.auto')})`).join(', ') })}`);
+  const flaky = Array.isArray(trace?.flaky) ? trace.flaky : [];
+  if (flaky.length) risks.push(`- ${T('acceptance.risks.flaky', { tests: flaky.map((f) => `${f.name} (${f.file ?? f.layer ?? '-'})`).join(', ') })}`);
   for (const f of verdict?.findings ?? []) {
     if (!requiresFix(f)) continue;
     risks.push(`- ${T('acceptance.risks.finding', { severity: f.severity, where: f.location ? T('acceptance.risks.at', { location: f.location }) : '', text: f.text })}`);

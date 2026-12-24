@@ -2,13 +2,12 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveryDir, ENT_ID, nextNumber, readPlanHeader } from '../lib/delivery.mjs';
 import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
-import { fold, readText, tables } from '../lib/markdown.mjs';
+import { readText } from '../lib/markdown.mjs';
 import { qaPathFor } from '../lib/qa.mjs';
 import { t } from '../lib/messages.mjs';
-import { harnessTool } from '../lib/config.mjs';
-import { modelEffort, normalizeEffort } from '../lib/plannedeffort.mjs';
+import { agentRows, modelAt, planMode, runnable, wholeReviewer } from '../lib/planagents.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
-import { alwaysFocus, citationProblem } from '../lib/verdict.mjs';
+import { alwaysFocus, focusItem } from '../lib/verdict.mjs';
 import { readFindingTask } from './import-verdict.mjs';
 import { run as trace } from './trace.mjs';
 import { MODES, run as handoff } from './build-handoff.mjs';
@@ -17,53 +16,24 @@ import { shellQuote } from './run-tests.mjs';
 export const usage = 'baco review-round ENT-NNN [--mode pacote|repositorio|pr] [--check <ID>]... [--json] [--cwd <dir>]';
 const cli = fileURLToPath(new URL('../baco.mjs', import.meta.url));
 
-function planMode(plan) {
-  const header = fold(plan).replace(/[*`]/g, '');
-  const value = /^\s*(?:revisao externa|modo de revisao|handoff)\s*:\s*(.*)$/m.exec(header)?.[1];
-  return /\b(pr|repositorio|pacote)\b/.exec(value ?? '')?.[1] ?? 'pr';
-}
-
-// Use the primary entry of the approved agents table. Never pick a reserve or
-// invent a model or effort when the plan has no executable assignment.
-function assignments(plan, config) {
-  const result = [];
-  for (const { headers, rows } of tables(plan)) {
-    const columns = headers.map(fold);
-    const column = name => columns.indexOf(name);
-    if (column('papel') < 0 || column('harness') < 0) continue;
-    for (const { cells } of rows) {
-      const cell = name => cells[column(name)] ?? '';
-      const role = fold(cell('papel')).replace(/^baco[:-]/, '').replace(/_/g, '-');
-      const agent = /^(revisor final|revisao final|final-reviewer)$/.test(role) ? 'final-reviewer'
-        : /^(revisor (do )?pr|revisao (do )?pr|pr-reviewer)$/.test(role) ? 'pr-reviewer' : null;
-      const harness = /^[a-z0-9._-]+/i.exec(cell('harness'))?.[0];
-      if (!agent || !harness) continue;
-      const tool = harnessTool(config, harness);
-      const primary = (cell('modelo e esforco') || cell('modelo')).split(';')[0].replace(/^[\w.-]+:\s*/, '');
-      const [name, word] = primary.trim().replace(/\/(alto|medio|baixo|high|medium|low)$/i, ', $1').split(/[,\s()]+/);
-      const level = fold(cell('nivel'));
-      const model = name && !normalizeEffort(name) ? name : config.harnesses[harness]?.models?.[level];
-      const effort = normalizeEffort(word || cell('esforco') || name) ?? (tool === 'antigravity' ? modelEffort(model) : null);
-      if (model && ['low', 'medium', 'high'].includes(effort)) result.push({ agent, harness, model, effort });
-    }
-  }
-  return result;
-}
-
+// The calls of this round, from the primary entry of each row of the approved agents table, and the reviews
+// with none (`uncalled`): no row, a review split by part or a row the engine cannot read. Never picks a
+// reserve or invents a model or effort.
 function reviewerCalls(ctx, plan, ent, data, brief) {
   const { root, config, lang } = ctx;
   const calls = [];
+  const uncalled = [];
   const focus = alwaysFocus(config);
-  const strong = data.conference?.some(id => {
-    const cite = readFindingTask(join(root, dirname(brief.plan), 'tarefas'), id)?.cite;
-    const item = /^foco:\s*(.+)/i.exec(cite)?.[1];
-    return item && !citationProblem({ focus: item }, { focus });
-  });
-  for (const { agent, harness, model: planned, effort } of assignments(plan, config)) {
+  const strong = data.conference?.some(id => focusItem(readFindingTask(join(root, dirname(brief.plan), 'tarefas'), id) ?? {}, focus));
+  const rows = agentRows(plan, config);
+  for (const agent of ['final-reviewer', 'pr-reviewer']) {
     const final = agent === 'final-reviewer';
     if (final && data.conference) continue;
     if (!final && (data.mode !== 'pr' || config.review.pr.reviewer === 'pessoa')) continue;
-    const model = data.conference ? config.harnesses[harness]?.models?.[strong ? 'forte' : 'medio'] ?? planned : planned;
+    const [option] = wholeReviewer(rows, agent);
+    if (!runnable(option)) { uncalled.push(agent); continue; }
+    const { harness, effort } = option;
+    const model = data.conference ? modelAt(rows, config, option, strong ? 'forte' : 'medio') : option.model;
     const answer = final ? data.finalReport : relative(root, data.answer);
     const prompt = final ? t(lang, 'round.final', brief) : t(lang, 'round.pr', {
       request: relative(root, data.request),
@@ -74,7 +44,7 @@ function reviewerCalls(ctx, plan, ent, data, brief) {
       '--model', model, '--prompt', prompt, '--answer', answer, '--effort', effort,
       '--ent', ent, '--phase', '7', '--note', note].map(shellQuote).join(' '));
   }
-  return calls;
+  return { calls, uncalled };
 }
 
 export async function run(args, ctx) {
@@ -128,10 +98,11 @@ export async function run(args, ctx) {
     data.request ??= mode === 'repositorio' ? join(data.dest, 'REVISAO.md') : data.file;
     const round = nextNumber(rev, 'revisao-final');
     data.finalReport = relative(root, join(rev, 'revisao-final-' + round + '.md'));
-    data.calls = reviewerCalls(ctx, plan, ent, data, { plan: planPath, base: baseRef, round, qa: qa.join(', '), adr: adr.join(', ') || '-' });
+    Object.assign(data, reviewerCalls(ctx, plan, ent, data, { plan: planPath, base: baseRef, round, qa: qa.join(', '), adr: adr.join(', ') || '-' }));
     return { code: 0, data, messages: [
       { key: 'round.ready', params: { request: data.request, traces: traces.join(', ') } },
       ...data.calls.map(call => ({ key: 'round.call', params: { call } })),
+      ...data.uncalled.map(agent => ({ key: 'round.no_call', params: { agent } })),
     ] };
   } catch (e) {
     if (!data.step) throw e;

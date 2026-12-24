@@ -497,6 +497,18 @@ test('merge-check counts a repeat failure after an extension, including a quick 
   }
 });
 
+test('merge-check accepts the two re-runs of --affected with no code change, across a documents-only commit', async () => {
+  const dir = await deliveryRepo({ FAIL_FULL: 'api' });
+  commit(dir, { [`${ENT}/progresso.md`]: '# P\n' }, 'docs: progress');
+  assert.equal((await cli(dir, ['--affected'])).code, 0);
+  commit(dir, { [`${ENT}/progresso.md`]: '# P2\n' }, 'docs: progress again');
+  const b = await batteryCond(dir);
+  assert.equal(b.reason, 'ok_flaky', b.detail);
+  assert.deepEqual(b.data.flaky, [{ layer: 'api', name: '[CA-001] soma', file: 'tests/soma.test.js' }]);
+  commit(dir, { 'src/app.js': 'c\n' }, 'fix: more');
+  assert.equal((await batteryCond(dir)).reason, 'code_changed');
+});
+
 test('merge-check: without extensions the battery reading is unchanged', async () => {
   const dir = await deliveryRepo();
   const b = await batteryCond(dir);

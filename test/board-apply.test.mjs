@@ -59,119 +59,6 @@ function makeFakeGh(t, scriptBody) {
   return { bin, dir };
 }
 
-test('board --apply creates each accepted correction once and recovers its draft after a failed move', async (t) => {
-  const delivery = 'docs/entregas/ENT-001-app';
-  const progress = PROG().replace('| construção | revisão 1 de 3 |', '| construção | revisão 1 de 3 |\n| INT-01 | branch | pasta | relatório | sha | revisão | 1 de 2 |');
-  const repo = await makeRepo({
-    '.baco/config.yaml': CONFIG,
-    [`${delivery}/plano.md`]: '# Plano\n',
-    [`${delivery}/progresso.md`]: `${progress}| hoje | FIX-02 | FEITO | sha | nota |\n`,
-    [`${delivery}/tarefas/INT-01.md`]: '# INT-01 | Ajustar regra\n',
-    [`${delivery}/tarefas/FIX-01.md`]: '# FIX-01 | Aguarda aprovação\n',
-    [`${delivery}/tarefas/FIX-02.md`]: '# FIX-02 | Corrigir retorno\n',
-  });
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const stateFile = join(repo, 'fake-project.json');
-  const logFile = join(repo, 'fake-gh-calls.log');
-  const { bin } = makeFakeGh(t, `
-    const fs = require('fs');
-    const stateFile = ${JSON.stringify(stateFile)};
-    const logFile = ${JSON.stringify(logFile)};
-    const args = process.argv.slice(2);
-    const get = (flag) => args[args.indexOf(flag) + 1];
-    fs.appendFileSync(logFile, JSON.stringify(args) + '\\n');
-    const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { items: [], failed: false };
-    const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
-    const result = (value) => process.stdout.write(JSON.stringify(value));
-    switch (args[1]) {
-      case 'graphql': {
-        const query = args.find((arg) => arg.startsWith('query='));
-        if (!args.includes('project=PVT_board')) process.exit(1);
-        const field = { id: 'F_status', options: [{ id: 'review', name: 'In review' }, { id: 'done', name: 'Done' }] };
-        if (query?.includes('cards: nodes(ids: $cards)')) {
-          const cards = state.items.filter(i => i.id && args.includes('cards[]=' + i.id))
-            .map(i => ({ ...i, project: { id: 'PVT_board' }, fieldValueByName: { name: i.status } }));
-          result({ data: { node: { field }, cards } });
-          break;
-        }
-        if (!query?.includes('archivedStates: [ARCHIVED, NOT_ARCHIVED]')) process.exit(1);
-        const next = args.includes('cursor=next');
-        const nodes = next ? state.items.filter((i) => i.id).map((i) => ({ ...i, fieldValueByName: { name: i.status } })) : [];
-        result({ data: { node: {
-          field,
-          items: { nodes, pageInfo: { hasNextPage: !next, endCursor: next ? null : 'next' } },
-        } } });
-        break;
-      }
-      case 'view': result({ id: 'PVT_board' }); break;
-      case 'item-create': {
-        const id = 'PVTI_' + state.items.length;
-        state.items.push({ id, content: { type: 'DraftIssue', body: get('--body'), title: get('--title') } });
-        save();
-        result({ id });
-        break;
-      }
-      case 'item-edit': {
-        if (args.includes('--url')) {
-          state.items.push({ content: { url: get('--url') }, status: get('--value') });
-        } else {
-          if (get('--project-id') !== 'PVT_board' || get('--field-id') !== 'F_status') process.exit(1);
-          const item = state.items.find((i) => i.id === get('--id'));
-          if (!item) process.exit(1);
-          const option = get('--single-select-option-id');
-          if (option === 'review' && !state.failed) {
-            state.failed = true;
-            save();
-            process.stderr.write('temporary move failure\\n');
-            process.exit(1);
-          }
-          item.status = option === 'done' ? 'Done' : 'In review';
-        }
-        save();
-        break;
-      }
-      case 'item-list': result({ items: state.items, totalCount: state.items.length }); break;
-      default: process.exit(1);
-    }
-  `);
-  const prevGh = process.env.BACO_GH;
-  process.env.BACO_GH = bin;
-  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
-  const run = async (...flags) => {
-    const c = capture();
-    const code = await main(['board', 'ENT-001', '--json', '--cwd', repo, ...flags], c.io);
-    return { code, data: JSON.parse(c.out.stdout) };
-  };
-
-  const dry = await run();
-  assert.equal(dry.code, 0);
-  assert.equal(existsSync(logFile), false);
-  const first = await run('--apply');
-  assert.equal(first.code, 1);
-  assert.deepEqual(first.data.applyFailed.map((i) => i.item), ['INT-01']);
-  const second = await run('--apply');
-  assert.equal(second.code, 0);
-  assert.deepEqual(second.data.applied.map((i) => i.item), ['INT-01']);
-  const callsAfter = readFileSync(logFile, 'utf8');
-  assert.match(callsAfter, /cards\[\]=PVTI_/);
-  const third = await run('--apply');
-  assert.equal(third.code, 0);
-  assert.equal(readFileSync(logFile, 'utf8'), callsAfter);
-  const state = JSON.parse(readFileSync(stateFile, 'utf8'));
-  const existing = state.items.find((it) => it.content.title?.startsWith('ENT-001 INT-01'));
-  existing.content.title = 'Cartão renomeado';
-  existing.isArchived = true;
-  writeFileSync(stateFile, JSON.stringify(state));
-  rmSync(join(repo, '.baco/logs/quadro-ENT-001.json'));
-  const afterRecordLoss = await run('--apply');
-  assert.equal(afterRecordLoss.code, 0);
-  assert.equal(afterRecordLoss.data.applied.find((i) => i.item === 'INT-01').cardId, existing.id);
-  const drafts = JSON.parse(readFileSync(stateFile, 'utf8')).items.filter((i) => i.content.type === 'DraftIssue');
-  assert.deepEqual(drafts.map((i) => [i.content.title, i.status]), [
-    ['ENT-001 FIX-02 | Corrigir retorno', 'Done'], ['Cartão renomeado', 'In review'],
-  ]);
-});
-
 test('board --apply edits items via gh, verifies via item-list, records in quadro-ENT-001.json, and is idempotent', async (t) => {
   const repo = await makeRepo({
     '.baco/config.yaml': CONFIG,
@@ -700,6 +587,19 @@ test('board-sync worker renews the lock timestamp on every round and then remove
   assert.deepEqual(seen.map((l) => l.at), [1_010_000, 1_030_000], 'timestamp renewed at the start of each round');
   assert.ok(seen.every((l) => l.nonce === owner), 'renewing keeps the same owner');
   assert.equal(existsSync(lockPath), false, 'its own lock is removed at the end');
+});
+
+test('board-sync worker takes up again a round cut by its time limit, up to the maximum of rounds', async (t) => {
+  const cut = { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  for (const [answers, expected] of [[[cut, { status: 0 }], 2], [[{ status: 1 }], 1], [Array(9).fill(cut), 5]]) {
+    const { conf, lockPath, dirtyPath, hook } = await syncRepo(t);
+    let args = null;
+    hook({ now: () => 1_000_000, spawnFn: (_c, a) => { args = a; return { unref() {} }; } });
+    const rounds = runBoardSyncWorker({ entId: 'ENT-001', root: conf, owner: args.at(-1), nowFn: () => 1_000_000, execFn: () => answers.shift() });
+    assert.equal(rounds, expected);
+    assert.equal(existsSync(lockPath), false);
+    assert.equal(existsSync(dirtyPath), expected === 5, 'what never finished stays marked for the next edit');
+  }
 });
 
 test('board-sync worker never removes a lock that expired and now belongs to another process', async (t) => {

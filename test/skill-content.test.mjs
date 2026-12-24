@@ -695,7 +695,7 @@ test('conversation size: nothing left running in the background at a switch, and
 
 test('conversation size: never asks in any phase, state where the phase keeps it, title sequence, no message back', () => {
   const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 180000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  for (const p of ['## Conversation size', '`context.handoff_at`', 'default 300000', 'again every further 100000 tokens', 'Never stop a step halfway', 'in any phase or mode, never ask whether to switch', 'whether the person is present or not', '`.baco/logs/retomada/<etapa>.md`', 'goes on to the end of the phase without asking leave', 'never sends a summary, notice or message back', 'this rule wins', '[dispatch.md](references/dispatch.md), section 3']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
   // Asking before a switch is gone everywhere, and so is the key that used to allow it.
   for (const p of ['ask whether to continue in a new conversation', '`context.auto_handoff` is true', '**Person present**', 'even below the threshold', '**Autonomous run** (phases 6, 7 and 8']) assert.ok(!skill.includes(p), `SKILL.md: old "${p}" still there`);
   const dispatch = ref('dispatch.md');
@@ -709,7 +709,7 @@ test('conversation size: never asks in any phase, state where the phase keeps it
   assert.ok(hook.includes('Conversation size') && !/and stop\b/.test(hook), 'hook note points to the rule, without "stop"');
   assert.ok(hook.includes('in any phase: never ask whether to switch') && !hook.includes('phases 6 to 8'), 'hook note: the same message in every phase');
   const conf = configureAll();
-  for (const p of ['**8. Conversation size**', 'a partir de 180 mil tokens de contexto, troco para uma conversa nova sem perguntar','There is no second question: the switch never asks, in any phase', 'em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar', 'Never write `auto_handoff`', 'A `context.auto_handoff` line written by an older version is no longer read']) assert.ok(conf.includes(p), `configure: "${p}" missing`);
+  for (const p of ['**8. Conversation size**', 'a partir de 300 mil tokens de contexto, troco para uma conversa nova sem perguntar','There is no second question: the switch never asks, in any phase', 'em qualquer fase, eu termino o passo em andamento, salvo onde parei e continuo numa conversa nova, sem te perguntar', 'Never write `auto_handoff`', 'A `context.auto_handoff` line written by an older version is no longer read']) assert.ok(conf.includes(p), `configure: "${p}" missing`);
   for (const p of ['posso trocar para uma conversa nova sem te perguntar', '(a) perguntar antes de cada troca', 'Yes to the second -> `auto_handoff: on`']) assert.ok(!conf.includes(p), `configure: old "${p}" still there`);
   assert.ok(!read(join(TEMPLATES, 'config.yaml')).includes('auto_handoff'), 'config.yaml template: no auto_handoff');
   const prog = read(join(TEMPLATES, 'progresso.md'));
@@ -1050,8 +1050,10 @@ test('1.10.0 review fixes: specialist kinds, Antigravity npm/npx limit, conversa
   assert.ok(!amb.includes('`git status|diff|log|show|grep`'), 'ambientes.md: git grep left the livre list');
   const tools = ref('configure-questions-tools.md');
   assert.ok(tools.includes('o BACO recusa publicar pacotes e baixar pacotes novos pelo `npx`, mas o `node` ainda pode rodar qualquer programa'), 'sandbox question: honest limit');
-  // Conversation size: no more 80% example numbers.
-  assert.ok(tools.includes('about 367 mil') && tools.includes('180 mil') && !tools.includes('320 mil') && !tools.includes('290 mil'), 'configure-questions-tools.md: 367 mil / 180 mil example');
+  // Conversation size: no more 80% example numbers, and one default in every text.
+  assert.ok(tools.includes('about 367 mil') && tools.includes('300 mil') && !tools.includes('320 mil') && !tools.includes('290 mil'), 'configure-questions-tools.md: 367 mil / 300 mil example');
+  assert.ok(!tools.includes('180 mil') && !tools.includes('default 180000'), 'configure-questions-tools.md: old 180000 default still there');
+  assert.ok(ref('configure.md').includes('A `handoff_at` of 180000, the default of 1.18.0 to 1.23.2'), 'configure.md: the old default is offered question 8 again');
   // merge-check conditions where they are listed.
   const del = ref('delivery.md');
   for (const p of ['`acceptance`', '`review.pr.reviewer: ambos`', 'fetching the destination from `origin`', 'the PR open and into that destination', 'not ok under `delivery.integration_merge: auto`']) assert.ok(del.includes(p), `delivery.md: "${p}" missing`);

@@ -41,6 +41,21 @@ test('Codex previous conductor concludes an automatic wake once and respects a h
   assert.deepEqual(guard(stop), {});
 });
 
+test('Codex runs review-task --start alone and keeps its output whole; without --start it is an ordinary command', async (t) => {
+  const cwd = await repo(t);
+  const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
+  const guard = (command) => run('autonomy-guard', cwd, { tool_name: 'Bash', tool_input: { command } });
+  for (const [command, reason] of [
+    [`${B} review-task ENT-001 T-001 --start && git status`, /sozinha/], [`${B} review-task ENT-001 T-001 --start ; echo ok`, /sozinha/],
+    [`${B} review-task ENT-001 T-001 --start --wait | tail -5`, /review-task/],
+  ]) {
+    const out = guard(command).hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', command);
+    assert.match(out.permissionDecisionReason, reason);
+  }
+  for (const command of [`cd app && ${B} review-task ENT-001 T-001 --start --wait`, `${B} review-task ENT-001 T-001 --json | head -3`]) assert.deepEqual(guard(command), {}, command);
+});
+
 test('Codex autonomy blocks chained calls, questions and premature turns only in the relevant session', async (t) => {
   const cwd = await repo(t, undefined, { 'docs/entregas/ENT-007-item/progresso.md': [
     '## Retomada', '- **Situação:** rodando', '- **Execução autônoma:** sim',

@@ -125,7 +125,17 @@ export function describeEvent(name, args, ctx, result) {
       const failures = runs.reduce((n, r) => n + (Array.isArray(r.failures) ? r.failures.length : 0), 0);
       // The longest layer: a lower bound of the wall time of the run (layers may run in parallel).
       const seconds = Math.round(Math.max(0, ...runs.map((r) => (Number.isFinite(r.seconds) ? r.seconds : 0))));
-      return ev(fromBranch?.ent, fromBranch?.task, { layers, failures, ...(seconds > 0 ? { seconds } : {}) });
+      // What was tested, for the request to the task's reviewer (`review-task`): the commit the run
+      // started on (`dirty` when code was not committed yet), the files given (`affected` when the engine
+      // chose them, by `--affected`) and the tests that passed.
+      const counts = runs.map((r) => r.passed).filter(Number.isInteger);
+      return ev(fromBranch?.ent, fromBranch?.task, {
+        layers, failures, ...(seconds > 0 ? { seconds } : {}),
+        ...(typeof data.commit === 'string' ? { commit: data.commit, args: args.passthrough ?? [] } : {}),
+        ...(args.flags?.affected === true ? { affected: true } : {}),
+        ...(data.dirty === true ? { dirty: true } : {}),
+        ...(counts.length ? { passed: counts.reduce((a, b) => a + b, 0) } : {}),
+      });
     }
     case 'approve-plan':
       return code === 0 ? ev(args._?.[0], null, { replace: args.flags?.replace === true }) : null;

@@ -3,23 +3,25 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { mainCheckout } from '../lib/git.mjs';
+import { currentBranch, mainCheckout } from '../lib/git.mjs';
 import { prepareCodex, restoreCodex, strictCodex } from '../lib/codex-task.mjs';
 import { harnessTool } from '../lib/config.mjs';
 import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
 import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
-import { compareEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
+import { compareEffort, effectiveEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
+import { plannedReviewer, reviewedTask, roleOf, taskRow } from '../lib/planagents.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
-import { personZone, recordEvent } from '../lib/events.mjs';
+import { deliveryOfBranch, personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
+import { citedDeliveries, cites, deliveriesInPaths } from '../lib/stages.mjs';
 import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
-const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
+const TASK_IN = /\b((?:T|FIX|INT|CI)-\d+)\b/;
 
 export const needsRepo = true;
 export const usage = 'baco harness-run start --harness <entrada> --agent <papel> --model <modelo> --prompt "<pedido>" --answer <resposta.md> [--folder <pasta>] [--task <pasta da tarefa>] [--effort alto|medio|baixo] [--ent ENT-NNN --phase <n> --note <texto>] [--verify denial] [--wait [--max <segundos>] [--de <dono>]] | baco harness-run start --calls <arquivo.json> [--wait [--max <segundos>] [--de <dono>]] | baco harness-run wait [--max <segundos>] [--id <id>]... [--all] [--de <dono>] [--closed <lote>] [--json] [--cwd <dir>]';
@@ -138,8 +140,10 @@ function argvOf(st) {
     const allowed = st.sandbox === 'protegida' ? CLAUDE_BUILD : `${CLAUDE_BUILD},${CLAUDE_INSTALL}`;
     return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'acceptEdits', '--allowedTools', allowed, '--session-id', st.sessionId];
   }
+  // --strict-mcp-config: a closed --tools list drops tool search, and then every MCP server of the machine
+  // puts all its tool descriptions into the reader's first request.
   return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'dontAsk', '--tools', CLAUDE_TOOLS,
-    '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId];
+    '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId, '--strict-mcp-config'];
 }
 
 // Starts one attempt of the run in a detached runner and returns at once.
@@ -188,6 +192,24 @@ const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
 const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note', 'verify'];
 const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
+// Roles of writing a spec or choosing the architecture, and roles that only exist in a delivery.
+const SPEC_ROLES = new Set(['spec-auditor', 'cold-reader', 'architect', 'devils-advocate']);
+const DELIVERY_ROLES = /^(?:implementer(?:-.+)?|task-reviewer|final-reviewer|pr-reviewer|acceptance-validator|writer|ci-triage)$/;
+
+// The delivery a call without --ent is for: named by its answer path, else its folder's branch.
+// The main folder is on that branch while another stage runs beside the delivery, so there the
+// branch counts only for a delivery role or a prompt that cites the delivery.
+function deliveryOfCall(answer, folder, agent, prompt) {
+  const [named] = deliveriesInPaths([answer]).keys();
+  if (named) return named;
+  const role = agent.replace(/^baco:/, '');
+  if (SPEC_ROLES.has(role)) return null;
+  let branch = null;
+  try { branch = deliveryOfBranch(currentBranch(folder)); } catch { return null; }
+  if (!branch) return null;
+  return branch.task || DELIVERY_ROLES.test(role) || cites(citedDeliveries([prompt]), branch.ent) ? branch.ent : null;
+}
+
 async function startOne(c, ctx, root) {
   const env = ctx.env ?? process.env;
   const v = Object.fromEntries(CALL_KEYS.map((k) => [k, c[k] === undefined ? undefined : str(c[k])]));
@@ -231,7 +253,19 @@ async function startOne(c, ctx, root) {
   // The effort the plan approved for the task against the one this call runs with: never a silent change.
   let planned = null;
   const plannedTask = v.ent ? TASK_IN.exec(v.note ?? '')?.[1] : null;
-  if (plannedTask) {
+  const role = roleOf(v.agent);
+  if (plannedTask && !implementer && role !== null && role !== 'implementer') {
+    // The task's row is about who builds it; a reviewer's effort is in the plan's agents table, in the row
+    // that reviews this task (as `review-task` picks it).
+    try {
+      const dir = deliveryDir(root, ctx.config, v.ent);
+      const plan = readFileSync(join(dir, 'plano.md'), 'utf8');
+      const file = join(dir, 'tarefas', `${plannedTask}.md`);
+      const task = existsSync(file) ? reviewedTask(join(dir, 'tarefas'), plannedTask, taskRow(readText(file), 'Branch')) : null;
+      const approved = plannedReviewer(plan, ctx.config, v.agent, { names: [v.harness], model: v.model, effort: effectiveEffort({ tool, model: v.model, effort: v.effort }), task });
+      planned = approved && { model: approved.model, effort: approved.effort };
+    } catch { planned = null; }
+  } else if (plannedTask) {
     try {
       const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
       planned = plannedFor(planCell(md), [v.harness, toolName, tool], tool);
@@ -281,6 +315,8 @@ async function startOne(c, ctx, root) {
     prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
     verify: v.verify === 'denial',
+    // Only for `cost measure`: unlike `ent`, it writes no cost row.
+    delivery: v.ent ? null : deliveryOfCall(resolve(ctx.cwd, v.answer), folder, v.agent, v.prompt),
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
@@ -21,6 +21,7 @@ async function setupDelivery(t, {
   integrationBranch = 'develop',
   secondViewBase = null,
   secondViewHead = null,
+  config = [],
 } = {}) {
   const repo = await makeRepo({
     '.baco/config.yaml': [
@@ -33,6 +34,7 @@ async function setupDelivery(t, {
       'delivery:',
       '  target: integration',
       `  integration_merge: ${integrationMerge}`,
+      ...config,
       '',
     ].join('\n'),
     'docs/specs/spec-a.md': '# Spec A\n\n| Versão | 1.0 |\n|---|---|\n\n- **CA-001:** Ok.\n',
@@ -124,6 +126,34 @@ test('merge-check --apply re-reads PR base/head and passes --match-head-commit w
   const mergeCall = calls.find((a) => a[0] === 'pr' && a[1] === 'merge');
   assert.deepEqual(mergeCall, ['pr', 'merge', '42', '--merge', '--match-head-commit', deliveryTip]);
   assert.ok(!mergeCall.includes('--delete-branch'));
+});
+
+test('merge-check --apply leaves the board for later when the merged target cannot be fetched', async (t) => {
+  const { repo, bin, callsFile } = await setupDelivery(t, { config: ['tracker: [files, github]', 'github:', '  project:', '    owner: acme', '    number: 7'] });
+  const bare = join(dirname(bin), 'origin.git');
+  git(repo, 'init', '-q', '--bare', bare);
+  git(repo, 'remote', 'add', 'origin', bare);
+  git(repo, 'push', '-q', 'origin', 'develop');
+  // The network goes down right after the merge: git sees the old target.
+  const gitBin = join(dirname(bin), 'git');
+  writeFileSync(gitBin, `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+const calls = ${JSON.stringify(callsFile)};
+if (args[0] === 'fetch' && fs.existsSync(calls) && fs.readFileSync(calls, 'utf8').includes('"merge"')) process.exit(128);
+process.exit(require('child_process').spawnSync('git', args, { stdio: 'inherit' }).status);
+`);
+  chmodSync(gitBin, 0o755);
+  const prev = { BACO_GH: process.env.BACO_GH, BACO_GIT: process.env.BACO_GIT };
+  Object.assign(process.env, { BACO_GH: bin, BACO_GIT: gitBin });
+  t.after(() => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+
+  const c = capture();
+  const code = await main(['merge-check', 'ENT-001', '--target', 'develop', '--pr', '42', '--apply', '--cwd', repo], c.io);
+  assert.equal(code, 0, c.out.stderr + c.out.stdout);
+  const calls = readFileSync(callsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['pr', 'merge'], 'nothing about the board after the merge');
+  assert.match(c.out.stdout, /git fetch origin develop.*baco board ENT-001 --apply/);
 });
 
 test('merge-check --apply aborts if PR baseRefName or headRefOid shifts right before merge', async (t) => {

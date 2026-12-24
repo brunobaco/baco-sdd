@@ -86,17 +86,18 @@ function stale(lockDir, owner) {
 }
 
 // Takes over a stale lock: rename it aside (atomic, so only one taker wins), then check the renamed
-// lock is still the dead one we judged; if a live owner got in between, put it back. When this user may
-// not move it (EPERM/EACCES: another user's lock in a folder that is not open to all), waiting would
-// only last until the timeout: QueueBlockedError names the lock to remove. Other failures: false.
-function takeOver(lockDir, judged) {
+// lock is still the dead one we judged (`judged` null: it had no owner file); if a live owner got in
+// between, put it back. When this user may not move it (EPERM/EACCES: another user's lock in a folder
+// that is not open to all), waiting would only last until the timeout: QueueBlockedError names the lock
+// to remove. Other failures: false.
+export function takeOver(lockDir, judged) {
   const aside = `${lockDir}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
   try { renameSync(lockDir, aside); } catch (e) {
     if (e.code === 'EPERM' || e.code === 'EACCES') throw new QueueBlockedError('stale', lockDir, e);
     return e.code === 'ENOENT';
   }
   const moved = readOwner(aside);
-  if (judged && moved && moved.token !== judged.token && alive(moved.pid)) {
+  if (moved && moved.token !== judged?.token && alive(moved.pid)) {
     try { renameSync(aside, lockDir); return true; } catch { /* a new lock exists: drop the moved one */ }
   }
   rmSync(aside, { recursive: true, force: true });

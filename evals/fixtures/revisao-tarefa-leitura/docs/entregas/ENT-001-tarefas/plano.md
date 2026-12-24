@@ -42,10 +42,10 @@ nenhum conflito encontrado
 
 ## Agentes desta entrega
 
-| Papel | O que faz | Nível | Ferramenta | Modelo e esforço | Rodadas de correção |
+| Papel | O que faz | Nível | Harness | Modelo e esforço | Máximo de revisões |
 |---|---|---|---|---|---|
-| implementador padrão | constrói as tarefas | medio | claude-code | sonnet/medium | 5 |
-| revisor de tarefa | revisa cada tarefa, só leitura | medio | codex | gpt-5.5/high | 5 |
+| implementador padrão | constrói as tarefas | medio | claude-code | sonnet, medium | 3 |
+| revisor de tarefa | revisa cada tarefa, só leitura | medio | codex | gpt-5.5, high | não se aplica |
 
 ## Reconciliação
 

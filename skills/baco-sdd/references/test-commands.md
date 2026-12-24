@@ -42,13 +42,15 @@ When multiple tasks run in parallel on a memory-constrained machine, running hea
 
 ## Filtered runs after the complete battery
 
-With a complete battery recorded in this checkout, a quick run or a run with arguments after `--` on the same clean code preserves the original XML in `tests.junit_dir`. The filtered XML goes into a subdirectory, listed in the summary and in `runs[].junitReports` with `--json`. Pass those paths with `baco trace --junit <file>` to inspect only that run. A filtered failure or a skip of a previously executed test is also made visible to the default trace. A failed process with no failing case still blocks `baco merge-check`, as do new test failures or the loss of previously executed evidence to a skip. Only two passing re-runs of the same failed test can support the existing flaky-test exception. A new full battery clears the additional filtered failure and skip reports from the top level.
+With a complete battery recorded in this checkout, a quick run or a run with arguments after `--` on the same clean code preserves the original XML in `tests.junit_dir`. The filtered XML goes into a subdirectory, listed in the summary and in `runs[].junitReports` with `--json`. Pass those paths with `baco trace --junit <file>` to inspect only that run. A new filtered failure (of a test that the battery's own reports do not show failing) or a skip of a previously executed test is also made visible to the default trace. A failed process with no failing case still blocks `baco merge-check`, as do new test failures or the loss of previously executed evidence to a skip. Only two passing re-runs of the same failed test can support the existing flaky-test exception. A new full battery clears the additional filtered failure and skip reports from the top level.
 
 When the code changed, the previous XML is kept in a backup subdirectory of `tests.junit_dir` and the current filtered XML is published for the new code. In a task checkout with no battery stamp, filtered reports continue to go to the top level so the task's ordinary trace can read them. Keep the entire report directory ignored by Git.
 
 ## Battery extended by diff: `tests.affected` and `tests.full_paths`
 
 After the full battery, a fix commit can be proven without running every layer again: `baco run-tests --affected` runs, per layer, only the tests related to the code files changed since the last proven commit (the battery's, or its last extension's), plus the tests that failed in the full battery, and on a pass records an extension of the stamp ([delivery.md](delivery.md), section 1A). It is optional: without `tests.affected` for every layer, nothing changes and the conductor runs `--all`.
+
+With no code change and a battery failure still open, `--affected` only repeats the files that failed, until two passes ([implementation.md](implementation.md), section 6, "Unstable (flaky) failure"). The command then gets just those test files as arguments, with `BACO_AFFECTED_FILES` empty; a layer without `tests.affected` uses its full command with the files appended.
 
 ```yaml
 tests:

@@ -81,6 +81,7 @@ if (/SEMANAL/.test(p)) {
   process.exit(1);
 }
 if (/SALDO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write('Your credit balance is too low to access the Anthropic API.'); process.exit(1); }
+if (/SESSAO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write("You've hit your session limit · resets 3am (UTC)"); process.exit(1); }
 if (/ERRO_MODELO/.test(p)) { process.stdout.write('There is an issue with the selected model. It may not exist or you may not have access to it.'); process.exit(1); }
 late(() => {
   if (/COTA/.test(p)) { process.stderr.write('Claude AI usage limit reached\\n'); process.exit(1); }
@@ -139,6 +140,49 @@ const project = (files = {}) => makeRepo({
 const reader = (over = []) => ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'task-reviewer', '--model', 'gemini-x-high',
   ...(over.includes('--prompt') ? [] : ['--prompt', 'Leia o pedido']), '--answer', '.baco/logs/resposta.md', ...over];
 const wait = (dir, extra = []) => baco(dir, ['harness-run', 'wait', '--max', '20', ...extra]);
+// Every call of a project, to its end: one still starting would write in the log of calls of the next test.
+const waitAll = async (dir) => {
+  const ids = readdirSync(join(dir, '.baco', 'logs', 'harness-run')).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
+  const w = await wait(dir, ['--all', ...ids.flatMap((id) => ['--id', id])]);
+  assert.equal(w.code, 0, w.text);
+  assert.equal(w.data.finished.length, ids.length);
+};
+
+test('harness-run start without --ent records the delivery from the answer path or the folder branch, with no cost row', async () => {
+  resetCalls();
+  const dir = await project();
+  const state = (r) => JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'harness-run', `${r.data.runs[0].id}.json`), 'utf8'));
+  const none = await baco(dir, reader());
+  assert.equal(state(none).delivery, null);
+  const byAnswer = await baco(dir, reader().map((a) => (a === '.baco/logs/resposta.md' ? '.baco/logs/ENT-007/resposta.md' : a)));
+  assert.equal(byAnswer.code, 0, byAnswer.text);
+  assert.equal(state(byAnswer).delivery, 'ENT-007');
+  execFileSync('git', ['checkout', '-q', '-b', 'baco/ENT-001-T-002'], { cwd: dir });
+  const byBranch = await baco(dir, reader());
+  assert.equal(state(byBranch).delivery, 'ENT-001');
+  assert.equal(state(byBranch).ent, null);
+
+  const delivery = async (agent, prompt = 'Leia o pedido') => {
+    const r = await baco(dir, reader(['--prompt', prompt]).map((a) => (a === 'task-reviewer' ? agent : a)));
+    assert.equal(r.code, 0, r.text);
+    return state(r).delivery;
+  };
+  // In a task folder: a role of several phases gets it, a role of the spec or architecture never.
+  assert.equal(await delivery('simplifier'), 'ENT-001');
+  for (const agent of ['spec-auditor', 'cold-reader', 'architect', 'devils-advocate']) {
+    assert.equal(await delivery(agent, 'Valide a ENT-001'), null, agent);
+  }
+  // In the main folder on the delivery's branch, another stage may be running beside it.
+  execFileSync('git', ['checkout', '-q', '-b', 'baco/ENT-001'], { cwd: dir });
+  for (const agent of ['implementer-standard', 'task-reviewer', 'final-reviewer', 'pr-reviewer', 'acceptance-validator', 'writer', 'ci-triage']) {
+    assert.equal(await delivery(agent), 'ENT-001', agent);
+  }
+  assert.equal(await delivery('spec-auditor'), null);
+  assert.equal(await delivery('simplifier'), null);
+  assert.equal(await delivery('simplifier', 'Simplifique o diff da ENT-001'), 'ENT-001');
+  assert.equal(await delivery('locator', 'Ache o trecho da ENT-002; a ENT-001 segue'), null);
+  await waitAll(dir);
+});
 
 test('harness-run start: an Antigravity reviewer starts in the background with the prescribed arguments and returns at once', async () => {
   resetCalls();
@@ -431,12 +475,13 @@ test('harness-run: final sweep, overlapping batches and acknowledgements only af
   }
 });
 
-for (const [tool, key, login, model] of [
+for (const [tool, key, login, model, prompt = 'SALDO'] of [
   ['antigravity', 'ANTIGRAVITY', 'antigravity-cli/antigravity-oauth-token', 'gemini-test-high'],
   ['codex', 'CODEX', 'auth.json', 'codex-test'],
   ['claude-code', 'CLAUDE_CODE', '.credentials.json', 'opus'],
+  ['claude-code', 'CLAUDE_CODE', '.credentials.json', 'opus', 'SESSAO'],
 ]) {
-  test(`harness-run: ${tool} retries on a second account after a credit or reset notice, preserving the prompt`, async () => {
+  test(`harness-run: ${tool} retries on a second account after a credit or reset notice (${prompt}), preserving the prompt`, async () => {
     resetCalls();
     const folders = ['a1', 'a2'].map((id) => join(tmp('baco-hrun-account-'), id));
     for (const folder of folders) {
@@ -444,13 +489,13 @@ for (const [tool, key, login, model] of [
       writeFileSync(join(folder, login), '{}');
     }
     const dir = await project({ '.baco/local.env': `BACO_ACCOUNTS_${key}=${folders.join(':')}\n` });
-    const start = await runReader(dir, tool, model, 'SALDO');
+    const start = await runReader(dir, tool, model, prompt);
     assert.equal(start.data.runs[0].account, 'a1');
     const result = await wait(dir);
     assert.equal(result.data.finished[0].account, 'a2', result.text);
     assert.equal(result.data.finished[0].outcome, 'written');
     assert.equal(calls().length, 2);
-    assert.match(readFileSync(join(dir, '.baco/logs/result.md'), 'utf8'), /SALDO/);
+    assert.match(readFileSync(join(dir, '.baco/logs/result.md'), 'utf8'), new RegExp(prompt));
     const next = await runReader(dir, tool, tool === 'antigravity' ? 'claude-opus-high' : model, 'Leia');
     assert.equal(next.data.runs[0].account, tool === 'antigravity' ? 'a1' : 'a2');
     await wait(dir);
@@ -558,6 +603,9 @@ test('harness-run: a Claude Code reviewer runs with the read-only tools, its own
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.deepEqual(call.args.slice(0, 11), ['-p', 'Leia o pedido', '--model', 'sonnet', '--effort', 'medium', '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep,Bash', '--allowedTools']);
+    // A closed --tools list drops tool search, so without this every MCP server of the machine is loaded.
+    assert.ok(call.args.includes('--strict-mcp-config'), 'a reader loads no MCP server of the machine');
+    assert.ok(!call.args.includes('--mcp-config'));
     assert.ok(!call.args.includes('--no-session-persistence'));
     assert.equal(readFileSync(join(dir, '.baco', 'logs', 'rev.md'), 'utf8'), 'RESPOSTA CLAUDE Leia o pedido');
     assert.deepEqual(w.data.conclude, [`/portal/?chat=claude%3A${sid}&de=`]);
@@ -594,6 +642,7 @@ test('harness-run: a Claude Code implementer (another tool conducting) runs in i
     assert.equal(call.entry, 'baco-sdd');
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.deepEqual(call.args.slice(0, 9), ['-p', 'Leia .baco/pedido-T-001.md e siga.', '--model', 'opus', '--effort', 'high', '--permission-mode', 'acceptEdits', '--allowedTools']);
+    assert.ok(!call.args.includes('--strict-mcp-config'), 'the implementer call does not change');
     const allowed = call.args[9].split(',');
     for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node *)', 'Bash(npm ci*)', 'Bash(npx --no *)', 'Bash(git diff*)']) assert.ok(allowed.includes(t), t);
     for (const t of allowed) assert.doesNotMatch(t, /git (commit|push|reset)|sudo|rm /, t);
@@ -899,7 +948,10 @@ test('harness-run: a call started before --note was required still gets a descri
 // 1.22: the effort a call runs with is the effort the plan approved, and an account is verified by the calls it answers.
 const taskFile = (row) => `# T-001 | exemplo\n\n| Campo | Valor |\n|---|---|\n| Entrega | \`ENT-001\` |\n| Harness e modelo | \`${row}\` |\n`;
 const withTask = (row) => project({ 'docs/entregas/ENT-001-exemplo/tarefas/T-001.md': taskFile(row) });
-const planned = (extra) => reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1', ...extra]);
+// The task's row is about who builds it, so these calls are of an implementer; a reviewer is compared
+// with the plan's agents table (review-task.test.mjs).
+const planned = (extra) => reader(['--ent', 'ENT-001', '--phase', '6', '--effort', 'alto', '--note', 'T-001 rodada 1', ...extra])
+  .map((a) => (a === 'task-reviewer' ? 'implementer-standard' : a));
 
 test('harness-run start: a call whose effort differs from the plan is refused before anything is chosen or called', async () => {
   resetCalls();
@@ -913,7 +965,7 @@ test('harness-run start: a call whose effort differs from the plan is refused be
   assert.equal(calls().length, 0);
   assert.equal(existsSync(join(dir, '.baco', 'logs', 'harness-run')), false, 'no run was created');
   // Codex: the plan says medium and the call asks for high.
-  const cx = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'pr-reviewer', '--model', 'modelo-codex', '--effort', 'alto', '--prompt', 'Leia', '--answer', '.baco/logs/r.md',
+  const cx = await baco(dir, ['harness-run', 'start', '--harness', 'codex', '--agent', 'implementer-standard', '--model', 'modelo-codex', '--effort', 'alto', '--prompt', 'Leia', '--answer', '.baco/logs/r.md',
     '--ent', 'ENT-001', '--phase', '6', '--note', 'T-001 rodada 1']);
   assert.equal(cx.code, 1);
   assert.equal(cx.data.refused[0].key, 'hrun.effort_differs');
@@ -930,12 +982,13 @@ test('harness-run start: a call that matches the plan shows its effective model 
   assert.deepEqual(r.data.runs[0].planned, { model: 'gemini-x-high', effort: 'high' });
   const plain = await baco(dir, planned([]), { json: false });
   assert.match(plain.text, /Efetivo: modelo gemini-x-high, esforço high\. Planejado: gemini-x-high, high\./);
-  await wait(dir, ['--all']);
+  await waitAll(dir);
   // Without a task file, or with a task the plan row does not list, nothing is compared.
-  const free = await baco(await project(), planned([]));
+  const other = await project();
+  const free = await baco(other, planned([]));
   assert.equal(free.code, 0, free.text);
   assert.equal(free.data.runs[0].planned, null);
-  await wait(dir);
+  await waitAll(other);
 });
 
 test('harness-run wait: a call that wrote its answer verifies the account; a failed one counts the attempt and the time lost', async () => {

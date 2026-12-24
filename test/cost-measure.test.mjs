@@ -778,8 +778,11 @@ test('cost measure: one mixed window, exact main session ids, no loose calls or 
   assert.equal(d.conductor.total, 1115 + 2072 + 330 + 1050 + 1430);
   assert.equal(d.conductor.responses, 6);
   assert.equal(d.conductorSessions.filter((s) => s.who === 'condutor').length, 3);
-  assert.equal(d.rows.find((x) => x.harness === 'claude-code' && x.who === 'avulsa').total, 410);
-  assert.equal(d.rows.find((x) => x.who === 'exec').total, 4120);
+  // The conversations not named say nothing about ENT-001: they are of another stage.
+  assert.equal(d.separation, 'separated');
+  assert.deepEqual(d.rows.filter((x) => x.who === 'avulsa' || x.who === 'exec'), []);
+  assert.equal(d.outside.rows.find((x) => x.harness === 'claude-code' && x.who === 'avulsa').total, 410);
+  assert.equal(d.outside.rows.find((x) => x.who === 'exec').total, 4120);
   assert.equal(d.groups.reduce((n, g) => n + g.total, 0), d.total.total);
   const file = join(root, ENT, 'custo.md');
   const md = readFileSync(file, 'utf8');

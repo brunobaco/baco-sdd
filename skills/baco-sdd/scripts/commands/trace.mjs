@@ -8,6 +8,7 @@ import { readText } from '../lib/markdown.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readQa } from '../lib/qa.mjs';
 import { caseFile, normFile, parseJUnit, idsInTitle, mergeReportCases } from '../lib/junit.mjs';
+import { acceptFlaky, FLAKY_PASSES } from '../lib/battery.mjs';
 
 export { caseFile };
 
@@ -106,9 +107,13 @@ export function traceCoverage({ spec, qa, cases = [], delivery = null, alsoKnown
     }
   }
   const files = layerFiles(qa);
-  // Optional fields only when they apply: the declared layer and the specialist flag (with its kind).
+  // Some test tagged with this ID failed in the battery and passed only when repeated (acceptFlaky).
+  // A scenario that failed anyway is not called flaky; the trace's own list still names the test.
+  const mark = (id, result) => (result !== 'failed' && (casesById.get(id) ?? []).some((c) => c.flaky) ? { flaky: true } : {});
+  // Optional fields only when they apply: the flaky mark, the declared layer and the specialist flag
+  // (with its kind).
   const withLayer = (sc, o) => {
-    const out = sc.layer ? { ...o, layer: sc.layer } : o;
+    const out = { ...o, ...mark(sc.id, o.result), ...(sc.layer ? { layer: sc.layer } : {}) };
     if (!sc.specialist) return out;
     return sc.specialistKind ? { ...out, specialist: true, specialistKind: sc.specialistKind } : { ...out, specialist: true };
   };
@@ -120,7 +125,10 @@ export function traceCoverage({ spec, qa, cases = [], delivery = null, alsoKnown
       scenarios.push(withLayer(sc, { id: sc.id, via: 'qa', automation: sc.automation, tests: sc.testRefs ?? [], result, evidence }));
     }
     const direct = casesById.get(d.id);
-    if (direct?.length) scenarios.push({ id: d.id, via: 'direct', automation: 'automatizado', result: aggregate(direct), evidence: null });
+    if (direct?.length) {
+      const result = aggregate(direct);
+      scenarios.push({ id: d.id, via: 'direct', automation: 'automatizado', result, evidence: null, ...mark(d.id, result) });
+    }
     return { ca: d.id, status: caStatus(scenarios, caOos), scenarios };
   });
 
@@ -214,11 +222,14 @@ export async function run(args, ctx) {
   const unknown = caIds.filter((id) => !specCas.includes(id));
   if (unknown.length) return { code: 64, data: {}, messages: [{ key: 'trace.unknown_ca', params: { ids: unknown.join(', '), path: specArg } }] };
   const qa = readQa(resolve(ctx.cwd, qaArg), { specialist: ctx.config?.qa?.specialist });
-  // A test re-run by an extension of the battery (run-tests --affected) counts by its latest result.
-  const cases = mergeReportCases(junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) })));
   // R19 provenance: which code (HEAD), which spec and which delivery this trace proves.
   let head = null;
   if (ctx.root) { try { head = revParse('HEAD', ctx.root); } catch { head = null; } }
+  // A battery failure that passed in the re-runs of only what failed counts as passed, always marked.
+  const read = junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) }));
+  const { reports, flaky } = ctx.root ? acceptFlaky(read, { root: ctx.root, config: ctx.config, head }) : { reports: read, flaky: [] };
+  // A test re-run by an extension of the battery (run-tests --affected) counts by its latest result.
+  const cases = mergeReportCases(reports);
   const base = ctx.root ? realpathSync(ctx.root) : ctx.cwd;
   const specPath = relative(base, realpathSync(specAbs)).split(sep).join('/');
   // With --delivery, the IDs of every spec of the plan are known (a delivery with no folder adds none).
@@ -259,6 +270,7 @@ export async function run(args, ctx) {
     delivery,
     filter,
     ...coverage,
+    ...(flaky.length ? { flaky } : {}),
     ...(scopeContradictions.length ? { scopeContradictions } : {}),
     ...(unrecognizedTasks.length ? { unrecognizedTasks } : {}),
   };
@@ -276,22 +288,15 @@ export async function run(args, ctx) {
   if (scopeContradictions.length) messages.push({ key: 'trace.scope_contradiction', params: { ids: scopeContradictions.join(', ') } });
   const built = data.builtOutOfScope ?? [];
   if (built.length) messages.push({ key: 'trace.built_out_of_scope', params: { ids: describeBuilt(data.builtProofs ?? []) } });
+  const shown = (s) => {
+    const result = t(ctx.lang, `acceptance.result.${s.result}`);
+    return `${s.id}=${s.flaky ? t(ctx.lang, 'trace.flaky_mark', { result }) : result}`;
+  };
   for (const c of data.cas) {
-    messages.push({
-      key: 'trace.ca',
-      params: {
-        ca: c.ca,
-        status: t(ctx.lang, `trace.status.${c.status}`),
-        scenarios: c.scenarios.map((s) => `${s.id}=${t(ctx.lang, `acceptance.result.${s.result}`)}`).join(', ') || '-',
-      },
-    });
+    messages.push({ key: 'trace.ca', params: { ca: c.ca, status: t(ctx.lang, `trace.status.${c.status}`), scenarios: c.scenarios.map(shown).join(', ') || '-' } });
   }
-  if (data.otherScenarios.length) {
-    messages.push({
-      key: 'trace.others',
-      params: { scenarios: data.otherScenarios.map((s) => `${s.id}=${t(ctx.lang, `acceptance.result.${s.result}`)}`).join(', ') },
-    });
-  }
+  if (data.otherScenarios.length) messages.push({ key: 'trace.others', params: { scenarios: data.otherScenarios.map(shown).join(', ') } });
+  if (flaky.length) messages.push({ key: 'trace.flaky', params: { count: FLAKY_PASSES, tests: flaky.map((f) => `${f.name} (${f.file ?? f.layer})`).join(', ') } });
   if (data.orphanTests.length) messages.push({ key: 'trace.orphans', params: { tests: data.orphanTests.join('; ') } });
   // Non-blocking: a scenario out of this delivery whose approved manual run belongs to another delivery
   // (the delivery filter hides that row, so nothing else would say the function may already exist).
