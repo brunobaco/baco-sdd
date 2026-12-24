@@ -153,6 +153,26 @@ test('harness-run start without --ent records the delivery from the answer path 
   const byBranch = await baco(dir, reader());
   assert.equal(state(byBranch).delivery, 'ENT-001');
   assert.equal(state(byBranch).ent, null);
+
+  const delivery = async (agent, prompt = 'Leia o pedido') => {
+    const r = await baco(dir, reader(['--prompt', prompt]).map((a) => (a === 'task-reviewer' ? agent : a)));
+    assert.equal(r.code, 0, r.text);
+    return state(r).delivery;
+  };
+  // In a task folder: a role of several phases gets it, a role of the spec or architecture never.
+  assert.equal(await delivery('simplifier'), 'ENT-001');
+  for (const agent of ['spec-auditor', 'cold-reader', 'architect', 'devils-advocate']) {
+    assert.equal(await delivery(agent, 'Valide a ENT-001'), null, agent);
+  }
+  // In the main folder on the delivery's branch, another stage may be running beside it.
+  execFileSync('git', ['checkout', '-q', '-b', 'baco/ENT-001'], { cwd: dir });
+  for (const agent of ['implementer-standard', 'task-reviewer', 'final-reviewer', 'pr-reviewer', 'acceptance-validator', 'writer', 'ci-triage']) {
+    assert.equal(await delivery(agent), 'ENT-001', agent);
+  }
+  assert.equal(await delivery('spec-auditor'), null);
+  assert.equal(await delivery('simplifier'), null);
+  assert.equal(await delivery('simplifier', 'Simplifique o diff da ENT-001'), 'ENT-001');
+  assert.equal(await delivery('locator', 'Ache o trecho da ENT-002; a ENT-001 segue'), null);
   await wait(dir, ['--all']);
 });
 

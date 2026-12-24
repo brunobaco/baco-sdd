@@ -18,7 +18,7 @@ import { run as antigravityTask } from './antigravity-task.mjs';
 import { deliveryOfBranch, personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
-import { deliveriesInPaths } from '../lib/stages.mjs';
+import { citedDeliveries, cites, deliveriesInPaths } from '../lib/stages.mjs';
 import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT|CI)-\d+)\b/;
@@ -192,11 +192,22 @@ const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
 const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note', 'verify'];
 const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
+// Roles of writing a spec or choosing the architecture, and roles that only exist in a delivery.
+const SPEC_ROLES = new Set(['spec-auditor', 'cold-reader', 'architect', 'devils-advocate']);
+const DELIVERY_ROLES = /^(?:implementer(?:-.+)?|task-reviewer|final-reviewer|pr-reviewer|acceptance-validator|writer|ci-triage)$/;
+
 // The delivery a call without --ent is for: named by its answer path, else its folder's branch.
-function deliveryOfCall(answer, folder) {
+// The main folder is on that branch while another stage runs beside the delivery, so there the
+// branch counts only for a delivery role or a prompt that cites the delivery.
+function deliveryOfCall(answer, folder, agent, prompt) {
   const [named] = deliveriesInPaths([answer]).keys();
   if (named) return named;
-  try { return deliveryOfBranch(currentBranch(folder))?.ent ?? null; } catch { return null; }
+  const role = agent.replace(/^baco:/, '');
+  if (SPEC_ROLES.has(role)) return null;
+  let branch = null;
+  try { branch = deliveryOfBranch(currentBranch(folder)); } catch { return null; }
+  if (!branch) return null;
+  return branch.task || DELIVERY_ROLES.test(role) || cites(citedDeliveries([prompt]), branch.ent) ? branch.ent : null;
 }
 
 async function startOne(c, ctx, root) {
@@ -301,7 +312,7 @@ async function startOne(c, ctx, root) {
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
     verify: v.verify === 'denial',
     // Only for `cost measure`: unlike `ent`, it writes no cost row.
-    delivery: v.ent ? null : deliveryOfCall(resolve(ctx.cwd, v.answer), folder),
+    delivery: v.ent ? null : deliveryOfCall(resolve(ctx.cwd, v.answer), folder, v.agent, v.prompt),
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });
