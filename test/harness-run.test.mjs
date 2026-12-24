@@ -139,6 +139,13 @@ const project = (files = {}) => makeRepo({
 const reader = (over = []) => ['harness-run', 'start', '--harness', 'antigravity', '--agent', 'task-reviewer', '--model', 'gemini-x-high',
   ...(over.includes('--prompt') ? [] : ['--prompt', 'Leia o pedido']), '--answer', '.baco/logs/resposta.md', ...over];
 const wait = (dir, extra = []) => baco(dir, ['harness-run', 'wait', '--max', '20', ...extra]);
+// Every call of a project, to its end: one still starting would write in the log of calls of the next test.
+const waitAll = async (dir) => {
+  const ids = readdirSync(join(dir, '.baco', 'logs', 'harness-run')).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
+  const w = await wait(dir, ['--all', ...ids.flatMap((id) => ['--id', id])]);
+  assert.equal(w.code, 0, w.text);
+  assert.equal(w.data.finished.length, ids.length);
+};
 
 test('harness-run start without --ent records the delivery from the answer path or the folder branch, with no cost row', async () => {
   resetCalls();
@@ -173,7 +180,7 @@ test('harness-run start without --ent records the delivery from the answer path 
   assert.equal(await delivery('simplifier'), null);
   assert.equal(await delivery('simplifier', 'Simplifique o diff da ENT-001'), 'ENT-001');
   assert.equal(await delivery('locator', 'Ache o trecho da ENT-002; a ENT-001 segue'), null);
-  await wait(dir, ['--all']);
+  await waitAll(dir);
 });
 
 test('harness-run start: an Antigravity reviewer starts in the background with the prescribed arguments and returns at once', async () => {
@@ -973,12 +980,13 @@ test('harness-run start: a call that matches the plan shows its effective model 
   assert.deepEqual(r.data.runs[0].planned, { model: 'gemini-x-high', effort: 'high' });
   const plain = await baco(dir, planned([]), { json: false });
   assert.match(plain.text, /Efetivo: modelo gemini-x-high, esforço high\. Planejado: gemini-x-high, high\./);
-  await wait(dir, ['--all']);
+  await waitAll(dir);
   // Without a task file, or with a task the plan row does not list, nothing is compared.
-  const free = await baco(await project(), planned([]));
+  const other = await project();
+  const free = await baco(other, planned([]));
   assert.equal(free.code, 0, free.text);
   assert.equal(free.data.runs[0].planned, null);
-  await wait(dir);
+  await waitAll(other);
 });
 
 test('harness-run wait: a call that wrote its answer verifies the account; a failed one counts the attempt and the time lost', async () => {
