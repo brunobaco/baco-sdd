@@ -50,6 +50,8 @@ When the code changed, the previous XML is kept in a backup subdirectory of `tes
 
 After the full battery, a fix commit can be proven without running every layer again: `baco run-tests --affected` runs, per layer, only the tests related to the code files changed since the last proven commit (the battery's, or its last extension's), plus the tests that failed in the full battery, and on a pass records an extension of the stamp ([delivery.md](delivery.md), section 1A). It is optional: without `tests.affected` for every layer, nothing changes and the conductor runs `--all`.
 
+With no code change and a battery failure still open, `--affected` only repeats the files that failed, until two passes ([implementation.md](implementation.md), section 6, "Unstable (flaky) failure"). The command then gets just those test files as arguments, with `BACO_AFFECTED_FILES` empty; a layer without `tests.affected` uses its full command with the files appended.
+
 ```yaml
 tests:
   unit: 'npx vitest run --reporter=junit --outputFile=.baco/junit/unit.xml'
