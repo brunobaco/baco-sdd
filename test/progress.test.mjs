@@ -49,6 +49,7 @@ test('describeEvent: one short event per command that knows the delivery; none f
   }).detail;
   assert.deepEqual(proof({}), { layers: 'l0 --quick, l1 --quick', failures: 0, commit: 'abc1234', args: ['test/a.test.js'], passed: 5 });
   assert.equal(proof({ dirty: true }).dirty, true);
+  assert.equal(describeEvent('run-tests', { _: [], flags: { affected: true } }, ctx, { code: 0, data: { runs: [{ layer: 'unit', quick: false, exit: 0, failures: [] }], commit: 'abc1234' } }).detail.affected, true);
   assert.equal('passed' in proof({}, [null]), false, 'no JUnit, no count');
   const cost = describeEvent('cost', { _: ['add', 'ENT-002'], flags: { agent: 'task-reviewer', model: 'm', effort: 'alto', note: 'T-004 round 2' } }, { branch: 'main' }, { code: 0, data: {} });
   assert.equal(cost.ent, 'ENT-002');

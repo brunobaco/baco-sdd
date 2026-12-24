@@ -7,8 +7,10 @@ import { codePathspecs } from '../lib/battery.mjs';
 import { loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
 import { readEvents } from '../lib/events.mjs';
 import { diffQuiet, git, mainCheckout, refExists, worktrees } from '../lib/git.mjs';
+import { globToRegExp } from '../lib/glob.mjs';
 import { promptProblems } from '../lib/harnessprompt.mjs';
 import { expandRefs } from '../lib/ids.mjs';
+import { normFile } from '../lib/junit.mjs';
 import { fold, headings, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
 import { agentRows, builderMaker, carries, classOf, makerOf, maxReviews, modelAt, reviewerFor, runnable } from '../lib/planagents.mjs';
@@ -73,17 +75,29 @@ function reportProblem(ctx, dir, file) {
   }
 }
 
+const looksLikePath = (p) => /^[^\s-]\S*$/.test(p) && (p.includes('/') || /\.\w+$/.test(p));
+
 // The backticked paths of `Testes da tarefa`.
 function testFiles(md) {
   const hs = headings(md);
   const i = hs.findIndex((h) => fold(h.title).startsWith('testes da tarefa'));
   if (i < 0) return [];
   const body = md.split('\n').slice(hs[i].line, (hs.slice(i + 1).find((h) => h.level <= hs[i].level)?.line ?? Infinity) - 1).join('\n');
-  return [...body.matchAll(/`([^`\n<>]+)`/g)].map((m) => m[1].trim()).filter((p) => /^\S+$/.test(p) && (p.includes('/') || /\.\w+$/.test(p)));
+  return [...body.matchAll(/`([^`\n<>]+)`/g)].map((m) => m[1].trim()).filter(looksLikePath);
 }
 
-// The latest run of each command recorded on code equal to HEAD's, as lines of the request. A run on
-// uncommitted code, or one recorded before events carried the commit, proves nothing here.
+// Whether a run given `args` covers a test file: no argument, or one that names its path, the end of it or
+// a folder of it. An argument that is no path of the project (an option, a test name) does not tell which
+// files ran, so the run counts.
+function covers(args, file, tracked) {
+  const names = (path, arg) => `/${path}`.includes(`/${arg}`) || `/${arg}`.endsWith(`/${path}`);
+  const paths = args.map((a) => normFile(a).replace(/:.*$/, '')); // `a.spec.ts:12`, `test_a.py::test_b`
+  return !paths.length || paths.some((a) => !looksLikePath(a) || names(file, a) || !tracked.some((f) => names(f, a)));
+}
+
+// The latest run of each command recorded on code equal to HEAD's, as lines of the request, with the
+// arguments of each (`runs`). A run on uncommitted code, or one recorded before events carried the
+// commit, proves nothing here.
 function testProof(root, ent, folder, config) {
   const same = new Map();
   const current = (commit) => {
@@ -95,20 +109,21 @@ function testProof(root, ent, folder, config) {
     const d = e.detail ?? {};
     if (e.kind !== 'run-tests' || !/^[0-9a-f]{4,64}$/.test(d.commit ?? '') || d.dirty || !current(d.commit)) continue;
     const args = Array.isArray(d.args) ? d.args : [];
-    const key = JSON.stringify([d.layers, args]);
+    const key = JSON.stringify([d.layers, args, d.affected === true]);
     runs.delete(key);
     runs.set(key, { e, d, args });
   }
   const lines = [...runs.values()].map(({ e, d, args }) => {
     const layers = String(d.layers).split(', ');
-    const command = ['baco run-tests', ...layers.map((l) => `--layer ${l.replace(/ --quick$/, '')}`),
+    const command = d.affected ? 'baco run-tests --affected' : ['baco run-tests', ...layers.map((l) => `--layer ${l.replace(/ --quick$/, '')}`),
       ...(layers.every((l) => l.endsWith(' --quick')) ? ['--quick'] : []),
       ...(args.length ? ['--', ...args.slice(0, MAX_ARGS).map(shellQuote)] : [])].join(' ');
-    const more = args.length > MAX_ARGS ? ` (e mais ${args.length - MAX_ARGS} arquivos)` : '';
+    const more = d.affected ? ` (só os testes do que mudou desde a bateria completa; camadas: ${d.layers})`
+      : args.length > MAX_ARGS ? ` (e mais ${args.length - MAX_ARGS} arquivos)` : '';
     const passed = Number.isInteger(d.passed) ? `${d.passed} teste(s) passaram, ` : '';
     return `- \`${command}\`${more}, no commit ${code(d.commit)}: saída ${e.code}, ${passed}${d.failures} falha(s)`;
   });
-  return { lines, failing: [...runs.values()].some(({ e }) => e.code !== 0) };
+  return { lines, runs: [...runs.values()].map(({ args }) => args), failing: [...runs.values()].some(({ e }) => e.code !== 0) };
 }
 
 // One line per spec that defines criteria of the task, with the QA scenarios that cover them.
@@ -242,7 +257,8 @@ export async function run(args, ctx) {
   if (dirty.size) return failure(5, 'rtask.dirty', { task, files: [...dirty].join(', ') });
 
   const docsRoot = String(config.docs_root ?? 'docs').replace(/\/+$/, '');
-  const pathspec = ['.', `:(exclude)${docsRoot}/entregas/**`];
+  // Only the records of this delivery stay out, as in `task-close`: a change to another one is reviewed.
+  const pathspec = ['.', `:(exclude)${rel}/**`];
   const delivery = `baco/${ent}`;
   const since = (report, changed) => {
     const reviewed = reviewedCommit(folder, reportPath(report), changed);
@@ -273,15 +289,24 @@ export async function run(args, ctx) {
   if (f.base !== undefined && !refExists(f.base, folder)) return failure(65, 'rtask.base', { base: f.base });
   const short = (ref) => git(['rev-parse', '--short', ref], folder);
   const range = f.base !== undefined ? `${short(`${f.base}^{commit}`)}...HEAD` : cmp?.base ? `${short(cmp.base)} HEAD` : `${delivery}...HEAD`;
-  const diff = `git diff ${range} -- . ':(exclude)${docsRoot}/entregas/**'`;
+  const diff = `git diff ${range} -- . '${pathspec[1]}'`;
 
   const proof = testProof(main, ent, folder, config);
-  if (!problem && !proof.lines.length && f['no-tests'] === undefined) {
+  const files = [...new Set(taskTexts.flatMap(testFiles))];
+  // The test files the task names and has, which no run on this code covered. A fix has its own tests, so
+  // only the first review asks for all of them.
+  let left = [];
+  if (!last && proof.lines.length) {
+    const tracked = git(['ls-files', '-z'], folder).split('\0').filter(Boolean);
+    const tests = (config.tests?.patterns ?? []).map(globToRegExp);
+    left = files.map(normFile).filter((p) => tracked.includes(p) && tests.some((re) => re.test(p)) && !proof.runs.some((args) => covers(args, p, tracked)));
+  }
+  if (!problem && (!proof.lines.length || left.length) && f['no-tests'] === undefined) {
     const layers = testLayers(config, { quick: true });
-    const files = [...new Set(taskTexts.flatMap(testFiles))];
     const layer = layers.length === 1 ? layers[0] : `<${layers.join('|') || 'camada'}>`;
-    const command = `baco run-tests --layer ${layer} --quick -- ${files.map(shellQuote).join(' ') || '<arquivos de "Testes da tarefa">'}`;
-    return failure(6, 'rtask.no_tests', { task, commit: short('HEAD'), command, folder: posix(main, folder) });
+    const command = `baco run-tests --layer ${layer} --quick -- ${(left.length ? left : files).map(shellQuote).join(' ') || '<arquivos de "Testes da tarefa">'}`;
+    const params = { task, commit: short('HEAD'), command, folder: posix(main, folder) };
+    return left.length ? failure(6, 'rtask.tests_left', { ...params, files: left.join(', ') }) : failure(6, 'rtask.no_tests', params);
   }
 
   // The review of a fix, except the last one when the plan gives it a reviewer of its own.
@@ -295,7 +320,7 @@ export async function run(args, ctx) {
 
   const pointers = planPointers(plan, ids);
   const cas = [...new Set(taskTexts.flatMap((md) => expandRefs(rowOf(md, 'CAs')).filter((c) => c.startsWith('CA-'))))];
-  const conflicts = (cmp?.conflicts ?? []).filter((p) => !p.startsWith(`${docsRoot}/entregas/`));
+  const conflicts = (cmp?.conflicts ?? []).filter((p) => !p.startsWith(`${rel}/`));
   const always = alwaysFocus(config);
   const automatic = f.base === undefined;
   const prompt = render(readText(TEMPLATE), {
@@ -307,7 +332,7 @@ export async function run(args, ctx) {
     CRITERIOS: criteriaLines(folder, readPlanHeader(plan).specs, cas), ADRS: adrPaths(folder, docsRoot, [...taskTexts, pointers.text]).join(', '),
     ANTERIORES: earlier.map((r) => code(reportPath(r))).join(', '), PASTA: rel,
     PROVAS: [...proof.lines, ...list(f.proof).map((p) => `- informado por quem conduz: ${oneLine(p)}`)].join('\n'),
-    SEM_TESTES: f['no-tests'] && !proof.lines.length ? oneLine(f['no-tests']) : '',
+    SEM_TESTES: f['no-tests'] && (!proof.lines.length || left.length) ? oneLine(f['no-tests']) : '', SEM_RODAR: left.map(code).join(', '),
     NOTAS: list(f.note).map((n) => `- ${oneLine(n)}`).join('\n'),
     ENXUTO: reviewMode(config) === 'enxuto', SEMPRE_OLHAR: always.map(code).join('; '), CA: cas[0] ?? 'CA-001',
   });

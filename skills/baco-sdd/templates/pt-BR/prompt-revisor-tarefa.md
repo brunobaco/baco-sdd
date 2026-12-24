@@ -49,7 +49,7 @@ A entrega entrou nesta pasta depois da última revisão, e o diff traz também o
 {{PROVAS}}
 {{/PROVAS}}
 {{#SEM_TESTES}}
-- Nenhum teste rodou neste código. Motivo dado por quem conduz: {{SEM_TESTES}}
+- {{#SEM_RODAR}}Não rodou neste código: {{SEM_RODAR}}.{{/SEM_RODAR}}{{^SEM_RODAR}}Nenhum teste rodou neste código.{{/SEM_RODAR}} Motivo dado por quem conduz: {{SEM_TESTES}}
 {{/SEM_TESTES}}
 
 Julgue por essa prova. Se ela falta, falha ou não mostra o comportamento, isso é achado.

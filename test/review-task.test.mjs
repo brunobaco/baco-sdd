@@ -86,6 +86,20 @@ const HARNESSES = `harnesses:
     models: { forte: opus, medio: sonnet }
 `;
 const TESTS = 'tests:\n  unit: "sh run.sh"\n';
+// A test file here is a list of test titles: the runner reports the ones of the files it was given (every
+// file with none; options are skipped), and fails on a file that does not exist.
+const RUNNER = `[ $# -eq 0 ] && set -- test/*.js
+mkdir -p "\${BACO_JUNIT_DIR:-.baco/junit}"
+{
+  echo "<testsuite>"
+  for f; do
+    case "$f" in -*) continue;; esac
+    [ -f "$f" ] || exit 4
+    sed "s|.*|<testcase file=\\"$f\\" name=\\"&\\"/>|" "$f"
+  done
+  echo "</testsuite>"
+} > "\${BACO_JUNIT_DIR:-.baco/junit}/u.xml"
+`;
 const ROW = '| revisor de tarefa | revisa cada tarefa | medio | codex; reserva: antigravity; reserva: claude-code | codex: modelo-codex, alto; antigravity: gemini-x-high; claude-code: sonnet, alto | não se aplica |';
 
 const planText = (base, row = ROW, extra = '') => `# Plano | ENT-001 loja
@@ -159,7 +173,7 @@ async function project(t, { config = LEAN + HARNESSES + TESTS, id = 'T-001', cas
   const root = await makeRepo({
     '.gitignore': '.worktrees/\n.baco/logs/\n.baco/junit/\n', '.baco/config.yaml': config, 'src/soma.js': 'inicio\n',
     '.baco/antigravity/leitura.json': readFileSync(join(SKILL_ROOT, 'templates', 'antigravity', 'leitura.json'), 'utf8'),
-    'run.sh': 'mkdir -p .baco/junit\necho "<testsuite><testcase name=\\"[CA-001] a\\"/><testcase name=\\"[CA-002] b\\"/></testsuite>" > .baco/junit/u.xml\n',
+    'run.sh': RUNNER, 'test/soma.test.js': '[CA-001] a\n[CA-002] b\n', 'test/conta.test.js': '[CA-002] c\n',
   }, t);
   git(['switch', '-q', '-c', 'baco/ENT-001'], root);
   commit(root, {
@@ -178,7 +192,7 @@ async function project(t, { config = LEAN + HARNESSES + TESTS, id = 'T-001', cas
   const p = {
     root, wt, id,
     review: (...args) => cli(root, 'review-task', 'ENT-001', id, ...args),
-    runTests: () => cli(wt, 'run-tests', '--layer', 'unit', '--quick', '--', 'test/soma.test.js'),
+    runTests: (...files) => cli(wt, 'run-tests', '--layer', 'unit', '--quick', '--', ...(files.length ? files : ['test/soma.test.js'])),
     request: (r) => readFileSync(r.data.request, 'utf8'),
     report: (n, body) => write(wt, `${rev}/${id}-revisao-0${n}.md`, body),
   };
@@ -209,7 +223,7 @@ test('review-task: the first review points at the inputs, gives the exact diff, 
   assert.deepEqual(r.data.reviewer, { agent: 'task-reviewer', harness: 'codex', model: 'modelo-codex', effort: 'high' });
   assert.equal(r.data.answer, join(p.wt, rev, 'T-001-revisao-01.md'));
   const body = p.request(r);
-  assert.ok(body.includes("git diff baco/ENT-001...HEAD -- . ':(exclude)docs/entregas/**'"), body);
+  assert.ok(body.includes(`git diff baco/ENT-001...HEAD -- . ':(exclude)${dir}/**'`), body);
   assert.ok(body.includes(`${dir}/tarefas/T-001.md`));
   const plan = read(p.wt, `${dir}/plano.md`).split('\n');
   assert.ok(body.includes(`linha ${plan.indexOf('### `T-001`') + 1}`), body);
@@ -261,7 +275,7 @@ test('review-task: from the second review on, only the fix is reviewed and the e
   assert.equal(r.code, 0, r.err);
   assert.equal(r.data.round, 2);
   const body = p.request(r);
-  assert.ok(body.includes(`git diff ${reviewed} HEAD -- . ':(exclude)docs/entregas/**'`), body);
+  assert.ok(body.includes(`git diff ${reviewed} HEAD -- . ':(exclude)${dir}/**'`), body);
   assert.ok(body.includes(`${rev}/T-001-revisao-01.md`));
   assert.match(body, /conferência/);
   assert.match(body, /## Achados anteriores/);
@@ -350,6 +364,71 @@ test('review-task: without a test run on the current code it shows the command; 
   // Two layers: the conductor chooses.
   const two = await project(t, { tested: false, config: LEAN + HARNESSES + 'tests:\n  unit: "true"\n  api: "true"\n' });
   assert.match((await two.review()).data.error.params.command, /--layer <unit\|api> --quick/);
+});
+
+test('review-task: a run that left out a test file of the task is not enough for its first review', async t => {
+  const p = await project(t, { tested: false });
+  assert.equal((await p.runTests('test/conta.test.js')).code, 0);
+  const left = await p.review();
+  assert.equal(left.code, 6);
+  assert.equal(left.data.error.key, 'rtask.tests_left');
+  assert.equal(left.data.error.params.files, 'test/soma.test.js');
+  assert.equal(left.data.error.params.command, 'baco run-tests --layer unit --quick -- test/soma.test.js');
+  assert.match((await text(p.root, 'review-task', 'ENT-001', 'T-001')).out, /não rodaram no código atual.*test\/soma\.test\.js/);
+  // The reason of --no-tests goes in the request with the file it is about.
+  const body = p.request(await p.review('--no-tests', 'só roda no CI'));
+  assert.match(body, /`test\/soma\.test\.js`.*só roda no CI/);
+  assert.match(body, /-- test\/conta\.test\.js`.*1 teste/);
+  // Its folder, the file in another run, the whole layer, or options that say nothing about files.
+  for (const args of [['test/soma.test.js'], ['./test/soma.test.js', 'test/conta.test.js'], ['--bail'], []]) {
+    const q = await project(t, { tested: false });
+    if (args.length) assert.equal((await q.runTests(...args)).code, 0);
+    else assert.equal((await cli(q.wt, 'run-tests', '--layer', 'unit')).code, 0);
+    assert.equal((await q.review()).code, 0, args.join(' '));
+  }
+  // From the second review on, what matters is the code of the fix.
+  await p.runTests();
+  p.report(1, FIXES);
+  commit(p.wt, {}, 'docs: review');
+  commit(p.wt, { 'src/conta.js': 'corrigida\n' }, 'fix: account');
+  await p.runTests('test/conta.test.js');
+  assert.equal((await p.review()).data.round, 2);
+});
+
+test('review-task: only a test file that exists in the task is asked for', async t => {
+  const p = await project(t, { tested: false });
+  commit(p.wt, { [`${dir}/tarefas/T-001.md`]: `${taskText()}- \`src/soma.js\` com \`test/novo.test.js\` e \`test/*.test.js\`; conferir a tela\n` }, 'docs: task');
+  await p.runTests();
+  assert.equal((await p.review()).code, 0);
+});
+
+test('review-task: a run by --affected is shown as one, never as the whole layer', async t => {
+  const p = await project(t, { config: `${LEAN}${HARNESSES}${TESTS}  affected:\n    unit: "sh run.sh"\n`, tested: false });
+  assert.equal((await cli(p.wt, 'run-tests', '--all')).code, 0);
+  commit(p.wt, { 'test/soma.test.js': '[CA-001] a\n' }, 'test: sum');
+  const affected = await cli(p.wt, 'run-tests', '--affected');
+  assert.equal(affected.code, 0, affected.err);
+  const only = p.request(await p.review());
+  assert.match(only, /`baco run-tests --affected` \(.*unit.*\), no commit .*1 teste/);
+  assert.doesNotMatch(only, /--layer unit/);
+  // The whole layer on the same code is another run.
+  assert.equal((await cli(p.wt, 'run-tests', '--layer', 'unit')).code, 0);
+  const both = p.request(await p.review());
+  assert.match(both, /run-tests --affected`/);
+  assert.match(both, /run-tests --layer unit`.*2 teste/);
+});
+
+test('review-task: a change to the records of another delivery is reviewed', async t => {
+  const p = await project(t);
+  const other = 'docs/entregas/ENT-002-conta/plano.md';
+  await fixed(p);
+  p.report(2, FIXES);
+  commit(p.wt, {}, 'docs: review');
+  commit(p.wt, { [other]: '# Plano\n' }, 'docs: other delivery');
+  const r = await p.review();
+  assert.equal(r.code, 0, r.err);
+  const command = /`git (diff [^`]+)`/.exec(p.request(r))[1].replaceAll("'", '').split(' ');
+  assert.equal(git([...command.slice(0, 1), '--name-only', ...command.slice(1)], p.wt), other);
 });
 
 test('review-task: a note that the read-only call would refuse is refused here', async t => {
