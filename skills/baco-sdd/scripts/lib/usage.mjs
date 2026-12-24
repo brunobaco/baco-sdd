@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { accountTool } from './accounts.mjs';
 import { harnessTool } from './config.mjs';
 import { summarizeConductor } from './conductor-types.mjs';
+import { citeText, separateStages } from './stages.mjs';
 
 // Real token usage read from the session transcripts of the AI tools, never from what an agent
 // says it spent. Only numbers, model names and agent types leave this module: no message text,
@@ -75,13 +76,16 @@ function listJsonl(dir) {
   return out;
 }
 
-function agentTypeOf(jsonlPath) {
+const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+// The agent type and effort of a Claude Code subagent, from `agent-*.meta.json`.
+function agentMetaOf(jsonlPath) {
   const meta = jsonlPath.replace(/\.jsonl$/, '.meta.json');
-  if (!existsSync(meta)) return null;
+  if (!existsSync(meta)) return {};
   try {
-    const t = JSON.parse(readFileSync(meta, 'utf8')).agentType;
-    return typeof t === 'string' && t.trim() ? t.trim() : null;
-  } catch { return null; }
+    const m = JSON.parse(readFileSync(meta, 'utf8'));
+    return { type: text(m.agentType), effort: text(m.effort) };
+  } catch { return {}; }
 }
 
 // Collects responses (one per key; a repeated key keeps the largest value of each number) and
@@ -99,7 +103,19 @@ function makeLedger() {
   const responses = [];
   const byKey = new Map();
   const sessions = new Map(); // session key -> { harness, who, all: Set, inside: Set }
+  // What `cost measure ENT-NNN` needs to tell the stages apart (lib/stages.mjs). Keys stay private.
+  const conversations = new Map(); // conversation key -> { kind, role }
+  const notes = new Map(); // conversation key -> cited texts not carried by a response
   return {
+    conversations, notes,
+    conversation(key, kind, role = null) { conversations.set(key, { kind, role }); },
+    note(key, texts) { notes.set(key, [...(notes.get(key) ?? []), ...texts]); },
+    // Takes the responses of those conversations out of the ledger and returns them.
+    drop(keys) {
+      const out = responses.filter((e) => keys.has(e.conv));
+      responses.splice(0, responses.length, ...responses.filter((e) => !keys.has(e.conv)));
+      return out;
+    },
     // Every response of a conductor session, inside the window or not (before the window filter).
     seen(session, harness, who, respKey, inside) {
       if (!sessions.has(session)) sessions.set(session, { harness, who, all: new Set(), inside: new Set() });
@@ -171,7 +187,9 @@ function makeLedger() {
 // `main`: { session, who } for a conversation's own file ('condutor', or 'avulsa' when Claude Code
 // is not the conductor's harness); null for a subagent transcript, whose `who` is its agent type, and
 // for a role call of `baco harness-run`, whose `who` is its role and `effort` the run's.
-function readClaudeFile(path, who, main, ledger, opts, stats, effort = null) {
+// `conv` is the conversation the tokens belong to (`side`: of a subagent it opened). The effort is
+// the run's, else the line's, else the subagent's (`metaEffort`); older transcripts have none.
+function readClaudeFile(path, who, main, ledger, opts, stats, { conv, side = false, effort = null, metaEffort = null }) {
   let line = 0;
   for (const o of readLines(path, () => stats.skippedLines++)) {
     line++;
@@ -193,7 +211,8 @@ function readClaudeFile(path, who, main, ledger, opts, stats, effort = null) {
       paths: [b.input?.file_path, b.input?.path, b.input?.notebook_path].filter((p) => typeof p === 'string'),
     }));
     ledger.add({
-      key: id ? `claude:${id}` : null, calls, effort,
+      key: id ? `claude:${id}` : null, calls, effort: effort ?? text(o.effort) ?? text(o.perTurnEffort) ?? metaEffort,
+      conv, side: side || Boolean(sidechain),
       harness: 'claude-code', model: m.model, who: whoHere,
       session: main && !sidechain ? main.session : null, at: Number.isNaN(at) ? null : at,
       input, cacheRead, cacheWrite, output: n(u.output_tokens), context: input + cacheRead + cacheWrite,
@@ -227,16 +246,19 @@ function readClaude(dirs, ledger, opts, stats) {
         if (opts.sessions && !opts.sessions.includes(id)) continue;
         if (staleFile(p, opts.since)) continue;
         stats.claudeConductor++;
-        const role = roleCall(opts, `claude-code:${id}`, stats);
-        if (role) { readClaudeFile(p, role.agent, null, ledger, opts, stats, role.effort ?? null); continue; }
+        const conv = `claude-code:${id}`;
+        const role = roleCall(opts, conv, stats);
+        ledger.conversation(conv, role ? 'run' : 'main', role);
+        if (role) { readClaudeFile(p, role.agent, null, ledger, opts, stats, { conv, effort: role.effort ?? null }); continue; }
         const who = mainRole(opts, 'claude-code', id);
-        readClaudeFile(p, who, { session: `claude-code:${id}` }, ledger, opts, stats);
+        readClaudeFile(p, who, { session: conv }, ledger, opts, stats, { conv });
       } else if (e.isDirectory() && existsSync(join(p, 'subagents'))) {
         if (opts.sessions && !opts.sessions.includes(e.name)) continue;
         for (const f of listJsonl(join(p, 'subagents'))) {
           if (staleFile(f, opts.since)) continue;
           stats.claudeSubagents++;
-          readClaudeFile(f, agentTypeOf(f) ?? 'subagente', null, ledger, opts, stats);
+          const meta = agentMetaOf(f);
+          readClaudeFile(f, meta.type ?? 'subagente', null, ledger, opts, stats, { conv: `claude-code:${e.name}`, side: true, metaEffort: meta.effort });
         }
       }
     }
@@ -361,6 +383,15 @@ function readCodex(files, ledger, opts, stats, parents = new Map()) {
     }
     const session = `codex:${id}`;
     const tracked = who === 'condutor' || who === 'avulsa';
+    // A subagent thread follows the conversation that opened it; a role call is its own.
+    const own = roleCall(opts, session);
+    let conv = session;
+    if (!own) {
+      const visited = new Set([id]);
+      for (let cur = parents.get(id); cur && !visited.has(cur); cur = parents.get(cur)) { visited.add(cur); conv = `codex:${cur}`; }
+    }
+    const side = conv !== session;
+    if (!side && (own || !source?.subagent)) ledger.conversation(conv, own ? 'run' : source === 'exec' ? 'loose' : 'main', own);
     // token_count events count only before the first record, once per move of the running total.
     let firstRecord = lines.findIndex((o) => o?.type === 'token_usage_record');
     if (firstRecord === -1) firstRecord = lines.length;
@@ -408,7 +439,7 @@ function readCodex(files, ledger, opts, stats, parents = new Map()) {
       if (tracked) ledger.seen(session, 'codex', who, key, inside);
       if (!inside) continue;
       const at = Date.parse(o.timestamp ?? '');
-      ledger.add({ key, calls: mine, effort: effort ?? role?.effort ?? null, harness: 'codex', model: o.payload?.model ?? model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
+      ledger.add({ key, conv, side, calls: mine, effort: effort ?? role?.effort ?? null, harness: 'codex', model: o.payload?.model ?? model, who, session: tracked ? session : null, at: Number.isNaN(at) ? null : at, ...codexUsage(u) });
     }
   }
 }
@@ -422,7 +453,8 @@ function codexCall(p) {
   if (p.type === 'local_shell_call') return { id: p.call_id, name: 'shell', command: shellText(p.action?.command) };
   if (p.type === 'custom_tool_call') {
     const paths = [...String(p.input ?? '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1].trim());
-    return { id: p.call_id, name: p.name, paths };
+    // `exec` runs commands from a script: the script is what says what it worked on.
+    return { id: p.call_id, name: p.name, paths, cite: String(p.input ?? '') };
   }
   if (p.type !== 'function_call') return null;
   const args = typeof p.arguments === 'string' ? parseJson(p.arguments) ?? {} : p.arguments ?? {};
@@ -443,7 +475,9 @@ function readToolLedger(file, ledger, opts, stats, codexIds) {
     const tool = accountTool(o.tool ?? harnessTool(opts.config ?? {}, o.harness)) ?? 'antigravity';
     const k = `${tool}:${o.conversation}`;
     opts.recorded.add(k);
-    if (opts.sessions && !(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
+    const run = roleCall(opts, k);
+    if (run) ledger.conversation(k, 'run', run);
+    if (opts.sessions &&!(tool === 'codex' ? codexIds.has(o.conversation) : opts.sessions.includes(o.conversation))) continue;
     if (!calls.has(k)) calls.set(k, []);
     // Antigravity 1.5.25 reports thinking as a subset of output. Its transcript
     // and CLI agree on output_tokens. Keep separate counts on older envelopes
@@ -467,7 +501,7 @@ function readToolLedger(file, ledger, opts, stats, codexIds) {
       if (!inWindow(o.at, opts.since, opts.until)) continue;
       const at = Date.parse(o.at ?? '');
       ledger.add({
-        key: null, harness: o.harness, model: typeof o.model === 'string' && o.model ? o.model : 'desconhecido',
+        key: null, conv: `${accountTool(o.tool ?? harnessTool(opts.config ?? {}, o.harness)) ?? 'antigravity'}:${o.conversation}`, harness: o.harness, model: typeof o.model === 'string' && o.model ? o.model : 'desconhecido',
         who: typeof o.agent === 'string' && o.agent ? o.agent : 'exec', session: null, at: Number.isNaN(at) ? null : at,
         effort: typeof (o.effort ?? o.reasoning_effort) === 'string' ? (o.effort ?? o.reasoning_effort) : null,
         input: added.input, cacheRead: added.cacheRead, cacheWrite: 0, output: added.output + added.thinking,
@@ -491,7 +525,18 @@ function antigravityTranscriptPath(dir, id) {
   return existsSync(full) ? full : null;
 }
 
-function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
+// The command and paths of an Antigravity tool call; the file content it writes is left out.
+const AGY_CITED = ['CommandLine', 'command', 'Path', 'TargetFile', 'AbsolutePath', 'file_path', 'SearchPath', 'DirectoryPath'];
+const agyCite = (args, extra = []) => [...AGY_CITED.map((k) => args?.[k]), ...extra].filter((v) => typeof v === 'string').join('\n');
+
+// The cited texts of a transcript whose tokens come from the ledger of `harness-answer`.
+function antigravityCites(file, opts) {
+  return readLines(file, () => {})
+    .filter((o) => o?.source === 'MODEL' && inWindow(o.created_at, opts.since, opts.until))
+    .flatMap((o) => (Array.isArray(o.tool_calls) ? o.tool_calls : []).map((c) => citeText({ cite: agyCite(c?.args) })));
+}
+
+function readAntigravityFile(file, id, who, tracked, ledger, opts, stats, conv = `antigravity:${id}`) {
   let line = 0;
   let calls = []; // the tool steps after a planner response belong to it, until the next one
   for (const o of readLines(file, () => stats.skippedLines++)) {
@@ -502,6 +547,7 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
         id: `step-${o.step_index ?? line}`, name: o.type.toLowerCase(),
         command: [o.command, o.command_line, a.CommandLine, a.command].find((x) => typeof x === 'string'),
         paths: [o.path, o.file_path, a.TargetFile, a.AbsolutePath, a.file_path].filter((p) => typeof p === 'string'),
+        cite: agyCite(a, [o.command, o.command_line, o.path, o.file_path]),
       });
       continue;
     }
@@ -510,6 +556,7 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
       id: `call-${o.step_index ?? line}-${i}`, name: String(c?.name ?? ''),
       command: [c?.args?.CommandLine, c?.args?.command].find((x) => typeof x === 'string'),
       paths: [c?.args?.TargetFile, c?.args?.AbsolutePath, c?.args?.file_path].filter((p) => typeof p === 'string'),
+      cite: agyCite(c?.args),
     }));
     if (!Number.isFinite(o.input_tokens) && !Number.isFinite(o.cache_read_tokens) && !Number.isFinite(o.output_tokens)) continue;
     const insideWin = inWindow(o.created_at, opts.since, opts.until);
@@ -519,7 +566,7 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats) {
     const input = n(o.input_tokens), cacheRead = n(o.cache_read_tokens), output = n(o.output_tokens) + n(o.thinking_tokens);
     const at = Date.parse(o.created_at ?? '');
     ledger.add({
-      key: respKey, calls, harness: 'antigravity', model: typeof o.model === 'string' && o.model ? o.model : 'desconhecido',
+      key: respKey, calls, conv, side: conv !== `antigravity:${id}`, harness: 'antigravity', model: typeof o.model === 'string' && o.model ? o.model : 'desconhecido',
       who, session: tracked ? `antigravity:${id}` : null, at: Number.isNaN(at) ? null : at,
       input, cacheRead, cacheWrite: 0, output, context: input + cacheRead,
     });
@@ -593,9 +640,25 @@ function readAntigravity(dir, ledger, opts, stats) {
     return false;
   };
 
+  const rootOf = (conv) => {
+    const visited = new Set();
+    let cur = conv;
+    while (cur.parent && byId.has(cur.parent) && !visited.has(cur.id)) { visited.add(cur.id); cur = byId.get(cur.parent); }
+    return cur.id;
+  };
+
   for (const conv of byId.values()) {
-    if (opts.recorded.has(`antigravity:${conv.id}`)) continue;
     if (!belongs(conv)) continue;
+    const key = `antigravity:${conv.id}`;
+    if (opts.recorded.has(key)) {
+      // Its tokens came from the ledger; the transcript still says what it worked on.
+      const transcript = opts.delivery ? antigravityTranscriptPath(dir, conv.id) : null;
+      if (transcript) {
+        if (!ledger.conversations.has(key)) ledger.conversation(key, 'loose');
+        ledger.note(key, antigravityCites(transcript, opts));
+      }
+      continue;
+    }
     const file = antigravityTranscriptPath(dir, conv.id);
     if (!file || staleFile(file, opts.since)) continue;
     // A conversation `baco harness-run` opened that harness-answer did not record (the call died
@@ -603,13 +666,15 @@ function readAntigravity(dir, ledger, opts, stats) {
     const role = roleCall(opts, `antigravity:${conv.id}`, stats);
     if (conv.parent) {
       stats.antigravitySubagents++;
-      readAntigravityFile(file, conv.id, conv.agent || inheritedAgyRole(conv, byId, opts)?.agent || 'subagente', false, ledger, opts, stats);
+      readAntigravityFile(file, conv.id, conv.agent || inheritedAgyRole(conv, byId, opts)?.agent || 'subagente', false, ledger, opts, stats, `antigravity:${rootOf(conv)}`);
     } else if (role) {
       stats.antigravitySessions++;
+      ledger.conversation(key, 'run', role);
       readAntigravityFile(file, conv.id, role.agent, false, ledger, opts, stats);
     } else {
       stats.antigravitySessions++;
       const who = mainRole(opts, 'antigravity', conv.id);
+      ledger.conversation(key, 'main');
       readAntigravityFile(file, conv.id, who, true, ledger, opts, stats);
     }
   }
@@ -623,6 +688,23 @@ function sqlite() {
   try { return process.getBuiltinModule?.('node:sqlite') ?? null; } catch { return null; } finally { process.emitWarning = emit; }
 }
 
+// The command and paths of the tool parts of each OpenCode message; empty when this file has none.
+function openCodeCalls(db) {
+  const calls = new Map();
+  let parts = [];
+  try { parts = db.prepare('SELECT id, message_id, data FROM part').all(); } catch { return calls; }
+  for (const p of parts) {
+    const d = parseJson(p.data);
+    if (d?.type !== 'tool') continue;
+    const input = d.state?.input ?? {};
+    const cite = [input.command, input.filePath, input.path].filter((v) => typeof v === 'string').join('\n');
+    if (!cite) continue;
+    if (!calls.has(p.message_id)) calls.set(p.message_id, []);
+    calls.get(p.message_id).push({ id: p.id, name: String(d.tool ?? ''), cite });
+  }
+  return calls;
+}
+
 // OpenCode: assistant messages whose working folder is inside the project (or of the chosen
 // sessions). A session with a parent is a subagent, named by its agent; any other is 'sessão'.
 function readOpenCode(file, ledger, opts, stats) {
@@ -633,6 +715,13 @@ function readOpenCode(file, ledger, opts, stats) {
   try {
     const sessions = new Map(db.prepare('SELECT id, parent_id, agent FROM session').all().map((s) => [s.id, s]));
     const seen = new Set();
+    const calls = opts.delivery ? openCodeCalls(db) : new Map();
+    const rootOf = (id) => {
+      const visited = new Set();
+      let cur = id;
+      while (sessions.get(cur)?.parent_id && !visited.has(cur)) { visited.add(cur); cur = sessions.get(cur).parent_id; }
+      return cur;
+    };
     for (const m of db.prepare('SELECT id, session_id, time_created, data FROM message').all()) {
       if (opts.sessions && !opts.sessions.includes(m.session_id)) continue;
       let d;
@@ -646,8 +735,11 @@ function readOpenCode(file, ledger, opts, stats) {
       const who = s?.parent_id ? (typeof s.agent === 'string' && s.agent ? s.agent : 'subagente') : 'sessão';
       const t = d.tokens;
       const input = n(t.input), cacheRead = n(t.cache?.read), cacheWrite = n(t.cache?.write);
+      const root = rootOf(m.session_id);
+      if (root === m.session_id) ledger.conversation(`opencode:${root}`, 'main');
       ledger.add({
-        key: `opencode:${m.id}`, harness: 'opencode', model: typeof d.modelID === 'string' && d.modelID ? d.modelID : 'desconhecido',
+        conv: `opencode:${root}`, side: root !== m.session_id, calls: calls.get(m.id) ?? [],
+        key: `opencode:${m.id}`,harness: 'opencode', model: typeof d.modelID === 'string' && d.modelID ? d.modelID : 'desconhecido',
         who, session: null, at, input, cacheRead, cacheWrite, output: n(t.output) + n(t.reasoning), context: input + cacheRead + cacheWrite,
       });
     }
@@ -749,7 +841,23 @@ export function totals(rows, harnessOverride = null) {
   };
 }
 
-// opts: { claudeDirs, codexDirs: [existing dirs] (or codexDir), antigravityDir: existing dir or null,
+// The responses of other stages, by harness and who: shown apart, never in the totals.
+function outsideOf(responses) {
+  const rows = new Map();
+  const total = { responses: 0, total: 0 };
+  for (const e of responses) {
+    const id = JSON.stringify([e.harness, e.who]);
+    if (!rows.has(id)) rows.set(id, { harness: e.harness, who: e.who, responses: 0, total: 0 });
+    for (const a of [rows.get(id), total]) {
+      a.responses++;
+      a.total += e.input + e.cacheRead + e.cacheWrite + e.output;
+    }
+  }
+  return { rows: [...rows.values()].sort((a, b) => (`${a.harness}\u0000${a.who}` < `${b.harness}\u0000${b.who}` ? -1 : 1)), total };
+}
+
+// opts: { delivery: { ent, recorded: Set of ids } to keep only that delivery's conversations (lib/stages.mjs),
+// claudeDirs, codexDirs: [existing dirs] (or codexDir), antigravityDir: existing dir or null,
 // since/until: ms or null, sessions: [ids] or null, roots: [project paths a session must run inside],
 // conductorHarness: 'claude-code' (default), 'codex' or 'antigravity',
 // conductorSessions: optional set of explicit harness:id keys, independent of the spend filter,
@@ -772,6 +880,14 @@ export function measureUsage(given) {
     readAntigravity(opts.antigravityDir, ledger, opts, stats);
   }
   if (opts.opencodeDb && existsSync(opts.opencodeDb)) readOpenCode(opts.opencodeDb, ledger, opts, stats);
+  // Conversations chosen by hand are measured as chosen.
+  let separation = 'off';
+  let left = [];
+  if (opts.delivery && !opts.sessions && !opts.conductorSessions) {
+    const s = separateStages(opts.delivery, ledger.conversations, ledger.all(), ledger.notes);
+    separation = s.state;
+    left = ledger.drop(s.outside);
+  }
   const order = (r) => [r.harness, r.who === 'condutor' ? 0 : 1, r.who, r.model].join('\u0000');
   const sessionList = ledger.sessionList();
   const owners = new Set(sessionList.filter((s) => s.who === 'condutor' && s.owner).map((s) => s.key));
@@ -795,6 +911,7 @@ export function measureUsage(given) {
   }
   return {
     rows, ...totals(rows, opts.conductorSessions ? null : opts.conductorHarness), conductorSessions, conductorTypes,
+    separation, outside: outsideOf(left),
     effective: [...effective.values()].sort((a, b) => (a.who + a.model < b.who + b.model ? -1 : 1)), skippedLines: stats.skippedLines,
     ...(opts.conductorSessions ? { missingConductorSessions: [...opts.conductorSessions].filter((id) =>
       !sessionList.some((s) => s.who === 'condutor' && s.key === id)).length } : {}),

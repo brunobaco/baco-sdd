@@ -8,6 +8,7 @@ import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../li
 import { git, mainCheckout, worktrees } from '../lib/git.mjs';
 import { antigravityDataDir, claudeHome, codexSessionsDir, encodeProjectDir, measureUsage, opencodeDbPath, parentSessions, totals, TOOL_LEDGER } from '../lib/usage.mjs';
 import { TYPES } from '../lib/conductor-types.mjs';
+import { recordedConversations } from '../lib/stages.mjs';
 import { accountSources, readRoleCalls, uniqueDirs } from '../lib/rolecalls.mjs';
 import { compareEffective } from '../lib/effective.mjs';
 import { formatDuration, produceTimeline } from '../lib/timeline.mjs';
@@ -83,6 +84,12 @@ const STAGE_TABLES = {
   effective: {
     title: '## Modelo e esforço efetivos', headers: ['Etapa', 'Harness', 'Papel', 'Modelo', 'Esforço', 'Planejado', 'Situação', 'Respostas', 'Tokens'],
     test: (tb) => fold(tb.headers[0] ?? '') === 'etapa' && fold(tb.headers[2] ?? '') === 'papel' && fold(tb.headers[6] ?? '') === 'situacao',
+  },
+  // Spend of other stages in the same period. Its first column is not `Etapa`, so no reader of the
+  // measured section can take it for part of the total.
+  outside: {
+    title: `## ${t('pt-BR', 'cost.outside_title')}`, headers: ['Fora da etapa', 'Harness', 'Quem', 'Respostas', 'Tokens'],
+    test: (tb) => fold(tb.headers[0] ?? '') === 'fora da etapa',
   },
 };
 
@@ -365,7 +372,8 @@ function deliveryStart(ctx, dir) {
   return first ? Date.parse(first) : null;
 }
 
-const list = (v) => (v === undefined ? [] : [].concat(v)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
+const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+const list = (v) =>(v === undefined ? [] : [].concat(v)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
 
 // The folders whose conversations belong to the project: the repo, its worktrees now, and every
 // worktree seen by an earlier measurement, kept in a git-ignored file of this machine, so a
@@ -492,7 +500,8 @@ async function measure(args, ctx) {
   }
   const phaseAt = (at) => (at === null || at === undefined ? null : markers.find((m) => m.at + 60000 >= at)?.phase ?? null);
   const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness, phaseAt,
-    conductorSessions: selected.length ? new Set(selected) : null, roleCalls: runs.calls });
+    conductorSessions: selected.length ? new Set(selected) : null, roleCalls: runs.calls,
+    delivery: dir ? { ent, recorded: recordedConversations(readIf(join(dir, 'progresso.md'))) } : null });
   result.effective = compareEffective(result.effective, planned);
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
@@ -546,6 +555,12 @@ async function measure(args, ctx) {
     }
   }
   messages.push({ key: 'cost.measure_total', params: totalsParams(result) });
+  if (result.separation === 'not-separated') messages.push({ key: 'cost.outside_not_separated', params: { ent } });
+  if (result.outside.rows.length) {
+    messages.push({ key: 'cost.outside_head' });
+    for (const r of result.outside.rows) messages.push({ key: 'cost.outside_row', params: r });
+    messages.push({ key: 'cost.outside_total', params: result.outside.total });
+  }
   const typeRows = conductorTypeRows(result.conductorTypes, ctx.lang);
   if (result.conductorTypes.total.responses) {
     const c = result.conductorTypes.coverage;
@@ -575,6 +590,7 @@ async function measure(args, ctx) {
     md = writeStageTable(md, 'effective', {
       label, rows: result.effective.map((e) => [HARNESS_NAME[e.harness] ?? e.harness, e.who, e.model, e.effort ?? '-', e.planned.length ? e.planned.join(', ') : '-', t(ctx.lang, `cost.effective_status.${e.status}`), e.responses, e.total]),
     });
+    md = writeStageTable(md, 'outside', { label, rows: result.outside.rows.map((r) => [r.harness, r.who, r.responses, r.total]) });
     writeFileSync(file, md);
     data.written = file;
     data.label = label;

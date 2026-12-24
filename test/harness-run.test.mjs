@@ -140,6 +140,22 @@ const reader = (over = []) => ['harness-run', 'start', '--harness', 'antigravity
   ...(over.includes('--prompt') ? [] : ['--prompt', 'Leia o pedido']), '--answer', '.baco/logs/resposta.md', ...over];
 const wait = (dir, extra = []) => baco(dir, ['harness-run', 'wait', '--max', '20', ...extra]);
 
+test('harness-run start without --ent records the delivery from the answer path or the folder branch, with no cost row', async () => {
+  resetCalls();
+  const dir = await project();
+  const state = (r) => JSON.parse(readFileSync(join(dir, '.baco', 'logs', 'harness-run', `${r.data.runs[0].id}.json`), 'utf8'));
+  const none = await baco(dir, reader());
+  assert.equal(state(none).delivery, null);
+  const byAnswer = await baco(dir, reader().map((a) => (a === '.baco/logs/resposta.md' ? '.baco/logs/ENT-007/resposta.md' : a)));
+  assert.equal(byAnswer.code, 0, byAnswer.text);
+  assert.equal(state(byAnswer).delivery, 'ENT-007');
+  execFileSync('git', ['checkout', '-q', '-b', 'baco/ENT-001-T-002'], { cwd: dir });
+  const byBranch = await baco(dir, reader());
+  assert.equal(state(byBranch).delivery, 'ENT-001');
+  assert.equal(state(byBranch).ent, null);
+  await wait(dir, ['--all']);
+});
+
 test('harness-run start: an Antigravity reviewer starts in the background with the prescribed arguments and returns at once', async () => {
   resetCalls();
   const dir = await project();

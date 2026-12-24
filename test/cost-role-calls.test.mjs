@@ -139,7 +139,7 @@ test('rolecalls: a run names every attempt, from its state and its attempt files
   put(join(runs, 'outro.json'), [{ id: 'nome-diferente', tool: 'codex', agent: 'x' }]);
   const { calls, claudeHomes, codexHomes } = readRoleCalls(base);
   assert.deepEqual([...calls.keys()].sort(), [`antigravity:${U(5)}`, `codex:${U(1)}`, `codex:${U(2)}`, 'claude-code:sid-a', 'claude-code:sid-b'].sort());
-  assert.deepEqual(calls.get(`codex:${U(1)}`), { agent: 'task-reviewer', harness: 'codex', model: 'modelo-codex', effort: 'high' });
+  assert.deepEqual(calls.get(`codex:${U(1)}`), { agent: 'task-reviewer', harness: 'codex', model: 'modelo-codex', effort: 'high', ent: null, cites: new Map() });
   assert.deepEqual([...codexHomes], [join(base, 'conta-b')]);
   assert.deepEqual([...claudeHomes.get(join(base, 'conta-c'))], ['/proj/.worktrees/T-001']);
   assert.deepEqual(runConversations({ tool: 'codex', conversation: U(2) }, join(runs, 'r1')).sort(), [U(1), U(2)]);

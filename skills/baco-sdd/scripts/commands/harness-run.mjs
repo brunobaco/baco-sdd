@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { mainCheckout } from '../lib/git.mjs';
+import { currentBranch, mainCheckout } from '../lib/git.mjs';
 import { prepareCodex, restoreCodex, strictCodex } from '../lib/codex-task.mjs';
 import { harnessTool } from '../lib/config.mjs';
 import { accountTool, classifyFailure, markSpent, pickAccount, quotaUntil, recordAccountState } from '../lib/accounts.mjs';
@@ -14,7 +14,7 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { appendCost, formatTimestamp } from './cost.mjs';
 import { readHarnessAnswer } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
-import { personZone, recordEvent } from '../lib/events.mjs';
+import { deliveryOfBranch, personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
 import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
@@ -188,6 +188,13 @@ const logTail = (st) => readText(st.log).split('\n').map((l) => l.trim())
 const CALL_KEYS = ['harness', 'agent', 'model', 'prompt', 'answer', 'folder', 'task', 'effort', 'ent', 'phase', 'note', 'verify'];
 const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
+// The delivery a call without --ent is for: named by its answer path, else its folder's branch.
+function deliveryOfCall(answer, folder) {
+  const named = /ENT-\d{3}(?!\d)/.exec(answer)?.[0];
+  if (named) return named;
+  try { return deliveryOfBranch(currentBranch(folder))?.ent ?? null; } catch { return null; }
+}
+
 async function startOne(c, ctx, root) {
   const env = ctx.env ?? process.env;
   const v = Object.fromEntries(CALL_KEYS.map((k) => [k, c[k] === undefined ? undefined : str(c[k])]));
@@ -281,6 +288,8 @@ async function startOne(c, ctx, root) {
     prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
     verify: v.verify === 'denial',
+    // Only for `cost measure`: unlike `ent`, it writes no cost row.
+    delivery: v.ent ? null : deliveryOfCall(resolve(ctx.cwd, v.answer), folder),
     ent: v.ent ?? null, phase: v.phase ?? null, note: v.note ?? null, costFile, usage: { tokens: null, turns: null, seconds: null },
   };
   mkdirSync(st.dir, { recursive: true });

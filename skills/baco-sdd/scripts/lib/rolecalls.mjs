@@ -2,12 +2,14 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { encodeProjectDir, measureUsage } from './usage.mjs';
+import { citedDeliveries } from './stages.mjs';
 
 // The role calls `baco harness-run` started, read back from its state files, so the cost measure
 // can name the role of each conversation they opened. A `claude -p` or `codex exec` session has no
 // role inside its transcript: without this, a role call of another tool counts as `avulsa` or `exec`
 // (or, when that tool conducts, as the conductor itself). Only the role, the harness entry, the model
-// and the effort leave this module; ids, prompts and paths stay inside.
+// the effort and which deliveries the call names (counts only) leave this module; ids, prompts and
+// paths stay inside.
 
 export const RUN_DIR = join('.baco', 'logs', 'harness-run');
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -57,6 +59,9 @@ export function readRoleCalls(root) {
     const role = {
       agent: st.agent.trim(), harness: typeof st.harness === 'string' ? st.harness : null,
       model: typeof st.model === 'string' ? st.model : null, effort: EFFORT[st.effort] ?? null,
+      // The delivery of the call, or how often its answer, folder and prompt name each one.
+      ent: validId(st.ent ?? st.delivery) ? st.ent ?? st.delivery : null,
+      cites: citedDeliveries([st.answer, st.folder, st.prompt]),
     };
     for (const id of runConversations(st, join(dir, st.id))) calls.set(`${st.tool}:${id}`, role);
     const env = st.accountEnv && typeof st.accountEnv === 'object' ? st.accountEnv : {};
