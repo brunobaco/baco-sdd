@@ -487,7 +487,7 @@ test('review-task: the fix of a finding on an item to always look at is checked 
   // Neither a suggestion nor an item out of the list asks for it.
   await report(1, 'foco: login', 'sugestão');
   assert.equal((await p.review()).data.reviewer.model, 'gpt-9-sol');
-  await report(2, 'foco: login');
+  await report(2, 'CA-001; foco: login');
   const r = await p.review();
   assert.deepEqual(r.data.reviewer, { agent: 'task-reviewer', harness: 'codex', model: 'gpt-9-astra', effort: 'high' });
   assert.equal(r.data.level, 'forte');

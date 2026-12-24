@@ -15,7 +15,7 @@ import { agentRows, builderMaker, carries, classOf, makerOf, maxReviews, modelAt
 import { planCell } from '../lib/plannedeffort.mjs';
 import { qaPathFor, readQa } from '../lib/qa.mjs';
 import { readSpec } from '../lib/spec.mjs';
-import { alwaysFocus, citationProblem, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
+import { alwaysFocus, focusItem, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { removeSandboxEmptyStubs } from './cleanup-branches.mjs';
 import { run as harnessRun } from './harness-run.mjs';
 import { leanContext } from './import-verdict.mjs';
@@ -168,7 +168,7 @@ function fixLevel(file, config) {
   const focus = alwaysFocus(config);
   try {
     const { findings } = parseVerdict(readText(file), { lean: true });
-    const item = findings.find((f) => f.severity !== 'sugestão' && f.impact !== 'fora' && f.cite?.focus && !citationProblem(f.cite, { criteria: new Set(), focus }))?.cite.focus;
+    const item = findings.filter((f) => f.severity !== 'sugestão' && f.impact !== 'fora').map((f) => focusItem(f, focus)).find(Boolean);
     return item ? { level: 'forte', item } : { level: 'medio' };
   } catch (e) {
     if (e instanceof VerdictError) return { level: 'medio' };

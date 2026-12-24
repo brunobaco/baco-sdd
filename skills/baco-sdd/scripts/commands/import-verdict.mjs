@@ -4,7 +4,7 @@ import { computeDeliveryScope, deliveryDir, nextNumber, nextFindingNumber, lates
 import { fold, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
 import { cutTitle } from '../lib/github-issues.mjs';
-import { parseVerdict, hasScopeSection, requiresFix, leftOpen, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
+import { parseVerdict, hasScopeSection, requiresFix, leftOpen, VerdictError, readReviewMarker, leanOutcome, citeText, criteriaOf, alwaysFocus } from '../lib/verdict.mjs';
 
 export { parseVerdict, VerdictError };
 export const usage = 'baco import-verdict <ENT-NNN> <file|-> [--json] [--cwd <dir>]';
@@ -13,16 +13,17 @@ const usageError = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', p
 
 // The same fields every other task file has (templates/pt-BR/tarefa.md). Critical and material
 // risk findings are `arriscada`; level and effort come from `models`; the lane is `FIX`. A finding
-// that cites a criterion (mode enxuto) fills the CAs field with it.
+// that cites criteria (mode enxuto) fills the CAs field with them.
 function fixFields(entId, name, finding, config) {
   const risky = finding.severity === 'crítico' || finding.impact === 'risco';
   const m = config?.models?.[risky ? 'risky' : 'standard'];
   const file = finding.location ? finding.location.replace(/:\d+(?:[-:]\d+)*$/, '') : null;
+  const criteria = criteriaOf(finding);
   return [
     '| Campo | Valor |',
     '|---|---|',
     `| Entrega | \`${entId}\` |`,
-    `| CAs | \`${finding.cite?.criterion ?? 'a definir pelo implementador (achado da revisão)'}\` |`,
+    `| CAs | \`${criteria.length ? criteria.join(', ') : 'a definir pelo implementador (achado da revisão)'}\` |`,
     `| Classe | \`${risky ? 'arriscada' : 'padrão'}\` |`,
     `| Nível/esforço | \`${m ? `${m.level}/${m.effort}` : risky ? 'forte/medio' : 'medio/medio'}\` |`,
     '| Harness e modelo | `o que o plano dá aos implementadores da classe` |',
@@ -137,7 +138,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   // One task per fix: a finding of this answer, or (conferência) a `crítico` or cited `importante` still open.
   const toFix = outcome
     ? outcome.fixes.map((x) => (x.check
-      ? { severity: x.check.severity, ...(x.check.cite ? { cite: x.check.cite } : {}), location: x.check.location ?? x.check.original.location, text: `${x.check.original.text} (na conferência: ${x.check.text})`, title: x.check.original.text, origin: `conferência de ${x.check.id}` }
+      ? { ...x.check, location: x.check.location ?? x.check.original.location, text: `${x.check.original.text} (na conferência: ${x.check.text})`, title: x.check.original.text, origin: `conferência de ${x.check.id}` }
       : { ...x.finding, origin: `achado ${x.index}` }))
     : parsed.findings.map((f, i) => (requiresFix(f) ? { ...f, origin: `achado ${i + 1}` } : null)).filter(Boolean);
   const fixes = [];
@@ -178,12 +179,13 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
 }
 
 export function findingTaskText(entId, name, f, origin, config) {
+  const cite = citeText(f);
   return [
     `# ${name} | ${cutTitle(f.title ?? f.text, 60)}`,
     `- **Origem:** ${origin}`,
     `- **Gravidade:** ${f.severity}`,
     ...(f.impact ? [`- **Impacto:** ${f.impact}`] : []),
-    ...(f.cite ? [`- **Cita:** ${citeText(f.cite)}`] : []),
+    ...(cite ? [`- **Cita:** ${cite}`] : []),
     `- **Local:** ${f.location ?? '—'}`,
     `- **Descrição:** ${f.text}`,
     '',

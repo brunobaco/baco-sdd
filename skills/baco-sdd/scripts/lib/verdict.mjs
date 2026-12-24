@@ -140,10 +140,12 @@ export const stillOpen = (p) => p.resolved === false && p.severity !== 'sugestã
 export const leftOpen = (parsed) => (parsed.previous ?? [])
   .filter((p) => stillOpen(p) && !(p.location && parsed.findings.some((f) => f.location === p.location)));
 
-// A line that only counts findings (`crítico: 0`, `0 importantes`) or says there is none.
+// A line that only counts findings (`crítico: 0`, `0 importantes`) or says there is none (`Nada.`).
 const SEVERITY_WORD = '(?:criticos?|importantes?|sugestao|sugestoes)';
 const COUNT = `(?:${SEVERITY_WORD}\\s*:\\s*(?:0|nenhuma?)|(?:0|nenhuma?)\\s+${SEVERITY_WORD})`;
-const NOTHING = new RegExp(`^(?:${COUNT}(?:\\s*(?:[,;]|\\se\\s)\\s*${COUNT})*|nenhuma?(?:\\s+achados?(?:\\s+novos?)?)?)\\s*\\.?$`);
+const NONE = 'nada(?:\\s+a\\s+(?:registrar|apontar|acrescentar|declarar))?'
+  + '|nenhuma?(?:\\s+(?:achados?|observac(?:ao|oes))(?:\\s+(?:nov[oa]s?|adiciona(?:l|is)))?)?';
+const NOTHING = new RegExp(`^(?:${COUNT}(?:\\s*(?:[,;]|\\se\\s)\\s*${COUNT})*|${NONE})\\s*\\.?$`);
 
 // `Sugestão: 1. <description>`: a count with its only item written after it. Only for `sugestão`, which
 // never asks for a fix; the same shape with another severity stays a badly written finding.
@@ -165,10 +167,11 @@ const LOOSE_FINDINGS = /^achados(?:\s+novos)?(?:\s*\d+)?$/;
 const LOOSE_PREVIOUS = /^achados\s+(?:(?:da|das)\s+(?:revisao|revisoes|rodada|rodadas)\s+)?anterior(?:es)?$/;
 
 // `[cita: CA-001]` names the acceptance criterion a finding breaks; `[cita: foco: <item>]` names an
-// item of `review.focus.always`. Anything else inside is kept as `{ invalid }` (mode enxuto then keeps
-// the finding on record, never as a fix).
+// item of `review.focus.always`. A finding may cite several, in one marker (`CA-001; foco: <item>`, also
+// with a comma, a slash or `e`) or in a marker each. Anything else inside is kept as `{ invalid }` (mode
+// enxuto then keeps the finding on record, never as a fix, unless it also cites something valid).
 const CITE_PREFIX = /^\[cita\s*:/i;
-export function parseCite(inner) {
+function parseCite(inner) {
   const text = inner.trim();
   const focus = /^foco\s*:\s*(.+)$/i.exec(text);
   if (focus) return { focus: focus[1].trim() };
@@ -176,6 +179,18 @@ export function parseCite(inner) {
   if (id && id.kind === 'CA') return { criterion: id.id };
   return { invalid: text };
 }
+// Only what opens another citation (an ID or `foco:`) breaks the text: a comma inside an item is its own.
+const NEXT_CITE = '(?=(?:[a-z]{1,6}-)+\\d|foco\\s*:)';
+const CITE_BREAK = new RegExp(`\\s*[;,/]\\s*${NEXT_CITE}|\\s+e\\s+${NEXT_CITE}`, 'i');
+const parseCites = (text) => text.replace(/`/g, '').split(CITE_BREAK).map(parseCite);
+const withCites = (list) => ({ ...(list.length ? { cite: list[0] } : {}), ...(list.length > 1 ? { cites: list } : {}) });
+
+// The citations of a finding: of an answer (`cite`, and `cites` when there are several), or of a finding
+// task, whose `cite` is the text of its `Cita` line (as `citeText` writes it).
+export const citesOf = ({ cite, cites }) => cites
+  ?? (typeof cite === 'string' ? (cite.trim() ? parseCites(cite) : []) : cite ? [cite] : []);
+export const criteriaOf = (f) => [...new Set(citesOf(f).flatMap((c) => c.criterion ?? []))];
+export const citeText = (f) => citesOf(f).map((c) => c.criterion ?? (c.focus ? `foco: ${c.focus}` : '')).filter(Boolean).join('; ');
 
 function parseFinding(line) {
   const bad = () => new VerdictError({ key: 'verdict.reason.malformed_finding', params: { line: line.trim() } });
@@ -185,10 +200,11 @@ function parseFinding(line) {
   if (!severity) throw bad();
   let rest = m[2];
   let impact;
-  let cite;
   let unknownImpact;
   let marked = false;
-  // The impact and the citation markers come right after the severity, in either order, once each.
+  const cites = [];
+  // The markers come right after the severity, in any order: the impact once, the citation as many times
+  // as the finding has.
   for (;;) {
     if (IMPACT_PREFIX.test(rest)) {
       if (marked) throw bad();
@@ -207,16 +223,15 @@ function parseFinding(line) {
       if (severity === 'sugestão') impact = 'fora';
       rest = marker[2];
     } else if (CITE_PREFIX.test(rest)) {
-      if (cite !== undefined) throw bad();
       const marker = /^\[cita\s*:([^\]]*)\][\s*_\x60]*(.*)$/i.exec(rest);
       if (!marker) throw bad();
-      cite = parseCite(marker[1]);
+      cites.push(...parseCites(marker[1]));
       rest = marker[2];
     } else break;
   }
   const { location, text } = locationAndText(rest);
   if (!text) throw bad();
-  return { severity, ...(impact ? { impact } : {}), ...(unknownImpact ? { unknownImpact } : {}), ...(cite ? { cite } : {}), location, text };
+  return { severity, ...(impact ? { impact } : {}), ...(unknownImpact ? { unknownImpact } : {}), ...withCites(cites), location, text };
 }
 
 // Location and text after the leading tokens of a line: `path:12 - text`, `- text` or `text`.
@@ -342,7 +357,7 @@ export function parseVerdict(md, { requireImpact = false, lean = false } = {}) {
     }
     const body = line.replace(BULLET, '');
     const lead = leadKind(body);
-    if (section !== 'outOfScope' && !lead && NOTHING.test(plain(body))) continue;
+    if (!lead && NOTHING.test(plain(body))) continue;
     if (section === 'checks') {
       if (!BULLET.test(line)) continue;
       // A line that names no finding and carries no label is an observation; any other must be a check.
@@ -443,18 +458,21 @@ export function alwaysFocus(config) {
   return list;
 }
 
-// Why a citation does not make an `importante` mandatory, or null when it does: it names an acceptance
-// criterion of the delivery (`criteria`) or an item of `review.focus.always` (`focus`, compared without
-// case, accents or extra spaces).
-export function citationProblem(cite, { criteria, focus }) {
-  if (!cite) return 'missing';
+// Why the citations of a finding do not make an `importante` mandatory (the reason of the first one), or
+// null when one of them does: it names an acceptance criterion of the delivery (`criteria`) or an item of
+// `review.focus.always` (`focus`, compared without case, accents or extra spaces).
+function citationProblem(cite, { criteria, focus }) {
   if (cite.criterion) return criteria.has(cite.criterion) ? null : 'unknown_criterion';
   if (cite.focus) return focus.some((f) => normFocus(f) === normFocus(cite.focus)) ? null : 'unknown_focus';
   return 'malformed';
 }
+export function findingProblem(f, lists) {
+  const problems = citesOf(f).map((c) => citationProblem(c, lists));
+  return problems.includes(null) ? null : problems[0] ?? 'missing';
+}
 
-// Text of a citation as written back into a fix task: `CA-001` or `foco: <item>`.
-export const citeText = (cite) => (cite?.criterion ?? (cite?.focus ? `foco: ${cite.focus}` : ''));
+// The item to always look at that a finding cites, or null.
+export const focusItem = (f, focus) => citesOf(f).find((c) => c.focus && !citationProblem(c, { focus }))?.focus ?? null;
 
 // What an answer of mode enxuto makes of each finding. `conference`: null for a full round, or the
 // findings under check, [{ id, severity }] (severity read from their task files). Returns
@@ -484,9 +502,8 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
       seen.add(c.id);
       if (c.resolved) continue;
       const original = expected.get(c.id);
-      const parsedCite = typeof original.cite === 'string' && original.cite.trim() ? parseCite(original.cite) : original.cite;
-      const mandatory = original.severity === 'crítico' || (original.severity === 'importante' && citationProblem(parsedCite, { criteria, focus }) === null);
-      if (mandatory) fixes.push({ check: { ...c, severity: original.severity, ...(parsedCite ? { cite: parsedCite } : {}), original } });
+      const mandatory = original.severity === 'crítico' || (original.severity === 'importante' && findingProblem(original, { criteria, focus }) === null);
+      if (mandatory) fixes.push({ check: { ...c, severity: original.severity, ...withCites(citesOf(original)), original } });
       else residuals.push({ ref: c.id, severity: original.severity, location: c.location, text: c.text });
     }
     const missing = conference.map((c) => c.id).filter((id) => !seen.has(id));
@@ -497,9 +514,9 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
     if (f.severity === 'crítico') { fixes.push({ finding: f, index }); return; }
     if (f.severity === 'sugestão') { pending.push({ finding: index, severity: f.severity, reason: 'sugestao', text: f.text }); return; }
     if (f.impact === 'fora') { pending.push({ finding: index, severity: f.severity, reason: 'fora', text: f.text }); return; }
-    const problem = citationProblem(f.cite, { criteria, focus });
+    const problem = findingProblem(f, { criteria, focus });
     if (problem) { pending.push({ finding: index, severity: f.severity, reason: problem, text: f.text }); return; }
-    if (conference) residuals.push({ ref: `achado ${index}`, severity: f.severity, location: f.location, text: f.text, cite: citeText(f.cite) });
+    if (conference) residuals.push({ ref: `achado ${index}`, severity: f.severity, location: f.location, text: f.text, cite: citeText(f) });
     else fixes.push({ finding: f, index });
   });
   const checked = new Set((conference ?? []).map((c) => c.id));

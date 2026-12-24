@@ -6,7 +6,7 @@ import { readFileSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { git } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { parseVerdict, leanOutcome, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { parseVerdict, leanOutcome, citesOf, citeText, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const CASE_1 = [
@@ -251,6 +251,45 @@ test('an unknown impact name keeps the finding, with no impact and a note of the
     assert.equal(parseVerdict(doc('aprovado', 'Achados', '- [sugestão] [impacto: outro] a.js:5 - y'), options).findings[0].impact, 'fora');
   }
   refused(doc('ajustes', 'Achados', '- [alto] [impacto: risco] a.js:1 - x'), {}, 'malformed_finding');
+});
+
+test('a finding may cite a criterion and an item to always look at, in one marker or in several', () => {
+  const lists = { criteria: new Set(['CA-001', 'CA-002']), focus: ['valores em dinheiro', 'login, sessão e senha'] };
+  const answer = (marks) => parseVerdict(doc('ajustes', 'Achados', `- [importante] ${marks} src/a.js:3 - soma errada`), { lean: true });
+  const both = [{ criterion: 'CA-001' }, { focus: 'valores em dinheiro' }];
+  for (const marks of ['[impacto: promessa] [cita: CA-001] [cita: foco: valores em dinheiro]', '[cita: CA-001] [impacto: promessa] [cita: foco: valores em dinheiro]',
+    '[impacto: promessa] [cita: CA-001; foco: valores em dinheiro]', '[impacto: promessa] [cita: CA-001, foco: valores em dinheiro]']) {
+    const [finding] = answer(marks).findings;
+    assert.deepEqual([citesOf(finding), finding.cite, finding.impact, finding.location, finding.text], [both, both[0], 'promessa', 'src/a.js:3', 'soma errada'], marks);
+    // Written in the task of the finding and read back from there, nothing is lost.
+    assert.equal(citeText(finding), 'CA-001; foco: valores em dinheiro');
+    assert.deepEqual(citesOf({ cite: citeText(finding) }), both);
+  }
+  for (const marks of ['[cita: CA-001, CA-002]', '[cita: CA-001 e CA-002]', '[cita: CA-001/CA-002]', '[cita: CA-001] [cita: CA-002]']) {
+    assert.deepEqual(citesOf(answer(marks).findings[0]), [{ criterion: 'CA-001' }, { criterion: 'CA-002' }], marks);
+  }
+  // A comma inside the item belongs to it.
+  assert.deepEqual(citesOf(answer('[cita: foco: login, sessão e senha]').findings[0]), [{ focus: 'login, sessão e senha' }]);
+  assert.deepEqual(citesOf({ cite: 'foco: login, e-mail e senha' }), [{ focus: 'login, e-mail e senha' }]);
+  // The line of a task written by hand, with code marks and an ID that is not a criterion.
+  assert.deepEqual(citesOf({ cite: 'foco: login e sessão`, `CA-232`, `INT-04' }), [{ focus: 'login e sessão' }, { criterion: 'CA-232' }, { invalid: 'INT-04' }]);
+  // One valid citation is enough for a fix; with none, the finding stays on record with the reason of the first.
+  assert.equal(leanOutcome(answer('[cita: CA-009] [cita: foco: valores em dinheiro]'), lists).fixes.length, 1);
+  assert.equal(leanOutcome(answer('[cita: CA-001, CA-009]'), lists).fixes.length, 1);
+  const none = leanOutcome(answer('[cita: CA-009] [cita: foco: outro]'), lists);
+  assert.deepEqual([none.fixes, none.pending.map((p) => p.reason)], [[], ['unknown_criterion']]);
+  // In a conferência, the text of the `Cita` line of the task under check says it the same way.
+  const check = (cite) => leanOutcome(parseVerdict(doc('ajustes', 'Conferência', '- [não resolvido] FIX-01 src/a.js:3 - segue errado'), { lean: true }),
+    { ...lists, conference: [{ id: 'FIX-01', severity: 'importante', cite }] });
+  assert.deepEqual(citesOf(check('CA-009; foco: valores em dinheiro').fixes[0].check), [{ criterion: 'CA-009' }, { focus: 'valores em dinheiro' }]);
+  assert.deepEqual([check('CA-009').fixes, check('CA-009').residuals.length], [[], 1]);
+});
+
+test('"Fora do escopo" with nothing in it records nothing', () => {
+  const out = (line) => parseVerdict(`Veredito: aprovado\n## Achados\nNenhum.\n## Fora do escopo\n${line}\n`, { lean: true }).outOfScope;
+  for (const line of ['- Nada.', '- nada', '- **Nenhum.**', '- Nenhum achado adicional.', '- Nada a registrar.', '- Nenhuma observação.']) assert.deepEqual(out(line), [], line);
+  for (const line of ['- Nada confere o fuso em src/b.js:4.', '- Nenhum teste cobre a exportação.']) assert.equal(out(line).length, 1, line);
+  assert.equal(parseVerdict(doc('aprovado', 'Achados', '- Nada.')).observations, undefined);
 });
 
 test('import-verdict warns about an unknown impact name', async (t) => {

@@ -7,7 +7,7 @@ import { qaPathFor } from '../lib/qa.mjs';
 import { t } from '../lib/messages.mjs';
 import { agentRows, modelAt, runnable, wholeReviewer } from '../lib/planagents.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
-import { alwaysFocus, citationProblem } from '../lib/verdict.mjs';
+import { alwaysFocus, focusItem } from '../lib/verdict.mjs';
 import { readFindingTask } from './import-verdict.mjs';
 import { run as trace } from './trace.mjs';
 import { MODES, run as handoff } from './build-handoff.mjs';
@@ -30,11 +30,7 @@ function reviewerCalls(ctx, plan, ent, data, brief) {
   const calls = [];
   const uncalled = [];
   const focus = alwaysFocus(config);
-  const strong = data.conference?.some(id => {
-    const cite = readFindingTask(join(root, dirname(brief.plan), 'tarefas'), id)?.cite;
-    const item = /^foco:\s*(.+)/i.exec(cite)?.[1];
-    return item && !citationProblem({ focus: item }, { focus });
-  });
+  const strong = data.conference?.some(id => focusItem(readFindingTask(join(root, dirname(brief.plan), 'tarefas'), id) ?? {}, focus));
   const rows = agentRows(plan, config);
   for (const agent of ['final-reviewer', 'pr-reviewer']) {
     const final = agent === 'final-reviewer';

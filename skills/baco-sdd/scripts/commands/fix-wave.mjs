@@ -4,8 +4,7 @@ import { deliveryDir, ENT_ID, nextFindingNumber, numberedFiles } from '../lib/de
 import { failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { git, isAncestor, localBranches, worktrees } from '../lib/git.mjs';
 import { headings, readText } from '../lib/markdown.mjs';
-import { parseId } from '../lib/ids.mjs';
-import { leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
+import { criteriaOf, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { t } from '../lib/messages.mjs';
 import { githubProject } from '../lib/config.mjs';
 import { createCorrectionIssue, findIssue, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
@@ -74,11 +73,9 @@ function groupIssue({ ent, group, members, landed, writes, parentUrl, index, rec
 function existing(dir, id) {
   const task = readFindingTask(dir, id);
   const body = readText(join(dir, id + '.md'));
-  const cited = parseId(task.cite?.toUpperCase());
-  const criterion = cited?.kind === 'CA' ? cited.id : null;
   const risk = task.severity === 'crítico' || /^- \*\*Impacto:\*\* risco|^\|\s*Classe\s*\|\s*`?arriscada/im.test(body);
   const mechanical = /^\|\s*Classe\s*\|\s*`?mecânica/im.test(body);
-  return { ...task, body, risk, mechanical, criterion, location: locationOf(task.location) };
+  return { ...task, body, risk, mechanical, criteria: criteriaOf(task), location: locationOf(task.location) };
 }
 
 // A task can bridge several previously disjoint groups. Preserve the input order
@@ -87,8 +84,7 @@ function groupTasks(tasks, ent, dir) {
   const owner = new Map();
   const groups = [];
   for (const task of tasks) {
-    const keys = filesOf(task.location).map(file => 'file:' + file);
-    if (task.criterion) keys.push('ca:' + task.criterion);
+    const keys = [...filesOf(task.location).map(file => 'file:' + file), ...task.criteria.map(ca => 'ca:' + ca)];
     const hits = new Set(keys.map(k => owner.get(k)).filter(Boolean));
     const group = groups.find(g => hits.has(g)) ?? new Set();
     if (!hits.size) groups.push(group);
@@ -176,13 +172,13 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
     for (const p of outcome.open ?? []) pending.push({ report: path, text: p.text, reason: 'previous_open' });
     for (const { finding, index } of outcome.fixes) {
       const origin = source + ', achado ' + index + (match?.[2] ? ' (' + match[2].slice(1) + ')' : '');
-      const criterion = finding.cite?.criterion;
+      const criteria = criteriaOf(finding);
       const location = locationOf(finding.location);
       const line = '- **Também apontado por:** ' + origin;
       const taken = tasks.find(x => x.closed && x.body.split('\n').includes(line));
       if (taken) { duplicates.push({ id: taken.id, origin }); continue; }
       const fix = tasks.find(x => x.id.startsWith('FIX-') && !x.closed && location && x.location === location &&
-        (!criterion || !x.criterion || x.criterion === criterion));
+        (!criteria.length || !x.criteria.length || x.criteria.some(ca => criteria.includes(ca))));
       if (fix) {
         if (!fix.body.split('\n').includes(line)) {
           fix.body = fix.origin ? fix.body.replace(/^(- \*\*Origem:\*\* .*)$/m, m => m + '\n' + line) : fix.body.trimEnd() + '\n' + line + '\n';
@@ -194,7 +190,7 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
         const id = 'INT-' + number(next++);
         const body = findingTaskText(ent, id, finding, origin, config);
         writes.set(id, body);
-        tasks.push({ id, origin, body, risk: risky(finding), criterion, location });
+        tasks.push({ id, origin, body, risk: risky(finding), criteria, location });
         created.push(id);
       }
     }

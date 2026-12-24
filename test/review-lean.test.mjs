@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { parseVerdict, VerdictError, citationProblem, readReviewMarker, reviewMarker } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { parseVerdict, VerdictError, findingProblem, readReviewMarker, reviewMarker } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
 import { t as msg } from '../skills/baco-sdd/scripts/lib/messages.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
@@ -61,20 +61,20 @@ test('parseVerdict reads the citation marker before or after the impact; it is a
   assert.equal(v.findings[1].impact, 'risco');
   assert.deepEqual(v.findings[2].cite, { invalid: 'algo' });
   assert.equal('cite' in v.findings[3], false);
-  assert.throws(() => parseVerdict('VEREDITO: ajustes\n## Achados\n- [importante] [cita: CA-001] [cita: CA-002] a.ts:1 - x\n'), VerdictError);
   // In mode enxuto, ajustes with no mandatory-looking finding is decided at import, not refused here.
   assert.equal(parseVerdict('VEREDITO: ajustes\n## Achados\n- [importante] [impacto: fora] a.ts:1 - x\n', { lean: true }).verdict, 'ajustes');
   assert.throws(() => parseVerdict('VEREDITO: aprovado\n## Achados\n- [crítico] a.ts:1 - x\n', { lean: true }), VerdictError);
 });
 
-test('citationProblem: a criterion of the delivery or an always item is valid; the rest says why not', () => {
+test('findingProblem: a criterion of the delivery or an always item is valid; the rest says why not', () => {
   const ctx = { criteria: new Set(['CA-001', 'CA-002']), focus: ['permissão no servidor', 'dados de outro cliente'] };
-  assert.equal(citationProblem({ criterion: 'CA-001' }, ctx), null);
-  assert.equal(citationProblem({ focus: '  Permissao  no Servidor ' }, ctx), null);
-  assert.equal(citationProblem(undefined, ctx), 'missing');
-  assert.equal(citationProblem({ criterion: 'CA-009' }, ctx), 'unknown_criterion');
-  assert.equal(citationProblem({ focus: 'login' }, ctx), 'unknown_focus');
-  assert.equal(citationProblem({ invalid: 'algo' }, ctx), 'malformed');
+  const problem = (cite) => findingProblem({ cite }, ctx);
+  assert.equal(problem({ criterion: 'CA-001' }), null);
+  assert.equal(problem({ focus: '  Permissao  no Servidor ' }), null);
+  assert.equal(problem(undefined), 'missing');
+  assert.equal(problem({ criterion: 'CA-009' }), 'unknown_criterion');
+  assert.equal(problem({ focus: 'login' }), 'unknown_focus');
+  assert.equal(problem({ invalid: 'algo' }), 'malformed');
 });
 
 test('the review marker of a handoff lives on its second line only', () => {
@@ -100,7 +100,7 @@ test('enxuto, full round: crítico and cited importante become fixes; the rest s
     '## Achados',
     '- [crítico] [impacto: risco] src/a.js:1 - devolve dado de outra conta',
     '- [importante] [impacto: promessa] [cita: CA-002] src/a.js:2 - a coisa não aparece na lista',
-    '- [importante] [impacto: risco] [cita: foco: dados de outro cliente] src/a.js:3 - o filtro por cliente some numa busca vazia',
+    '- [importante] [impacto: risco] [cita: foco: dados de outro cliente] [cita: CA-001, CA-002] src/a.js:3 - o filtro por cliente some numa busca vazia',
     '- [importante] [impacto: prova] src/a.js:4 - o teste só confere o mock',
     '- [importante] [impacto: promessa] [cita: CA-003] src/a.js:5 - não exporta',
     '- [importante] [impacto: fluxo] [cita: foco: login] src/a.js:6 - a sessão expira cedo',
@@ -115,7 +115,8 @@ test('enxuto, full round: crítico and cited importante become fixes; the rest s
   assert.deepEqual(r.data.pending.map((p) => [p.finding, p.reason]), [[4, 'missing'], [5, 'unknown_criterion'], [6, 'unknown_focus'], [7, 'sugestao']]);
   assert.match(read(join(dir, ENT, 'tarefas/FIX-02.md')), /- \*\*Cita:\*\* CA-002\n/);
   assert.match(read(join(dir, ENT, 'tarefas/FIX-02.md')), /\| CAs \| `CA-002` \|/);
-  assert.match(read(join(dir, ENT, 'tarefas/FIX-03.md')), /- \*\*Cita:\*\* foco: dados de outro cliente\n/);
+  assert.match(read(join(dir, ENT, 'tarefas/FIX-03.md')), /- \*\*Cita:\*\* foco: dados de outro cliente; CA-001; CA-002\n/);
+  assert.match(read(join(dir, ENT, 'tarefas/FIX-03.md')), /\| CAs \| `CA-001, CA-002` \|/);
   const f = footer(read(join(dir, ENT, 'revisao/veredito-01.md')));
   assert.equal(f.mode, 'enxuto');
   assert.equal(f.pending.length, 4);
@@ -235,7 +236,7 @@ test('enxuto conferência: an unresolved importante citing a delivery CA or alwa
   const r1 = await prRound(dir);
   writeFileSync(r1.answer, [
     'VEREDITO: ajustes', SCOPE.trim(), '## Achados',
-    '- [importante] [impacto: promessa] [cita: CA-002] src/a.js:2 - a coisa não aparece na lista',
+    '- [importante] [impacto: promessa] [cita: CA-009] [cita: CA-002] src/a.js:2 - a coisa não aparece na lista',
     '',
   ].join('\n'));
   assert.equal((await importPr(dir)).code, 0);
@@ -249,7 +250,9 @@ test('enxuto conferência: an unresolved importante citing a delivery CA or alwa
   assert.deepEqual(second.data.residuals, []);
   const fix2 = read(join(dir, ENT, 'tarefas/FIX-02.md'));
   assert.match(fix2, /- \*\*Gravidade:\*\* importante\n/);
-  assert.match(fix2, /- \*\*Cita:\*\* CA-002\n/);
+  assert.match(fix2, /- \*\*Cita:\*\* CA-009; CA-002\n/);
+  assert.match(fix2, /^# FIX-02 \| a coisa não aparece na lista\n- \*\*Origem:\*\* veredito-02, conferência de FIX-01\n/);
+  assert.match(fix2, /- \*\*Local:\*\* src\/a\.js:2\n- \*\*Descrição:\*\* a coisa não aparece na lista \(na conferência: continua sem provar CA-002\)\n/);
 });
 
 test('monotonic finding IDs: FIX numbering never reuses numbers seen in relatorios/, revisao/ or git commits', async (t) => {

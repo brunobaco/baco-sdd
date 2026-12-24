@@ -231,7 +231,7 @@ test('fix-wave groups by file and criterion transitively, deduplicates, classifi
   commit(root, {}, 'handoff');
   writeFileSync(h.data.answer, findings +
     '- [importante] [impacto: prova] [cita: CA-001] a.js:1 - first\n' +
-    '- [importante] [impacto: prova] [cita: CA-002] a.js:2 - second\n' +
+    '- [importante] [impacto: prova] [cita: foco: login] [cita: CA-002] a.js:2 - second\n' +
     '- [crítico] [cita: CA-002] b.js:2 - third\n## O que foi conferido\nA e B\n');
   assert.equal((await cli(root, 'import-pr-verdict', 'ENT-001')).code, 0);
   write(root, final, findings + '- [crítico] a.js:1 - repeated\n- [importante] [cita: CA-001] c.js:8 - repeated criterion\n- [crítico] d.js:3 - other\n- [importante] [cita: CA-099] e.js:4 - outside\n');
@@ -448,7 +448,7 @@ test('review-round selects the conference level from the planned harness and res
   const check = await round('--check', 'INT-01');
   assert.equal(check.data.calls.length, 1);
   assert.match(check.data.calls[0], /--model modelo-m /);
-  write(root, int, read(root, int) + '- **Cita:** foco: login\n');
+  write(root, int, read(root, int) + '- **Cita:** CA-001; foco: login\n');
   assert.match((await round('--check', 'INT-01')).data.calls[0], /--model modelo-b /);
 });
 
