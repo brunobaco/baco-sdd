@@ -116,28 +116,41 @@ function statesOf(body) {
 // Set aside in words or by its label: `(fora da promessa)`, `fora da rodada`, `Promessa: fora`.
 const OUTSIDE = /\[\s*impacto\s*:\s*fora\s*\]|\bpromessa\s*:\s*fora\b|(?:[—–:;,.([]|\s-\s|\babert[oa]s?)\s*(?:e\s+)?fora (?:da promessa|da rodada|do escopo)(?=\s*(?:$|[).,;:\]]|dest[ae]\b))/;
 
-// One line about an earlier finding: { resolved, id, severity, location, text }, plus `impact: 'fora'`
-// when it says so. With more than one state, any open one wins: in doubt, it is still open.
-function previousItem(body) {
+// What a line says of an earlier finding: `resolved` (null with no state; with more than one, any open one
+// wins: in doubt, it is still open), the severity it cites and `impact: 'fora'` when it sets it aside.
+function saidOf(body) {
   const states = statesOf(body);
-  const resolved = states.length ? states.every(Boolean) : null;
+  return {
+    resolved: states.length ? states.every(Boolean) : null,
+    severity: citedSeverity(body),
+    ...(OUTSIDE.test(plain(body.replace(/`[^`]*`/g, ' x '))) ? { impact: 'fora' } : {}),
+  };
+}
+
+// One line about an earlier finding: { resolved, severity, impact?, id, location, text }.
+function previousItem(body) {
   const location = /(?:^|[\s`(])([^\s`()[\]]*[./][^\s`()[\]]*:\d+(?:[-:]\d+)*)/.exec(body)?.[1];
   const rest = leadKind(body) === 'state' ? LEAD.exec(body)[2].replace(/^[\s*_`]+/, '') : body;
   return {
-    resolved,
+    ...saidOf(body),
     id: FINDING_ID.exec(body)?.[0].toUpperCase() ?? null,
-    severity: citedSeverity(body),
-    ...(OUTSIDE.test(plain(body.replace(/`[^`]*`/g, ' x '))) ? { impact: 'fora' } : {}),
     location: location && !location.includes('://') ? location : null,
     text: (rest.trim() || body.trim()),
   };
 }
 
+// What an answer says of earlier findings, under either heading (`Achados anteriores`, `Conferência`).
+const earlierOf = (parsed) => [...(parsed.previous ?? []), ...(parsed.checks ?? [])];
+
 // An earlier finding still open that the review did not set aside as optional (a `crítico` never is).
 export const stillOpen = (p) => p.resolved === false && p.severity !== 'sugestão' && (p.severity === 'crítico' || p.impact !== 'fora');
 
+// A `crítico` or `importante` open under `Conferência`. An approval over it is a contradiction, except in a
+// conferência of mode enxuto, where the severity of the finding under check decides (`leanOutcome`).
+const openCheck = ({ checks }) => (checks ?? []).some((c) => !c.resolved && requiresFix(c));
+
 // Those an answer leaves open without repeating them, by their place, among its own findings.
-export const leftOpen = (parsed) => (parsed.previous ?? [])
+export const leftOpen = (parsed) => earlierOf(parsed)
   .filter((p) => stillOpen(p) && !(p.location && parsed.findings.some((f) => f.location === p.location)));
 
 // A line that only counts findings (`crítico: 0`, `0 importantes`) or says there is none (`Nada.`).
@@ -242,21 +255,34 @@ function locationAndText(rest) {
   return { location: null, text: (noLoc ? noLoc[1] : rest).trim() };
 }
 
+// `text` without the state that opens it as a label: in brackets, before a separator or alone.
+function withoutState(text) {
+  const clean = text.normalize('NFC').replace(/^[\s*_`[(]+/, '');
+  const folded = fold(clean);
+  const word = folded.length === clean.length ? PARTIAL.exec(folded) ?? STATE.exec(folded) : null;
+  if (!word) return text.trim();
+  const rest = clean.slice(word[0].length);
+  if (!/[\p{L}\p{N}]/u.test(rest)) return '';
+  const label = /^[\s*_`]*[\]):;,.—–-][\s*_`\]):;,.—–-]*/.exec(rest);
+  return label ? rest.slice(label[0].length) : text.trim();
+}
+
 // A conferência line: `- [resolvido] FIX-01 path:12 - evidence` or `- [não resolvido] FIX-01 - what fails`
-// (`fechado` and `aberto` say the same).
-const CHECK_STATES = { resolvido: true, fechado: true, 'nao resolvido': false, aberto: false };
-const CHECK_ID = /^(?:FIX|INT|CI|T)-\d+$/;
+// (`fechado` and `aberto` say the same). The state may come without brackets, before the identifier or
+// after it (`- FIX-01 path:12 - resolvido: evidence`); nothing else opens the line.
+const MORE_IDS = /^[\s*_`\]]*(?:[,/;&+]|e\s)[\s*_`[]*(?:(?:FIX|INT|CI|T)-\d|\d{2,}\b)/i;
 function parseCheck(line) {
   const bad = () => new VerdictError({ key: 'verdict.reason.malformed_check', params: { line: line.trim() } });
-  const m = /^[\s*_`]*\[\s*([^\]]*?)\s*\][\s*_`]*(\S+)\s*(.*?)\s*$/.exec(line.replace(BULLET, ''));
-  if (!m) throw bad();
-  const state = fold(m[1]).replace(/\s+/g, ' ');
-  if (!Object.hasOwn(CHECK_STATES, state)) throw bad();
-  const id = strip(m[2]).toUpperCase();
-  if (!CHECK_ID.test(id)) throw bad();
-  const { location, text } = locationAndText(m[3]);
+  const body = line.replace(BULLET, '');
+  const id = FINDING_ID.exec(body);
+  const { resolved, ...said } = saidOf(body);
+  if (!id || resolved === null || /[\p{L}\p{N}]/u.test(withoutState(body.slice(0, id.index)))) throw bad();
+  const after = body.slice(id.index + id[0].length);
+  if (MORE_IDS.test(after)) throw bad();
+  const place = locationAndText(withoutState(after.replace(/^[\s*_`\]):;,.—–-]+/, '')).trim());
+  const text = withoutState(place.text) || place.location;
   if (!text) throw bad();
-  return { id, resolved: CHECK_STATES[state], location, text };
+  return { id: id[0].toUpperCase(), resolved, ...said, location: place.location, text };
 }
 
 // `Achados anteriores`, `Achados da revisão anterior`: what the reviewer says of earlier findings.
@@ -360,11 +386,14 @@ export function parseVerdict(md, { requireImpact = false, lean = false } = {}) {
     if (!lead && NOTHING.test(plain(body))) continue;
     if (section === 'checks') {
       if (!BULLET.test(line)) continue;
-      // A line that names no finding and carries no label is an observation; any other must be a check.
+      // A line with a label, or with a finding it opens with or gives a state to, must be a check; any other
+      // is an observation (in a conferência, a finding with no line of its own is still missing).
       const labelled = ['severity', 'state', 'unknown'].includes(lead) || stateOf(plain(body)) !== null
         || [...plain(body).matchAll(/\[\s*([^\]]*?)\s*\]/g)].some((m) => stateOf(m[1]) !== null)
         || labelInside(body) || bareSeverity(line);
-      if (labelled || (FINDING_ID.test(body) && (!over || statesOf(body).length))) checks.push(parseCheck(line));
+      const id = FINDING_ID.exec(body);
+      const opens = id && !over && !/[\p{L}\p{N}]/u.test(body.slice(0, id.index));
+      if (labelled || opens || (id && statesOf(body).length)) checks.push(parseCheck(line));
       else observe(line);
       continue;
     }
@@ -374,13 +403,13 @@ export function parseVerdict(md, { requireImpact = false, lean = false } = {}) {
       continue;
     }
     if (section === 'previous') {
-      // A line that opens with a severity (or a blocking label) and says no state is a new finding written
-      // in the wrong place: kept when well formed, refused when not.
+      // A line with a severity (or a blocking label) that says no state is a new finding written in the wrong
+      // place: kept when well formed, refused when not, as is any other label a finding line may not have.
       const severe = /^\[\s*(?:critico|importante|sugestao|bloque)/.test(plain(body)) || bareSeverity(line);
       if (!BULLET.test(line) && !severe && lead !== 'state') continue;
       if (!body.trim()) continue;
       const item = previousItem(body);
-      if (item.resolved === null && severe) {
+      if (item.resolved === null && (severe || lead === 'unknown' || labelInside(body))) {
         if (lead !== 'severity') throw malformed('verdict.reason.malformed_finding', line);
         addFinding(line);
         continue;
@@ -421,8 +450,8 @@ export function parseVerdict(md, { requireImpact = false, lean = false } = {}) {
     return { verdict, findings, ...extra };
   }
   const hasFix = findings.some(requiresFix);
-  if (verdict === 'aprovado' && hasFix) throw new VerdictError({ key: 'verdict.reason.contradictory' });
-  if (verdict !== 'aprovado' && !hasFix && !openPrevious.length && (requireImpact || findings.some((f) => f.impact))) {
+  if (verdict === 'aprovado' && (hasFix || openCheck({ checks }))) throw new VerdictError({ key: 'verdict.reason.contradictory' });
+  if (verdict !== 'aprovado' && !hasFix && !open && (requireImpact || findings.some((f) => f.impact))) {
     throw new VerdictError({ key: 'verdict.reason.no_required_fix', params: { verdict } });
   }
   return { verdict, findings, ...extra };
@@ -494,10 +523,9 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
     const expected = new Map(conference.map((c) => [c.id, c]));
     const seen = new Set();
     // Without a `## Conferência`, the earlier findings that carry an expected ID answer for it.
-    const checks = parsed.checks ?? (parsed.previous ?? [])
-      .filter((p) => p.resolved !== null && expected.has(p.id))
-      .map(({ id, resolved, location, text }) => ({ id, resolved, location, text }));
-    for (const c of checks) {
+    const checks = parsed.checks ?? (parsed.previous ?? []).filter((p) => p.resolved !== null && expected.has(p.id));
+    for (const { id, resolved, location, text } of checks) {
+      const c = { id, resolved, location, text };
       if (!expected.has(c.id) || seen.has(c.id)) throw new VerdictError({ key: 'verdict.reason.check_unknown', params: { id: c.id } });
       seen.add(c.id);
       if (c.resolved) continue;
@@ -508,7 +536,7 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
     }
     const missing = conference.map((c) => c.id).filter((id) => !seen.has(id));
     if (missing.length) throw new VerdictError({ key: 'verdict.reason.check_missing', params: { ids: missing.join(', ') } });
-  }
+  } else if (parsed.verdict === 'aprovado' && openCheck(parsed)) throw new VerdictError({ key: 'verdict.reason.contradictory' });
   parsed.findings.forEach((f, i) => {
     const index = i + 1;
     if (f.severity === 'crítico') { fixes.push({ finding: f, index }); return; }
@@ -520,6 +548,6 @@ export function leanOutcome(parsed, { criteria, focus, conference = null }) {
     else fixes.push({ finding: f, index });
   });
   const checked = new Set((conference ?? []).map((c) => c.id));
-  const open = (parsed.previous ?? []).filter((p) => stillOpen(p) && !checked.has(p.id));
+  const open = earlierOf(parsed).filter((p) => stillOpen(p) && !checked.has(p.id));
   return { fixes, pending, residuals, ...(open.length ? { open } : {}) };
 }

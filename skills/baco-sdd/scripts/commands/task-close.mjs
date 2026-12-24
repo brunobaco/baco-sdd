@@ -94,7 +94,7 @@ function validateTask(task, ent, ctx, linked) {
   const approval = last && safePath(folder, join(rev, last.name)) ? readApproval(ctx, dir, join(rev, last.name)) : null;
   if (!approval) return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
   const report = relative(folder, join(rev, last.name)).split('\\').join('/');
-  const data = { task, branch, report, merge: null, removed: false, ...(approval.open.length ? { open: approval.open } : {}) };
+  const data = { task, branch, report, merge: null, removed: false, ...(approval.open.length ? { open: approval.open } : {}), ...(approval.observations ? { observations: approval.observations } : {}) };
   const notes = approval.open.map(text => ({ key: 'close.still_open', params: { task, text } }));
   if (approval.observations) notes.push({ key: 'close.observations', params: { report: last.name, n: approval.observations } });
   if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };

@@ -6,7 +6,7 @@ import { readFileSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { git } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { parseVerdict, leanOutcome, citesOf, citeText, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { parseVerdict, leanOutcome, leftOpen, citesOf, citeText, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const CASE_1 = [
@@ -121,12 +121,73 @@ test('a finding without its form is refused wherever it is written', () => {
 
 test('the conferência accepts fechado and aberto and ignores plain observations', () => {
   const v = parseVerdict(doc('ajustes', 'Conferência',
-    '- [fechado] FIX-01 src/a.js:1 - ok', '- [aberto] INT-02 - falta', '- A ordem foi preservada [matriz](https://example.com).'), { lean: true });
+    '- [fechado] FIX-01 src/a.js:1 - ok', '- [aberto] INT-02 - falta', '- A ordem foi preservada [matriz](https://example.com).',
+    '1. A tabela ganhou a linha 5 (`T-006`), sem outra mudança.'), { lean: true });
   assert.deepEqual(v.checks.map((c) => [c.id, c.resolved]), [['FIX-01', true], ['INT-02', false]]);
-  assert.equal(v.observations.length, 1);
+  assert.equal(v.observations.length, 2);
+  // A finding under check that only an observation mentions has no answer.
+  assert.throws(() => leanOutcome(parseVerdict(doc('ajustes', 'Conferência', '- [aberto] INT-02 - falta', '- A rota do FIX-01 mudou.'), { lean: true }),
+    { criteria: new Set(), focus: [], conference: [{ id: 'FIX-01', severity: 'crítico' }, { id: 'INT-02', severity: 'crítico' }] }),
+  (e) => e.reason.key === 'verdict.reason.check_missing');
   for (const line of ['- FIX-01: resolvido', '- [fechado] sem código', '- resolvido, sem código', '- [ok] tudo certo',
     '- [crítico] quebra nova', '- crítico: quebra nova', '- src/a.js:1 [crítico] quebra', '- [resolvido] FIX-01']) {
     refused(doc('aprovado', 'Conferência', line), { lean: true }, 'malformed_check');
+  }
+});
+
+test('a conferência line takes the state before or after the finding, and any open one wins', () => {
+  const check = (line) => parseVerdict(doc('ajustes', 'Conferência', line, '- [aberto] INT-09 - falta'), { lean: true }).checks[0];
+  for (const line of ['- [resolvido] FIX-01 src/a.js:10 - valida o dono', '- resolvido FIX-01 src/a.js:10 - valida o dono',
+    '- FIX-01 src/a.js:10 - resolvido: valida o dono', '- **FIX-01** (resolvido) `src/a.js:10` — valida o dono',
+    '- FIX-01: resolvido. src/a.js:10 - valida o dono', '- **Resolvido:** fix-01 src/a.js:10 - valida o dono']) {
+    const { id, resolved, location, text } = check(line);
+    assert.deepEqual([id, resolved, location, text], ['FIX-01', true, 'src/a.js:10', 'valida o dono'], line);
+  }
+  for (const line of ['- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor', '- FIX-01 a.js:10 - não resolvido: falta o dono',
+    '- ainda aberto FIX-01 a.js:10 - falta', '- [resolvido] FIX-01 a.js:10 - resolvido parcialmente', '- FIX-01 a.js:10 - aberto']) {
+    assert.equal(check(line).resolved, false, line);
+  }
+  assert.equal(check('- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor').text, 'fechado na tela, aberto no servidor');
+  assert.equal(check('- FIX-01 a.js:10 - não resolvido: falta o dono').text, 'falta o dono');
+  // Two findings in one line, something else before the identifier, or no evidence: not read by guess.
+  for (const line of ['- [resolvido] FIX-01, FIX-02 a.js:10 - ok', '- [resolvido] FIX-01/FIX-02 a.js:10 - ok', '- FIX-01 e FIX-02: resolvido, ok',
+    '- [crítico] FIX-01 a.js:10 - aberto: falta', '- FIX-01 a.js:10 - valida o dono', '- FIX-01 resolvido', '- resolvido FIX-01']) {
+    refused(doc('ajustes', 'Conferência', line), { lean: true }, 'malformed_check');
+  }
+});
+
+test('an approval over an open conferência item is refused, or said, as for an earlier finding', () => {
+  const lists = { criteria: new Set(), focus: [] };
+  const read = (line, options) => {
+    const parsed = parseVerdict(doc('aprovado', 'Conferência', line), options);
+    return options.lean ? { ...leanOutcome(parsed, lists), left: leftOpen(parsed) } : { left: leftOpen(parsed) };
+  };
+  for (const [, options] of MODES) {
+    for (const line of ['- [aberto] FIX-01 a.js:10 - crítico, ainda permite acesso indevido', '- [aberto] FIX-01 a.js:10 - importante: falta o dono',
+      '- [aberto] FIX-01 a.js:10 - crítico, fora da promessa']) {
+      assert.throws(() => read(line, options), (e) => e.reason?.key === 'verdict.reason.contradictory', line);
+    }
+    assert.deepEqual(read('- [aberto] FIX-01 a.js:10 - falta o dono', options).left.map((p) => p.id), ['FIX-01']);
+    for (const line of ['- [aberto] FIX-01 a.js:10 - sugestão de nome', '- [aberto] FIX-01 a.js:10 - importante, fora da promessa', '- [resolvido] FIX-01 a.js:10 - crítico corrigido']) {
+      assert.deepEqual(read(line, options).left, [], line);
+    }
+  }
+  assert.deepEqual(read('- [aberto] FIX-01 a.js:10 - falta o dono', { lean: true }).open.map((p) => p.id), ['FIX-01']);
+  // In a conferência the finding's own severity decides, whatever the reviewer's word: never refused here.
+  const conference = [{ id: 'FIX-01', severity: 'crítico' }];
+  const { fixes, open } = leanOutcome(parseVerdict(doc('aprovado', 'Conferência', '- [aberto] FIX-01 a.js:10 - crítico, fora da promessa'), { lean: true }), { ...lists, conference });
+  assert.equal(open, undefined);
+  assert.deepEqual([fixes.length, fixes[0].check.severity, fixes[0].check.impact], [1, 'crítico', undefined]);
+});
+
+test('an earlier finding with no state follows the rules of Achados for labels', () => {
+  for (const [, options] of MODES) {
+    for (const line of ['- [alto] src/a.js:1 - permite acesso indevido', '- src/a.js:1 [crítico] permite acesso indevido',
+      '- src/a.js:1 [impacto: risco] permite acesso indevido', '- [x] permite acesso indevido']) {
+      refused(doc('aprovado', 'Achados anteriores', line), options, 'malformed_finding');
+    }
+    // With a state, or with no label at all, the form is not a reason to refuse.
+    assert.equal(parseVerdict(doc('aprovado', 'Achados anteriores', '- [alto] src/a.js:1 - fechado: valida o dono', '- [CA-001] a.js:2 conferido', '- A ordem foi mantida.'), options).previous.length, 3);
   }
 });
 
@@ -339,9 +400,29 @@ test('task-close accepts both forms that were refused', async (t) => {
 
 test('task-close still refuses an approval over an open crítico', async (t) => {
   for (const mode of ['completo', 'enxuto']) {
-    const r = await close(t, mode, doc('aprovado', 'Achados anteriores', '- [aberto] crítico, `src/a.js:1` - falta'));
-    assert.notEqual(r.code, 0, r.out);
+    for (const body of [doc('aprovado', 'Achados anteriores', '- [aberto] crítico, `src/a.js:1` - falta'),
+      doc('aprovado', 'Conferência', '- [aberto] FIX-01 src/a.js:1 - crítico, falta')]) {
+      const r = await close(t, mode, body);
+      assert.equal(r.code, 4, `${mode}: ${r.out}${r.err}`);
+    }
   }
+});
+
+test('task-close says in its data how many lines of each report were observations', async (t) => {
+  const root = await project(t, 'enxuto');
+  write(root, '.baco/config.yaml', 'review:\n  mode: enxuto\ntests:\n  unit:\n    command: "false"\n    junit: .baco/junit/unit.xml\n    default: true\n');
+  commit(root, {}, 'tests');
+  const wt = join(root, '.worktrees', 'task');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wt], root);
+  commit(wt, { 'a.js': 'task' }, 'code');
+  write(wt, report, `${CASE_1}\n## Conferência\n- [aberto] FIX-01 src/a.js:9 - ficou para depois\n`);
+  const time = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+  utimesSync(join(wt, report), time, time);
+  const r = await cli(root, 'task-close', 'T-001', '--ent', 'ENT-001', '--json');
+  const data = JSON.parse(r.out);
+  assert.equal(r.code, 9, r.out + r.err); // the tests after the junction failed
+  assert.equal(data.observations, 2);
+  assert.equal(data.open.length, 1);
 });
 
 test('task-close says what an accepted approval leaves open', async (t) => {
