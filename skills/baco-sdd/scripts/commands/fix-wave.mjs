@@ -9,7 +9,7 @@ import { t } from '../lib/messages.mjs';
 import { githubProject } from '../lib/config.mjs';
 import { createCorrectionIssue, findIssue, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
 import { landedTasks, skipBoard, taskIssue, testOnlyCorrection, withRow, writeAtomic } from '../lib/task-file.mjs';
-import { acquireBoardLock, linkAndNote, lockError, readRecord, recordedIssue, rememberIssue, saveRecord } from '../lib/board-state.mjs';
+import { acquireBoardLock, linkAndNote, lockError, readRecord, recordedIssue, recordRel, rememberIssue, saveRecord } from '../lib/board-state.mjs';
 import { parentIssue } from './board.mjs';
 import { findingTaskText, leanContext, readFindingTask } from './import-verdict.mjs';
 
@@ -24,14 +24,13 @@ const filesOf = location => (location ?? '').split(/[,;]\s*/).map(s => s.trim().
 const risky = f => f.severity === 'crítico' || f.impact === 'risco';
 const bodyOf = (task, writes) => writes.get(task.id) ?? task.body;
 
-// Gives the issue of a product group to the members that have none, without touching a row that is
-// already there: each member's own issue first (the board record, then GitHub), else the group's, else a
-// new one with a marker per member. Members already delivered (`landed`) or kept off the board get
-// nothing. Returns
+// Gives the issue of a product group to its product `members` that have none, without touching a row that
+// is already there: each member's own issue first (the board record, then GitHub), else the group's, else a
+// new one with a marker per member. Members kept off the board get nothing. Returns
 // { url, created, rows: Map(id -> url), error }.
-function groupIssue({ ent, group, members, landed, writes, parentUrl, index, record, save, root, lang }) {
+function groupIssue({ ent, group, members, writes, parentUrl, index, record, save, root, lang }) {
   const own = new Map(members.map(m => [m.id, taskIssue(bodyOf(m, writes))]));
-  const need = members.filter(m => !own.get(m.id) && !landed.has(m.id) && !skipBoard(bodyOf(m, writes)));
+  const need = members.filter(m => !own.get(m.id) && !skipBoard(bodyOf(m, writes)));
   const rows = new Map();
   let shared = [...own.values()].find(Boolean) ?? null;
   for (const m of need) {
@@ -80,7 +79,7 @@ function existing(dir, id) {
 
 // A task can bridge several previously disjoint groups. Preserve the input order
 // even then: the first ID determines the branch on every retry.
-function groupTasks(tasks, ent, dir) {
+function groupTasks(tasks, ent, dir, config) {
   const owner = new Map();
   const groups = [];
   for (const task of tasks) {
@@ -99,7 +98,7 @@ function groupTasks(tasks, ent, dir) {
     const members = tasks.filter(task => group.has(task.id));
     const ids = members.map(task => task.id);
     const name = ent + '-' + ids[0];
-    return { ids, kind: members.every(x => testOnlyCorrection(x.body)) ? 'test-only' : 'product',
+    return { ids, kind: members.every(x => testOnlyCorrection(x.body, config)) ? 'test-only' : 'product',
       class: members.some(x => x.risk) ? 'arriscada' : members.every(x => x.mechanical) ? 'mecânica' : 'padrão',
       branch: 'baco/' + name, worktree: '.worktrees/' + name, files: ids.map(id => join(dir, id + '.md')) };
   });
@@ -139,14 +138,16 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
       !isAncestor('refs/heads/' + branch, 'refs/heads/baco/' + ent, root);
   };
   const tasks = [];
+  const landed = landedTasks(root, config, dir);
   for (const prefix of ['FIX', 'INT']) {
     for (const { name } of numberedFiles(dir, prefix)) {
       const path = join(dir, name);
       if (!safePath(root, path)) return unsafe(path);
       const task = existing(dir, name.slice(0, -3));
-      // A closed FIX stays known, so a finding it already took is never created again.
-      if (prefix === 'FIX' && !isOpen(task)) { task.closed = true; tasks.push(task); continue; }
-      if (!task.severity) return failure(1, 'wave.invalid', { path });
+      // A closed task stays known, so a finding it already took is never created again. Delivered work is
+      // closed even with its branch gone: it is not built again, and its closed issue goes to nobody else.
+      task.closed = landed.has(task.id) || (prefix === 'FIX' && !isOpen(task));
+      if (!task.closed && !task.severity) return failure(1, 'wave.invalid', { path });
       tasks.push(task);
     }
   }
@@ -197,8 +198,8 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
   }
 
   // Keep closed INT origins until now so replaying a report never creates them again.
-  const open = tasks.filter(task => task.id.startsWith('FIX-') ? !task.closed : isOpen(task));
-  const groups = groupTasks(open, ent, relative(root, dir));
+  const open = tasks.filter(task => !task.closed && (task.id.startsWith('FIX-') || isOpen(task)));
+  const groups = groupTasks(open, ent, relative(root, dir), config);
   // The branch records which group actually closed an INT, even when the next
   // verdict replaces the group's leading FIX.
   for (const { ids, branch } of groups) {
@@ -231,26 +232,33 @@ function wave(ent, reports, { apply, github = false, locked = null }, ctx) {
       const nextBody = withRow(cur, field, value);
       if (nextBody !== cur) { writes.set(task.id, nextBody); task.body = nextBody; }
     };
-    const landed = parentUrl ? landedTasks(root, config, dir) : new Set();
     const project = githubProject(config);
     const record = parentUrl && project && !locked ? readRecord(root, ent, project) : null;
-    const save = () => saveRecord(root, ent, project, record);
+    // The record only spares questions to GitHub: without it the wave goes on, with the rows in the files.
+    let unsaved = null;
+    const save = () => { try { saveRecord(root, ent, project, record); } catch (e) { unsaved ??= e.message; } };
     let listed;
     const index = () => (listed ??= listIssues(repoOf(parentUrl), root));
     for (const g of groups) {
-      const members = open.filter(x => g.ids.includes(x.id));
-      if (g.kind === 'test-only') {
-        for (const task of members) setRow(task, 'Quadro', 'fora (só teste)');
-      } else if (parentUrl && !locked) {
-        const res = groupIssue({ ent, group: g, members, landed, writes, parentUrl, index, record, save, root, lang: ctx.lang });
-        if (res.url) g.issue = res.url;
-        if (res.created) data.issues.push({ group: g.ids[0], ids: g.ids, url: res.url });
-        for (const task of members) if (res.rows.has(task.id)) setRow(task, 'Issue', res.rows.get(task.id));
-        if (res.error) {
-          data.githubWarnings.push(`${g.ids[0]}: ${res.error}`);
-          warnings.push({ key: 'wave.github_failed', params: { ent, group: g.ids[0], error: res.error } });
-        }
+      // A test-only correction stays off the board, also in the group of a product one.
+      const members = [];
+      for (const task of open.filter(x => g.ids.includes(x.id))) {
+        if (testOnlyCorrection(task.body, config)) setRow(task, 'Quadro', 'fora (só teste)');
+        else members.push(task);
       }
+      if (!members.length || !parentUrl || locked) continue;
+      const res = groupIssue({ ent, group: g, members, writes, parentUrl, index, record, save, root, lang: ctx.lang });
+      if (res.url) g.issue = res.url;
+      if (res.created) data.issues.push({ group: g.ids[0], ids: members.map(m => m.id), url: res.url });
+      for (const task of members) if (res.rows.has(task.id)) setRow(task, 'Issue', res.rows.get(task.id));
+      if (res.error) {
+        data.githubWarnings.push(`${g.ids[0]}: ${res.error}`);
+        warnings.push({ key: 'wave.github_failed', params: { ent, group: g.ids[0], error: res.error } });
+      }
+    }
+    if (unsaved) {
+      data.githubWarnings.push(unsaved);
+      warnings.push({ key: 'wave.record_failed', params: { path: recordRel(ent), error: unsaved } });
     }
     if (writes.size) mkdirSync(dir, { recursive: true });
     for (const [id, body] of writes) {

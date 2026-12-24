@@ -4,6 +4,7 @@ import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { fold, tables } from './markdown.mjs';
 import { git, refExists } from './git.mjs';
+import { globToRegExp } from './glob.mjs';
 import { ISSUE_URL } from './github-issues.mjs';
 import { safePath } from './delivery-work.mjs';
 
@@ -66,13 +67,15 @@ function pathsIn(text) {
   return words.some((w) => PATH_LIKE.test(w)) ? words : [];
 }
 
-// True when every file of a correction is a test: the row `Arquivos prováveis` when it names real
-// paths, else the line `Local`. No path at all counts as product.
-export function testOnlyCorrection(md) {
+// True when every file of a correction is a test, by the usual names or by the project's `tests.patterns`:
+// the row `Arquivos prováveis` when it names real paths, else the line `Local`. No path at all counts as
+// product.
+export function testOnlyCorrection(md, config = {}) {
   const row = tables(md).flatMap((tb) => tb.rows).find((r) => keyOf(r) === 'arquivos provaveis');
   let files = pathsIn(row?.cells.slice(1).join(' '));
   if (!files.length) files = pathsIn(/^\s*[-*]\s*(?:\*\*)?\s*Local\s*(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/im.exec(String(md))?.[1]);
-  return files.length > 0 && files.every((f) => TEST_FILE.test(f));
+  const tests = [TEST_FILE, ...(config.tests?.patterns ?? []).map(globToRegExp)];
+  return files.length > 0 && files.every((f) => tests.some((re) => re.test(f)));
 }
 
 // The integration and main branches that exist here, local and `origin/`.

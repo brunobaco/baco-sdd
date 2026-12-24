@@ -470,9 +470,13 @@ export async function run(args, ctx) {
   }
   data.merged = true;
   messages.push({ key: 'mergecheck.applied', params: { id: entId, pr, target } });
-  // Best-effort: fetch updated target and sync the GitHub Project board so cards move to Done.
-  fetchTarget(ctx.root, target);
-  if (githubProject(ctx.config)) {
+  // Best-effort: fetch updated target and sync the GitHub Project board so cards move to Done. Without the
+  // merged target the board would be worked out from before the merge, so it is left for later.
+  const fetched = fetchTarget(ctx.root, target);
+  if (githubProject(ctx.config) && !fetched) {
+    data.boardSync = { ok: false, error: `git fetch origin ${target}` };
+    messages.push({ key: 'mergecheck.board_sync_later', params: { id: entId, target } });
+  } else if (githubProject(ctx.config)) {
     try {
       const b = await boardRun({ _: [entId], flags: { apply: true } }, ctx);
       const failed = (b.data?.applyFailed?.length ?? 0) + (b.data?.issueFailed?.length ?? 0);

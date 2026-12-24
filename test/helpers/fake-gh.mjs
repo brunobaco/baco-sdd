@@ -14,6 +14,14 @@ const get = (flag) => args[args.indexOf(flag) + 1];
 const say = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
 const die = (text) => { process.stderr.write(text + '\\n'); process.exit(1); };
 const call = args[0] === 'api' ? (args[1] === 'graphql' ? 'graphql' : 'api') : args[0] + ' ' + args[1];
+// The board's own automation writes the first column of a new card \`automation\` ms after our edit, whether
+// or not anybody looks at the card again.
+const due = state.reset.filter((r) => r.at && r.at <= Date.now());
+if (due.length) {
+  for (const r of due) state.cards[r.url].status = 'Backlog';
+  state.reset = state.reset.filter((r) => !due.includes(r));
+  save();
+}
 if (state.fail[call]) { if (state.fail[call] > 0) state.fail[call]--; save(); die('HTTP 502: ' + call); }
 const base = 'https://github.com/acme/app/issues/';
 if (call === 'auth status') process.exit(0);
@@ -24,7 +32,7 @@ else if (call === 'issue list') {
 } else if (call === 'issue create') {
   const url = base + (Math.max(100, ...state.issues.map((i) => Number(i.url.split('/').pop()))) + 1);
   state.issues.push({ url, title: get('--title'), body: get('--body') });
-  if (state.automation) { state.cards[url] = { status: 'Backlog' }; state.reset.push(url); }
+  if (state.automation) { state.cards[url] = { status: 'Backlog' }; state.reset.push({ url }); }
   save();
   if (state.killAfterCreate) { state.killAfterCreate = false; save(); process.kill(process.ppid, 'SIGKILL'); process.exit(1); }
   say(url + '\\n');
@@ -40,6 +48,8 @@ else if (call === 'issue list') {
   if (!card) die('no project item found for ' + get('--url'));
   if (card.archived) die('The item is archived and cannot be updated');
   card.status = get('--value');
+  const reset = state.reset.find((r) => r.url === get('--url'));
+  if (reset) reset.at ??= Date.now() + state.automation;
   save();
 } else if (call === 'project item-add') {
   state.cards[get('--url')] = { status: state.cards[get('--url')]?.status ?? 'Backlog' };
@@ -49,8 +59,6 @@ else if (call === 'issue list') {
   say({ items, totalCount: items.length });
 } else if (call === 'graphql') {
   const url = base + args.find((a) => a.startsWith('number=')).split('=')[1];
-  // The board's own automation arrives after our edit and puts the card back in the first column.
-  if (state.reset.includes(url)) { state.reset = state.reset.filter((u) => u !== url); state.cards[url].status = 'Backlog'; save(); }
   const card = state.cards[url];
   const nodes = card ? [{ isArchived: Boolean(card.archived), project: { number: 7, owner: { login: 'acme' } }, fieldValueByName: { name: card.status } }] : [];
   say({ data: { repository: { issue: { projectItems: { nodes } } } } });
@@ -60,7 +68,8 @@ else if (call === 'issue list') {
 const WRITES = new Set(['issue create', 'project item-add', 'project item-edit', 'project item-create']);
 export const isWrite = (args) => WRITES.has(`${args[0]} ${args[1]}`) || (args[0] === 'api' && args.includes('POST'));
 
-export function fakeGh(t, { issues = [], cards = {}, automation = false } = {}) {
+// `automation`: ms the board's own automation takes to act on a new card (0: there is none).
+export function fakeGh(t, { issues = [], cards = {}, automation = 0 } = {}) {
   const dir = makeTempDirSync('baco-fake-gh-', t);
   const stateFile = join(dir, 'state.json');
   const logFile = join(dir, 'calls.log');

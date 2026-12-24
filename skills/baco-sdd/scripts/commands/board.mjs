@@ -153,6 +153,17 @@ export function deliveryMerged(root, config, entId, planPath, matches = () => tr
   return heads.some((h) => matches(h) && targets.some((t) => isAncestor(h, t, root) && showFile(t, planPath, root) !== null));
 }
 
+// The merge told by the records when the branch is gone and no tag proves it (another clone, where the
+// local tag never arrived, or a squash): the progresso.md of the target branch has work logged and
+// nothing in progress.
+function recordsLanded(root, config, entId, progressPath) {
+  if (refExists(`refs/heads/baco/${entId}`, root)) return false;
+  return targetRefs(root, config).some((ref) => {
+    const { andamento, registro } = readProgress(showFile(ref, progressPath, root) ?? '');
+    return registro.size > 0 && andamento.size === 0;
+  });
+}
+
 function fieldValueOf(item, fieldName) {
   if (!item || typeof item !== 'object') return null;
   const want = fold(fieldName);
@@ -415,13 +426,13 @@ function readDelivery(ctx, entId, dir, project, record) {
       if (skipBoard(md)) continue;
       const known = parentUrl ? recordedIssue(record, parentUrl, entId, id) : null;
       if (known) { task.urls = [known]; restore.push(task); }
-      else if (task.landed || testOnlyCorrection(md)) continue;
+      else if (task.landed || testOnlyCorrection(md, config)) continue;
       else task.heading = headings(md).find((h) => h.level === 1)?.title.split(/\s+\|\s+/, 2)[1]?.trim() ?? null;
     }
     tasks.push(task);
   }
-  const planPath = relative(root, join(dir, 'plano.md')).split(sep).join('/');
-  const merged = deliveryMerged(root, config, entId, planPath);
+  const relOf = (name) => relative(root, join(dir, name)).split(sep).join('/');
+  const merged = deliveryMerged(root, config, entId, relOf('plano.md')) || recordsLanded(root, config, entId, relOf('progresso.md'));
   const gitMerged = gitMergedTasks(root, entId, tasks.filter((t) => !(merged && t.landed)).map((t) => t.id));
   const noIssue = tasks.filter((t) => !t.urls.length && (andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id)));
   const toCreate = parentUrl ? noIssue : [];
@@ -470,17 +481,20 @@ function writeRow(task, root, failed) {
 }
 
 // A row the file has and the record does not (written by fix-wave or by hand) is learned, so it can be
-// put back later; an issue whose link to the parent is still open is linked.
+// put back later; an issue whose link to the parent is still open is linked, one try per run even when
+// several corrections share it.
 function noteAndLink(view, record, save, ctx, entId, linkFailed) {
   const { parentUrl } = view;
   if (!parentUrl) return;
   let changed = false;
+  const tried = new Set();
   for (const task of view.tasks) {
     if (!CORRECTION.test(task.id) || !task.urls.length || task.landed) continue;
     const [url] = task.urls;
     const key = issueKey(parentUrl, entId, task.id);
     if (record.issues[key]?.url !== url) { record.issues[key] = { url, link: true }; changed = true; }
-    if (!needsLink(record.issues[key], url)) continue;
+    if (tried.has(url) || !needsLink(record.issues[key], url)) continue;
+    tried.add(url);
     const same = view.tasks.filter((t) => record.issues[issueKey(parentUrl, entId, t.id)]?.url === url).map((t) => t.id);
     const linked = linkAndNote(record, parentUrl, entId, same, url, ctx.root);
     if (!linked.ok) linkFailed.push({ item: task.id, url, error: linked.error });

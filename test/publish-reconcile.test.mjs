@@ -1,12 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
+import { parentIssue, taskIssues } from '../skills/baco-sdd/scripts/commands/board.mjs';
 import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { fakeGh } from './helpers/fake-gh.mjs';
 
+const BACO = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));
 const ENT = 'docs/entregas/ENT-001-teste';
 const read = (root, rel) => readFileSync(join(root, rel), 'utf8');
 const write = (root, rel, body) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), body); };
@@ -161,11 +165,86 @@ test('publish-tasks finds or creates each issue through the shared module, with 
   assert.ok(made.body.includes(`<!-- baco-board: ${url(1)}/ENT-001/T-001 -->`));
   assert.match(read(root, `${ENT}/tarefas/T-001.md`), new RegExp(`\\| Issue \\| ${made.url} \\|`));
   assert.match(read(root, `${ENT}/tarefas/T-002.md`), /\| Issue \| https:\/\/github\.com\/acme\/app\/issues\/3 \|/);
-  assert.equal(fake.state().subIssues.length, 1);
+  assert.equal(fake.state().subIssues.length, 2, 'the reused one is linked too');
   assert.equal(fake.calls().some((c) => c.includes('--search')), false);
   const total = fake.state().issues.length;
   assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
   assert.equal(fake.state().issues.length, total);
+});
+
+const issue = (n) => `https://github.com/acme/app/issues/${n}`;
+const useGh = (t, fake) => {
+  const prev = process.env.BACO_GH;
+  process.env.BACO_GH = fake.bin;
+  t.after(() => { if (prev === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prev; });
+};
+const publishable = (t, { plan = PLAN('abc'), prog = '# Progresso | ENT-001\n', extra = {} } = {}) => makeRepo({
+  '.gitignore': '.baco/logs/\n',
+  '.baco/config.yaml': 'tracker: [files, github]\ngates:\n  plan: false\n',
+  [`${ENT}/plano.md`]: plan, [`${ENT}/progresso.md`]: prog, ...extra,
+}, t);
+
+test('publish-tasks writes the parent issue over the placeholder of the template, and keeps one already there', async (t) => {
+  const template = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/progresso.md', import.meta.url), 'utf8');
+  const fake = fakeGh(t);
+  useGh(t, fake);
+  const root = await publishable(t, { prog: template });
+  const done = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.equal(done.code, 0, done.err);
+  const lines = () => read(root, `${ENT}/progresso.md`).split('\n').filter((l) => /^- \*\*Issue mãe:\*\*/.test(l));
+  assert.deepEqual(lines(), [`- **Issue mãe:** ${done.data.parentIssue}`]);
+  // The board reads the same line, so the corrections of this delivery will get their issues.
+  assert.equal(parentIssue(read(root, `${ENT}/progresso.md`)), done.data.parentIssue);
+  // A parent written by hand, in backticks, is the parent: no second one is created.
+  write(root, `${ENT}/progresso.md`, `# Progresso\n\n- **Issue mãe:** \`${issue(1)}\`\n`);
+  const total = fake.state().issues.length;
+  const again = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.equal(again.data.parentIssue, issue(1));
+  assert.deepEqual(lines(), [`- **Issue mãe:** \`${issue(1)}\``]);
+  assert.equal(fake.state().issues.length, total);
+});
+
+test('publish-tasks links to the parent an issue that already existed: reused, or left without the link by a cut run', async (t) => {
+  const fake = fakeGh(t, { issues: [{ url: issue(1), title: 'ENT-001 | Demo inicial', body: '' }] });
+  useGh(t, fake);
+  const source = PLAN('abc').replace('- **Testes da tarefa:** `tests/a.test.js`', `- **Testes da tarefa:** \`tests/a.test.js\`\n- **Issue de origem:** ${issue(50)}`);
+  const root = await publishable(t, { plan: source });
+  fake.set({ fail: { api: -1 } }); // the run is cut before the links
+  assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
+  assert.deepEqual(fake.state().subIssues, []);
+  fake.set({ fail: {} });
+  const next = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.deepEqual(next.data.issues.map((i) => i.reused), [true, true]);
+  assert.deepEqual(fake.state().subIssues, next.data.issues.map((i) => Number(i.url.split('/').pop())));
+  assert.equal(next.data.issues[0].url, issue(50));
+});
+
+test('publish-tasks: a task born from several issues keeps the first as its own and records the others', async (t) => {
+  const fake = fakeGh(t, { issues: [{ url: issue(1), title: 'ENT-001 | Demo inicial', body: '' }] });
+  useGh(t, fake);
+  const lines = `- **Issue de origem:** ${issue(50)}\n- **Issue de origem:** \`${issue(51)}\`, ${issue(52)}`;
+  const root = await publishable(t, { plan: PLAN('abc').replace('- **Testes da tarefa:** `tests/a.test.js`', `- **Testes da tarefa:** \`tests/a.test.js\`\n${lines}`) });
+  const done = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.equal(done.code, 0, done.err);
+  const all = [50, 51, 52].map(issue);
+  assert.deepEqual(taskIssues(read(root, `${ENT}/tarefas/T-001.md`)), all);
+  assert.deepEqual([50, 51, 52].filter((n) => fake.state().subIssues.includes(n)), [50, 51, 52]);
+  assert.equal(fake.state().issues.filter((i) => i.title.startsWith('ENT-001 T-001')).length, 0);
+  const file = read(root, `${ENT}/tarefas/T-001.md`);
+  assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
+  assert.equal(read(root, `${ENT}/tarefas/T-001.md`), file, 'a second run changes nothing');
+});
+
+test('publish-tasks: two runs at the same time create one issue per task and one parent', async (t) => {
+  const fake = fakeGh(t);
+  const root = await publishable(t);
+  const step = () => new Promise((done) => {
+    const child = spawn(process.execPath, [BACO, 'publish-tasks', 'ENT-001', '--apply', '--cwd', root], { env: { ...process.env, BACO_GH: fake.bin }, stdio: 'ignore' });
+    child.on('close', done);
+  });
+  assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply', '--no-github')).code, 0); // the files exist
+  assert.deepEqual(await Promise.all([step(), step()]), [0, 0]);
+  assert.deepEqual(fake.state().issues.map((i) => i.title.split(' |')[0]).sort(), ['ENT-001', 'ENT-001 T-001', 'ENT-001 T-002']);
 });
 
 test('fix-wave --apply creates real GitHub issue for product fix group and keeps the test-only group off the board', async (t) => {

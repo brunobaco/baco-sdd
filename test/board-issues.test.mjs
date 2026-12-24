@@ -125,6 +125,29 @@ test('a closed delivery seen only in origin/<integration> is closed too, and a n
   assert.deepEqual(fake.writes(), []);
 });
 
+test('a closed delivery is known by its records in the target branch when no branch or tag proves the merge', async (t) => {
+  // The tag is local, so another clone never had it; a squash leaves a tag the target does not contain.
+  const untagged = await closedDelivery(t, CLOSED);
+  git(['tag', '-d', 'entrega/ENT-001'], untagged);
+  const squashed = await delivery(t, CLOSED);
+  git(['switch', '-q', 'develop'], squashed);
+  git(['merge', '-q', '--squash', 'baco/ENT-001'], squashed);
+  git(['commit', '-q', '-m', 'squash'], squashed);
+  git(['tag', 'entrega/ENT-001', 'baco/ENT-001'], squashed);
+  git(['branch', '-q', '-D', 'baco/ENT-001'], squashed);
+  const done = { [URL_OF(1)]: { status: 'Done' }, [URL_OF(2)]: { status: 'Done' } };
+  for (const root of [untagged, squashed]) {
+    for (const cards of [archived(), done]) {
+      const fake = fakeGh(t, { cards });
+      rmSync(join(root, '.baco/logs'), { recursive: true, force: true });
+      const r = await board(root, fake);
+      assert.equal(r.code, 0, say(r));
+      assert.deepEqual(fake.writes(), []);
+      assert.deepEqual(fake.state().cards, cards);
+    }
+  }
+});
+
 test('a product correction born outside fix-wave becomes one real issue, linked and in its column', async (t) => {
   const root = await delivery(t, {
     prog: progress({ andamento: { 'INT-01': 'revisão' }, registro: { 'FIX-02': 'FEITO' } }),
@@ -229,8 +252,8 @@ test('a run killed after creating the issue leaves no duplicate: the next one fi
     const root = await delivery(t, { prog: progress({ andamento: { 'INT-01': 'construção' } }), tasks: { 'INT-01': correction('INT-01') } });
     const fake = fakeGh(t);
     fake.set({ killAfterCreate: true });
-    const killed = await step(root, fake).catch(() => ({ signal: 'SIGKILL' }));
-    assert.equal(killed.signal, 'SIGKILL');
+    const killed = await step(root, fake);
+    assert.equal(killed.signal, 'SIGKILL', say(killed));
     assert.equal(titled(fake, 'INT-01').length, 1);
     assert.deepEqual(rowsOf(root, 'INT-01'), []);
     const next = await board(root, fake);
@@ -239,6 +262,37 @@ test('a run killed after creating the issue leaves no duplicate: the next one fi
     assert.deepEqual(rowsOf(root, 'INT-01'), [`| Issue | ${titled(fake, 'INT-01')[0].url} |`]);
     assert.equal(fake.state().subIssues.length, 1);
   }
+});
+
+test('an issue shared by several corrections is linked to the parent once per run, and tried again in the next', async (t) => {
+  const ids = ['INT-01', 'INT-02', 'INT-03', 'INT-04'];
+  const root = await delivery(t, {
+    prog: progress({ andamento: Object.fromEntries(ids.map((id) => [id, 'construção'])) }),
+    tasks: Object.fromEntries(ids.map((id, i) => [id, correction(id, { local: `src/a.js:${i + 1}` })])),
+  });
+  const fake = fakeGh(t);
+  const tries = () => fake.calls().filter((c) => c[0] === 'api' && c[1] !== 'graphql').length;
+  fake.set({ fail: { api: -1 } }); // the network is down for the link only
+  assert.equal((await wave(root, fake)).code, 0);
+  assert.equal(fake.state().issues.length, 1);
+  fake.clear();
+  assert.equal((await board(root, fake)).code, 0);
+  assert.equal(tries(), 1);
+  fake.set({ fail: {} });
+  assert.equal((await board(root, fake)).code, 0);
+  assert.equal(fake.state().subIssues.length, 1);
+});
+
+test('fix-wave prepares the work even when the local record of the board cannot be written', async (t) => {
+  const root = await delivery(t, { tasks: { 'INT-01': correction('INT-01') } });
+  put(root, '.baco/logs/quadro-ENT-001.json/in-the-way', '');
+  const fake = fakeGh(t);
+  const r = await wave(root, fake);
+  assert.equal(r.code, 0, say(r));
+  assert.equal(r.data.applied, true);
+  assert.equal(r.data.githubWarnings.length, 1);
+  assert.deepEqual(rowsOf(root, 'INT-01'), [`| Issue | ${titled(fake, 'INT-01')[0].url} |`]);
+  assert.ok(existsSync(join(root, '.worktrees/ENT-001-INT-01', taskFile('INT-01'))));
 });
 
 test('when the issues cannot be listed nothing is created, and the next round creates it', async (t) => {
@@ -290,6 +344,27 @@ test('a test-only correction gets no issue and no card', async (t) => {
   assert.equal(fake.state().issues.length, 1);
 });
 
+test('a test-only correction stays out of the issue of its group, and the test paths of the project count', async (t) => {
+  const cited = (id, local) => correction(id, { local }).replace('- **Descrição:**', '- **Cita:** CA-001\n- **Descrição:**');
+  const root = await delivery(t, { tasks: {
+    'INT-01': cited('INT-01', 'src/regra.js:12'), 'INT-02': cited('INT-02', 'tests/regra.test.js:40'),
+    'INT-03': correction('INT-03', { local: '.maestro/login.yaml:3' }), 'INT-04': correction('INT-04', { local: 'provas/compra.js:3' }),
+  } });
+  put(root, '.baco/config.yaml', `${CONFIG}tests:\n  patterns: ['provas/**/*.js', '.maestro/**/*.yaml']\n`);
+  const fake = fakeGh(t);
+  const r = await wave(root, fake);
+  assert.equal(r.code, 0, say(r));
+  assert.deepEqual(r.data.groups.map((g) => [g.ids, g.kind]), [[['INT-01', 'INT-02'], 'product'], [['INT-03'], 'test-only'], [['INT-04'], 'test-only']]);
+  const [issue, ...others] = fake.state().issues;
+  assert.equal(others.length, 0);
+  assert.deepEqual(issue.body.match(/ENT-001\/\w+-\d+ -->/g), ['ENT-001/INT-01 -->']);
+  assert.equal(rowsOf(root, 'INT-01').length, 1);
+  for (const id of ['INT-02', 'INT-03', 'INT-04']) {
+    assert.deepEqual(rowsOf(root, id), []);
+    assert.match(read(root, taskFile(id)), /\| Quadro \| fora \(só teste\) \|/, id);
+  }
+});
+
 test('a new adjustment in a merged delivery becomes an issue and walks the columns; the old cards stay', async (t) => {
   const root = await closedDelivery(t, CLOSED);
   const fake = fakeGh(t, { cards: archived() });
@@ -327,13 +402,34 @@ test('fix-wave in a merged delivery gives an issue only to the new adjustment, n
   assert.equal(rowsOf(root, 'INT-05').length, 1);
 });
 
+test('fix-wave never puts a new adjustment in a group of delivered work, whose issue is closed', async (t) => {
+  const tasks = { ...CLOSED.tasks, 'INT-01': correction('INT-01', { issue: URL_OF(20) }), 'FIX-01': correction('FIX-01', { issue: URL_OF(21) }) };
+  const root = await closedDelivery(t, { ...CLOSED, tasks });
+  git(['switch', '-q', '-c', 'baco/ENT-001'], root);
+  const fake = fakeGh(t, { cards: archived() });
+  // Nothing new: the delivered corrections, whose branches are gone, are not work again.
+  const idle = await wave(root, fake);
+  assert.equal(idle.code, 0, say(idle));
+  assert.deepEqual(idle.data.groups, []);
+  put(root, taskFile('FIX-02'), correction('FIX-02')); // same file as the delivered ones
+  const r = await wave(root, fake);
+  assert.equal(r.code, 0, say(r));
+  assert.deepEqual(r.data.groups.map((g) => [g.ids, g.branch]), [[['FIX-02'], 'baco/ENT-001-FIX-02']]);
+  assert.deepEqual(rowsOf(root, 'FIX-02'), [`| Issue | ${titled(fake, 'FIX-02')[0].url} |`]);
+  assert.equal(git(['status', '--porcelain', '--untracked-files=no', '--', DIR], root), '', 'no delivered file changed');
+});
+
 test('the board automation that puts a new card back in the first column is corrected once', async (t) => {
   const setup = () => delivery(t, { prog: progress({ andamento: { 'INT-01': 'revisão' } }), tasks: { 'INT-01': correction('INT-01') } });
+  const env = { BACO_BOARD_SETTLE_MS: '1500' };
   for (const steps of [[board], [wave, board]]) { // fix-wave created it seconds ago: same race
     const root = await setup();
-    const fake = fakeGh(t, { automation: true });
+    // It acts by the clock, so an engine that does not wait for it ends with the card in the wrong column.
+    const fake = fakeGh(t, { automation: 800 });
     let last;
-    for (const step of steps) { last = await step(root, fake); assert.equal(last.code, 0, say(last)); }
+    for (const step of steps) { last = await step(root, fake, { env }); assert.equal(last.code, 0, say(last)); }
+    await new Promise((done) => { setTimeout(done, 900); });
+    await run(root, fake, [fake.bin, 'auth', 'status']);
     assert.equal(fake.state().cards[titled(fake, 'INT-01')[0].url].status, 'In review');
     assert.equal(last.data.recovered, 1);
     fake.clear();

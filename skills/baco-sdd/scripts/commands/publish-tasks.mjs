@@ -2,13 +2,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { failure, safePath } from '../lib/delivery-work.mjs';
-import { createIssue, cutTitle, findIssue, gh, issueKey, issueMarker, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
+import { createIssue, cutTitle, findIssue, gh, ISSUE_URL, issueKey, issueMarker, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
 import { fold, headings, readText, tables } from '../lib/markdown.mjs';
-import { writeIssueRow } from '../lib/task-file.mjs';
-import { run as board } from './board.mjs';
+import { taskIssue, taskIssues, withRow, writeAtomic, writeIssueRow } from '../lib/task-file.mjs';
+import { acquireBoardLock, lockError } from '../lib/board-state.mjs';
+import { parentIssue, run as board } from './board.mjs';
 
 export const usage = 'baco publish-tasks ENT-NNN [--apply] [--no-github] [--json] [--cwd <dir>]';
 
+// As in fix-wave: the conductor waits for this command, whose tool call may be cut at 2 minutes.
+const LOCK_WAIT_MS = 60_000;
 const strip = (s) => String(s ?? '').replace(/^[`*\s]+|[`*\s]+$/g, '').trim();
 const TASK_ID = /^T-\d{3,}$/i;
 
@@ -25,17 +28,19 @@ function taskDetails(md) {
     const start = h.line;
     const end = hs.slice(i + 1).find((x) => x.level <= h.level)?.line ?? lines.length + 1;
     const body = lines.slice(start, end - 1).join('\n');
-    const bullet = (label) => {
-      const re = new RegExp(`^\\s*[-*]\\s*\\*\\*\\s*${label}\\s*:?\\s*\\*\\*\\s*:?\\s*(.+)$`, 'im');
-      return re.exec(body)?.[1]?.trim() ?? null;
+    const bullets = (label) => {
+      const re = new RegExp(`^\\s*[-*]\\s*\\*\\*\\s*${label}\\s*:?\\s*\\*\\*\\s*:?\\s*(.+)$`, 'gim');
+      return [...body.matchAll(re)].map((m) => m[1].trim());
     };
+    const bullet = (label) => bullets(label)[0] ?? null;
     map.set(id, {
       resultado: bullet('Resultado esperado'),
       criterio: bullet('Crit[eé]rio de pronto'),
       testes: bullet('Testes(?: da tarefa)?'),
       consome: bullet('Consome'),
       produz: bullet('Produz'),
-      issueOrigem: bullet('Issue de origem'),
+      // A task may cover several issues, one per line or together in one.
+      origens: [...new Set(bullets('Issue de origem').join(' ').match(new RegExp(ISSUE_URL.source, 'g')) ?? [])],
       parada: bullet('Parada humana'),
     });
   }
@@ -86,7 +91,7 @@ export function parsePlanTasks(planMd) {
         testes: det.testes || 'a definir pelo implementador',
         consome: det.consome || 'código existente e tarefas predecessoras',
         produz: det.produz || 'comportamento descrito no resultado esperado',
-        issueOrigem: det.issueOrigem || null,
+        origens: det.origens ?? [],
       });
     }
     if (tasks.length) break;
@@ -137,16 +142,64 @@ export function renderTaskFile(entId, t, issueUrl = null) {
   ].join('\n');
 }
 
+// The line of progresso.md the board reads the parent issue from. One that names no issue yet (the
+// placeholder of the template) is replaced; one that does is never touched.
 function ensureParentLine(progressFile, url) {
-  if (!existsSync(progressFile)) return false;
+  if (!existsSync(progressFile)) return;
   const body = readFileSync(progressFile, 'utf8');
-  if (/^-\s*\*\*Issue mãe:\*\*/im.test(body)) return false;
+  if (parentIssue(body)) return;
+  const row = `- **Issue mãe:** ${url}`;
   const lines = body.split('\n');
-  const idx = lines.findIndex((l) => /^#\s+/.test(l));
-  if (idx >= 0) lines.splice(idx + 1, 0, '', `- **Issue mãe:** ${url}`);
-  else lines.unshift(`- **Issue mãe:** ${url}`, '');
+  const empty = lines.findIndex((l) => /^\s*-\s*\*\*Issue mãe:\*\*/i.test(l));
+  const title = lines.findIndex((l) => /^#\s+/.test(l));
+  if (empty >= 0) lines[empty] = row;
+  else if (title >= 0) lines.splice(title + 1, 0, '', row);
+  else lines.unshift(row, '');
   writeFileSync(progressFile, lines.join('\n'));
-  return true;
+}
+
+// The GitHub side of the publication: the parent issue, then the issue of each task, written in its file
+// and linked to the parent. What a run that was cut left undone the next one completes. Returns why GitHub
+// could not be used, or null.
+function publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data }) {
+  const auth = gh(['auth', 'status'], root);
+  const progressFile = join(dir, 'progresso.md');
+  let parentUrl = existsSync(progressFile) ? parentIssue(readText(progressFile)) : null;
+  // The parent issue names the repository; without one yet, it is the repository of this folder.
+  const view = auth.ok && !parentUrl ? gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], root) : null;
+  const repo = auth.ok ? repoOf(parentUrl) ?? view.stdout.trim() : null;
+  // Without the list a duplicate could not be ruled out, so nothing is created.
+  const listed = repo ? listIssues(repo, root) : { ok: false, error: auth.error ?? view?.error };
+  if (!listed.ok) return listed.error || 'gh unavailable';
+  parentUrl ??= listed.issues.find((i) => new RegExp(`^${ent}\\s*\\|`).test(i.title))?.url ?? null;
+  if (!parentUrl) {
+    // Always `ENT-NNN | <name>`: the search above finds it again by that form.
+    const title = `${ent} | ${deliveryTitle.replace(new RegExp(`^${ent}[\\s|:-]*`), '') || 'Entrega'}`;
+    const body = `Plano: \`${relative(root, planPath).split('\\').join('/')}\`\nTarefas: ${planned.map((t) => t.id).join(', ')}`;
+    parentUrl = createIssue({ repo, title, body }, root).url;
+  }
+  if (parentUrl) {
+    data.parentIssue = parentUrl;
+    ensureParentLine(progressFile, parentUrl);
+  }
+  for (const t of planned) {
+    let url = taskIssue(readText(t.file)) ?? t.origens[0] ?? findIssue(listed.issues, { parentUrl, ent, id: t.id });
+    const reused = Boolean(url);
+    if (!url) {
+      const title = `${ent} ${t.id} | ${cutTitle(t.resultado.replace(/[`*]/g, ''), 68)}`;
+      const marker = parentUrl ? `\n\n${issueMarker(issueKey(parentUrl, ent, t.id))}` : '';
+      const body = `Arquivo canônico: \`${t.rel}\`\nCAs: \`${t.cas}\`\nClasse: \`${t.classe}\`\n\n${t.resultado}${marker}`;
+      url = createIssue({ repo, title, body }, root).url;
+    }
+    if (!url) continue;
+    writeIssueRow(root, t.file, url);
+    const text = readText(t.file);
+    const related = t.origens.filter((u) => !taskIssues(text).includes(u));
+    if (related.length) writeAtomic(t.file, withRow(text, 'Issues relacionadas', related.join(', ')));
+    data.issues.push({ task: t.id, url, reused });
+    if (parentUrl) for (const u of new Set([url, ...t.origens])) linkSubIssue(parentUrl, u, root);
+  }
+  return null;
 }
 
 export async function run(args, ctx) {
@@ -207,57 +260,20 @@ export async function run(args, ctx) {
   const messages = [];
   const trackers = Array.isArray(config.tracker) ? config.tracker : [config.tracker ?? 'files'];
   if (!noGithub && trackers.includes('github')) {
-    const auth = gh(['auth', 'status'], root);
-    const progressFile = join(dir, 'progresso.md');
-    const existingParentFromProgress = existsSync(progressFile)
-      ? /^-\s*\*\*Issue mãe:\*\*\s*(https?:\/\/\S+)/im.exec(readFileSync(progressFile, 'utf8'))?.[1]
-      : null;
-    // The parent issue names the repository; without one yet, it is the repository of this folder.
-    const view = auth.ok && !repoOf(existingParentFromProgress) ? gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], root) : null;
-    const repo = auth.ok ? repoOf(existingParentFromProgress) ?? view.stdout.trim() : null;
-    // Without the list a duplicate could not be ruled out, so nothing is created.
-    const listed = repo ? listIssues(repo, root) : { ok: false, error: auth.error ?? view?.error };
-    if (!listed.ok) {
-      messages.push({ key: 'publish.gh_fallback', params: { reason: listed.error || 'gh unavailable' } });
-    } else {
-      let parentUrl = existingParentFromProgress
-        ?? listed.issues.find((i) => new RegExp(`^${ent}\\s*\\|`).test(i.title))?.url
-        ?? null;
-      if (!parentUrl) {
-        const title = deliveryTitle.startsWith(ent) ? deliveryTitle : `${ent} | ${deliveryTitle || 'Entrega'}`;
-        const body = `Plano: \`${relative(root, planPath).split('\\').join('/')}\`\nTarefas: ${planned.map((t) => t.id).join(', ')}`;
-        parentUrl = createIssue({ repo, title, body }, root).url;
-      }
-      if (parentUrl) {
-        data.parentIssue = parentUrl;
-        ensureParentLine(progressFile, parentUrl);
-      }
-      for (const t of planned) {
-        const content = readFileSync(t.file, 'utf8');
-        const already = /^\|\s*Issue\s*\|\s*(https?:\/\/\S+)/im.exec(content)?.[1];
-        if (already) { data.issues.push({ task: t.id, url: already, reused: true }); continue; }
-        let url = (t.issueOrigem && /^https?:\/\//.test(t.issueOrigem) ? t.issueOrigem : null)
-          ?? findIssue(listed.issues, { parentUrl, ent, id: t.id });
-        const reused = Boolean(url);
-        if (!url) {
-          const title = `${ent} ${t.id} | ${cutTitle(t.resultado.replace(/[`*]/g, ''), 68)}`;
-          const marker = parentUrl ? `\n\n${issueMarker(issueKey(parentUrl, ent, t.id))}` : '';
-          const body = `Arquivo canônico: \`${t.rel}\`\nCAs: \`${t.cas}\`\nClasse: \`${t.classe}\`\n\n${t.resultado}${marker}`;
-          url = createIssue({ repo, title, body }, root).url;
-        }
-        if (url) {
-          writeIssueRow(root, t.file, url);
-          data.issues.push({ task: t.id, url, reused });
-          if (parentUrl && !reused) linkSubIssue(parentUrl, url, root);
-        }
-      }
-      if (config.github?.project) {
-        try {
-          const b = await board({ _: [ent], flags: { apply: true } }, ctx);
-          data.board = { code: b.code };
-        } catch (e) {
-          data.board = { code: 1, error: e.message };
-        }
+    // The lock of the delivery: a second run would not see the issues this one is creating.
+    let lock = null;
+    try { lock = await acquireBoardLock(root, ent, LOCK_WAIT_MS); } catch (e) { messages.push({ key: 'publish.locked', params: { ent, error: lockError(e) } }); }
+    let reason = null;
+    if (lock) {
+      try { reason = publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data }); } finally { lock.release(); } // board takes it too
+    }
+    if (reason) messages.push({ key: 'publish.gh_fallback', params: { reason } });
+    if (lock && !reason && config.github?.project) {
+      try {
+        const b = await board({ _: [ent], flags: { apply: true } }, ctx);
+        data.board = { code: b.code };
+      } catch (e) {
+        data.board = { code: 1, error: e.message };
       }
     }
   }
