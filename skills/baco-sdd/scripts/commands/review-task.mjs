@@ -89,9 +89,8 @@ function testFiles(md) {
 // option may be the value of the option (`--grep login`), so it tells nothing.
 function covers(args, file, tests) {
   const names = (path, arg) => (looksLikePath(arg) ? `/${path}`.includes(`/${arg}`) || `/${arg}`.endsWith(`/${path}`) : `/${path}`.includes(`/${arg}/`));
-  const named = args.filter((a, i) => looksLikePath(a) || !/^-[^=]*$/.test(args[i - 1] ?? ''))
-    .map((a) => normFile(a).replace(/:.*$/, '')) // `a.spec.ts:12`, `test_a.py::test_b`
-    .filter((a) => tests.some((f) => names(f, a)));
+  const named = args.map((a) => normFile(a).replace(/:.*$/, '')) // `a.spec.ts:12`, `test_a.py::test_b`
+    .filter((a, i) => (looksLikePath(a) || !/^-[^=]*$/.test(args[i - 1] ?? '')) && tests.some((f) => names(f, a)));
   return !named.length || named.some((a) => names(file, a));
 }
 

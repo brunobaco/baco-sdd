@@ -87,13 +87,16 @@ const HARNESSES = `harnesses:
 `;
 const TESTS = 'tests:\n  unit: "sh run.sh"\n';
 // A test file here is a list of test titles: the runner reports the ones of the files it was given (every
-// file with none, those of a folder; options are skipped), and fails on a file that does not exist.
+// file with none, those of a folder, a name alone or with its line; options are skipped), and fails on a
+// file that does not exist.
 const RUNNER = `[ $# -eq 0 ] && set -- test/*.js
 mkdir -p "\${BACO_JUNIT_DIR:-.baco/junit}"
 {
   echo "<testsuite>"
   for f; do
     case "$f" in -*) continue;; esac
+    f="\${f%%:*}"
+    [ -e "$f" ] || f="test/$f"
     [ -d "$f" ] && f="\${f%/}/*.js"
     for g in $f; do
       [ -f "$g" ] || exit 4
@@ -394,7 +397,7 @@ test('review-task: a run that left out a test file of the task is not enough for
     assert.equal((await q.review()).code, 0, args.join(' '));
   }
   // An option next to the file that ran does not make up for the one left out.
-  for (const args of [['--bail', 'test/conta.test.js'], ['test/conta.test.js', '--grep=soma'], ['test/conta.test.js', '--grep', 'test']]) {
+  for (const args of [['--bail', 'test/conta.test.js'], ['test/conta.test.js', '--grep=soma'], ['test/conta.test.js', '--grep', 'test'], ['--headed', 'conta.test.js:1']]) {
     const q = await project(t, { tested: false });
     assert.equal((await q.runTests(...args)).code, 0);
     assert.equal((await q.review()).data.error?.params.files, 'test/soma.test.js', args.join(' '));
@@ -536,7 +539,7 @@ test('review-task: reserves come only from the plan, and the last review goes to
 });
 
 test('review-task: a reserve pinned to another family of the same tool is asked for by its name', async t => {
-  const row = '| revisor de tarefa | revisa | medio | `codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `modelo-codex`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` | |';
+  const row = '| revisor de tarefa | revisa | medio | `codex` (2 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `modelo-codex`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` | |';
   const p = await project(t, { row });
   const asked = async (...args) => { const { reviewer } = (await p.review(...args)).data; return [reviewer.harness, reviewer.model, reviewer.effort]; };
   assert.deepEqual(await asked(), ['codex', 'modelo-codex', 'high']);
