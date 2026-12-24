@@ -410,8 +410,8 @@ test('review-task: a run that left out a test file of the task is not enough for
   }
   // A folder right after an option is the tests to run or the value of the option: it counts only when the
   // file ran either way.
-  for (const [args, files] of [[['--headed', './test'], undefined], [['--headed', 'test\\'], undefined], [['--root', './test', 'conta.test.js'], 'test/soma.test.js']]) {
-    const q = await project(t, { tested: false });
+  for (const [args, files] of [[['--headed', './test'], undefined], [['--headed', 'test\\'], undefined], [['--root', './test', 'conta.test.js'], 'test/soma.test.js'], [['--root', './test', '-q', './test/api'], 'test/soma.test.js']]) {
+    const q = await project(t, { tested: false, files: { 'test/api/pedido.test.js': '[CA-002] d\n' } });
     await q.runTests(...args);
     assert.equal((await q.review()).data.error?.params.files, files, args.join(' '));
   }

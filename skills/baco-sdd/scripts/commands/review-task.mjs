@@ -95,7 +95,8 @@ function covers(args, file, tests) {
   const named = written.map((w, i) => ({ arg: normFile(w), path: looksLikePath(w), option: /^-[^=]*$/.test(written[i - 1] ?? '') }))
     .map((w) => ({ ...w, value: w.option && !isFile(w.arg) }))
     .filter((w) => (w.path || !w.value) && tests.some((f) => names(f, w.arg)));
-  return [named, named.filter((w) => !w.value)].every((list) => !list.length || list.some((w) => names(file, w.arg)));
+  const sure = named.filter((w) => !w.value);
+  return sure.length ? sure.some((w) => names(file, w.arg)) : named.every((w) => names(file, w.arg));
 }
 
 // The latest run of each command recorded on code equal to HEAD's, as lines of the request, with the
