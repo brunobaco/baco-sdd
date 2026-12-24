@@ -195,7 +195,8 @@ function publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data 
     writeIssueRow(root, t.file, url);
     const text = readText(t.file);
     const related = t.origens.filter((u) => !taskIssues(text).includes(u));
-    if (related.length) writeAtomic(t.file, withRow(text, 'Issues relacionadas', related.join(', ')));
+    // An issue of the row may be written as `#51`.
+    if (related.length) writeAtomic(t.file, withRow(text, 'Issues relacionadas', related.join(', '), /https?:|#\d/i));
     data.issues.push({ task: t.id, url, reused });
     if (parentUrl) for (const u of new Set([url, ...t.origens])) linkSubIssue(parentUrl, u, root);
   }

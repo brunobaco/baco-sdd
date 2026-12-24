@@ -233,6 +233,10 @@ test('publish-tasks: a task born from several issues keeps the first as its own 
   const file = read(root, `${ENT}/tarefas/T-001.md`);
   assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
   assert.equal(read(root, `${ENT}/tarefas/T-001.md`), file, 'a second run changes nothing');
+  // A related issue written as `#51` stays when the missing one is added.
+  write(root, `${ENT}/tarefas/T-001.md`, file.replace(/^\| Issues relacionadas .*$/m, '| Issues relacionadas | #51 |'));
+  assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
+  assert.deepEqual(taskIssues(read(root, `${ENT}/tarefas/T-001.md`)), all);
 });
 
 test('publish-tasks: two runs at the same time create one issue per task and one parent', async (t) => {

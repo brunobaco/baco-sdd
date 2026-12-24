@@ -348,7 +348,7 @@ test('a test-only correction stays out of the issue of its group, and the test p
   const cited = (id, local) => correction(id, { local }).replace('- **Descrição:**', '- **Cita:** CA-001\n- **Descrição:**');
   const root = await delivery(t, { tasks: {
     'INT-01': cited('INT-01', 'src/regra.js:12'), 'INT-02': cited('INT-02', 'tests/regra.test.js:40'),
-    'INT-03': correction('INT-03', { local: '.maestro/login.yaml:3' }), 'INT-04': correction('INT-04', { local: 'provas/compra.js:3' }),
+    'INT-03': correction('INT-03', { local: './.maestro/login.yaml:3' }), 'INT-04': correction('INT-04', { local: 'provas/compra.js:3' }),
   } });
   put(root, '.baco/config.yaml', `${CONFIG}tests:\n  patterns: ['provas/**/*.js', '.maestro/**/*.yaml']\n`);
   const fake = fakeGh(t);

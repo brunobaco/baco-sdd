@@ -6,6 +6,7 @@ import { fold, tables } from './markdown.mjs';
 import { git, refExists } from './git.mjs';
 import { globToRegExp } from './glob.mjs';
 import { ISSUE_URL } from './github-issues.mjs';
+import { normFile } from './junit.mjs';
 import { safePath } from './delivery-work.mjs';
 
 export const CORRECTION = /^(FIX|INT)-/;
@@ -75,7 +76,7 @@ export function testOnlyCorrection(md, config = {}) {
   let files = pathsIn(row?.cells.slice(1).join(' '));
   if (!files.length) files = pathsIn(/^\s*[-*]\s*(?:\*\*)?\s*Local\s*(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/im.exec(String(md))?.[1]);
   const tests = [TEST_FILE, ...(config.tests?.patterns ?? []).map(globToRegExp)];
-  return files.length > 0 && files.every((f) => tests.some((re) => re.test(f)));
+  return files.length > 0 && files.map(normFile).every((f) => tests.some((re) => re.test(f)));
 }
 
 // The integration and main branches that exist here, local and `origin/`.
@@ -99,9 +100,10 @@ export function landedTasks(root, config, tasksDir) {
   return out;
 }
 
-// The file with the row `| <field> | <value> |`: in place of an existing row that holds no address, else
-// after `| Branch |`, else at the end of the first table, else in a small table at the end of the file.
-export function withRow(text, field, value) {
+// The file with the row `| <field> | <value> |`: in place of an existing row that says nothing (`filled` tells
+// what counts: an address), else after it or after `| Branch |`, else at the end of the first table, else in
+// a small table at the end of the file.
+export function withRow(text, field, value, filled = /https?:/i) {
   const lines = String(text).split('\n');
   const all = tables(text);
   const rows = all.flatMap((tb) => tb.rows);
@@ -112,7 +114,7 @@ export function withRow(text, field, value) {
     lines.splice(at - drop, drop, row + cr);
     return lines.join('\n');
   };
-  if (existing && !/https?:/i.test(existing.cells.slice(1).join(' '))) return put(existing.line, 1);
+  if (existing && !filled.test(existing.cells.slice(1).join(' '))) return put(existing.line, 1);
   const anchor = existing ?? rows.find((r) => keyOf(r) === 'branch');
   if (anchor) return put(anchor.line, 0);
   if (all.length) return put(all[0].rows.at(-1)?.line ?? all[0].line + 1, 0);
