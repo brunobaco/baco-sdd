@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatLocal, personZone, readEventFile, readEvents, wallTime, zoneLine } from './events.mjs';
+import { git, isAncestor, refExists, tagTarget } from './git.mjs';
 import { taskId } from './metrics.mjs';
 import { t } from './messages.mjs';
 
@@ -32,7 +33,54 @@ function planApprovalTime(root, dir) {
   return Number.isNaN(v) ? null : v;
 }
 
-const role = (e) => String(e.detail?.agent ?? '').toLowerCase().replace(/^baco[:-]/, '').replace(/_/g, '-');
+// The first commit of the main line of `dest` that holds `tip`: { sha, at }, or null. Holding it is
+// monotonic along that line, so it is found by halving.
+function arrival(root, tip, dest) {
+  if (!isAncestor(tip, dest, root)) return null;
+  const line = git(['log', '--first-parent', '--format=%H %ct', dest], root).split('\n').map((l) => l.split(' '));
+  let low = 0, high = line.length - 1; // newest first: line[low] holds the tip
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (isAncestor(tip, line[mid][0], root)) low = mid; else high = mid - 1;
+  }
+  return { sha: line[low][0], at: Number(line[low][1]) * 1000 };
+}
+
+// When the delivery reached the integration or main branch according to git, for a junction no
+// merge-check recorded (a script of the project made it): { at, target }, or null without proof (a
+// squash leaves none). The delivery tag marks what was delivered, so it is proof wherever it sits;
+// a branch tip on the main line itself may just be a branch with no commit of its own.
+function gitJunction(root, ent, config) {
+  const { integration = null, main = null } = config?.branches ?? {};
+  const tag = tagTarget(`entrega/${ent}`, root);
+  const tips = [
+    ...(tag ? [{ tip: tag, tagged: true }] : []),
+    ...[`baco/${ent}`, `origin/baco/${ent}`].filter((r) => refExists(r, root)).map((tip) => ({ tip, tagged: false })),
+  ];
+  for (const target of [integration, main].filter(Boolean)) {
+    for (const { tip, tagged } of tips) {
+      const found = [target, `origin/${target}`].filter((r) => refExists(r, root))
+        .map((dest) => arrival(root, tip, dest))
+        .filter((a) => a && (tagged || a.sha !== git(['rev-parse', `${tip}^{commit}`], root)));
+      if (found.length) return { at: Math.min(...found.map((a) => a.at)), target };
+    }
+  }
+  return null;
+}
+
+// When the person answered, from the `AAAA-MM-DD HH:MM | ...` lines of `Instruções da pessoa`, read
+// in their zone. A line without the time of day does not count.
+function answerTimes(root, dir) {
+  const file = join(dir, 'progresso.md');
+  if (!existsSync(file)) return [];
+  const section = readFileSync(file, 'utf8').split(/^## +/m).find((s) => /^Instruções da pessoa\s*$/m.test(s.split('\n')[0]));
+  const zone = personZone(root);
+  return [...(section ?? '').matchAll(/^\s*[-*]\s+`?(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})`?\s*\|/gm)]
+    .map((m) => wallTime(zone, +m[1], +m[2], +m[3], +m[4], +m[5]))
+    .filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+}
+
+const role = (e) =>String(e.detail?.agent ?? '').toLowerCase().replace(/^baco[:-]/, '').replace(/_/g, '-');
 
 // Union length of [start, end] intervals, and the gaps between them inside [from, to].
 export function unionOf(intervals) {
@@ -93,6 +141,13 @@ export function buildTimeline({ root, config, ent, dir }) {
   verdicts.forEach((v, i) => {
     if (v.fixes > 0) add('fix_wave', v.at, { end: verdicts[i + 1]?.at ?? v.at, detail: { fixes: v.fixes, closed: Boolean(verdicts[i + 1]) } });
   });
+  if (!items.some((i) => i.type === 'merge' || i.type === 'publish')) {
+    let junction = null;
+    try { junction = gitJunction(root, ent, config); } catch { /* no git here: nothing to prove it */ }
+    if (junction && !(junction.at < approvedAt)) {
+      add(junction.target === main && main !== integration ? 'publish' : 'merge', junction.at, { detail: { target: junction.target } });
+    }
+  }
   for (const it of items) it.start ??= it.at;
   // `cost add` and `harness-answer` both record the same review: keep the first of the pair.
   const kept = [];
@@ -110,10 +165,20 @@ export function buildTimeline({ root, config, ent, dir }) {
   const last = times.length ? Math.max(...times) : null;
   // Time some event of work covers (tasks, fix waves, batteries, CI waits), each overlap counted once.
   const covered = unionOf(items.filter((i) => ['task', 'fix_wave', 'battery', 'ci'].includes(i.type)).map((i) => ({ start: i.start, end: i.end })));
+  // Waiting for the person: a stretch with no event that ends with a recorded answer of theirs. It
+  // starts where the last thing before the answer ended and never overlaps covered work.
+  const marks = [...events.map(when), ...items.map((i) => i.at), ...covered.map((c) => c.end)];
+  const waits = [];
+  for (const answer of first === null ? [] : answerTimes(root, dir)) {
+    if (answer <= first || answer > last || covered.some((c) => c.start < answer && answer <= c.end)) continue;
+    const start = marks.reduce((m, x) => (x < answer && x > m ? x : m), first);
+    waits.push({ start, end: answer });
+  }
+  const waitingMs = length(unionOf(waits));
   const gaps = [];
   if (first !== null) {
     let cursor = first;
-    for (const c of covered) { if (c.start - cursor >= GAP_MIN_MS) gaps.push({ start: cursor, end: c.start }); cursor = Math.max(cursor, c.end); }
+    for (const c of unionOf([...covered, ...waits])) { if (c.start - cursor >= GAP_MIN_MS) gaps.push({ start: cursor, end: c.start }); cursor = Math.max(cursor, c.end); }
     if (last - cursor >= GAP_MIN_MS) gaps.push({ start: cursor, end: last });
   }
   const planned = items.filter((i) => i.type === 'task' && /^T-/.test(i.task));
@@ -128,11 +193,12 @@ export function buildTimeline({ root, config, ent, dir }) {
     lastTaskToFinalApproval: diff(lastPlanned, finalApproval),
     regressionAndCi: regression.length ? length(regression) : null,
     approvalToMerge: diff(approvedAt, firstMerge?.at ?? null),
+    waitingPerson: waits.length ? waitingMs : null,
   };
   return {
     ent, events: events.length, items, first, last,
     span: first === null ? null : last - first, coveredMs: length(covered),
-    unknownMs: first === null ? null : Math.max(0, last - first - length(covered)),
+    unknownMs: first === null ? null : Math.max(0, last - first - length(covered) - waitingMs),
     gaps: gaps.sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, 5), indicators,
   };
 }
@@ -190,6 +256,7 @@ export function renderTimeline(tl, { root, lang = 'pt-BR', events = [] }) {
     `| ${L('i.approvalToMerge')} | ${formatDuration(tl.indicators.approvalToMerge)} |`,
     `| ${L('i.span')} | ${formatDuration(tl.span)} |`,
     `| ${L('i.covered')} | ${formatDuration(tl.coveredMs)} |`,
+    `| ${L('i.waitingPerson')} | ${formatDuration(tl.indicators.waitingPerson)} |`,
     `| ${L('i.unknown')} | ${formatDuration(tl.unknownMs)} |`,
     '', `## ${L('milestones')}`, '',
     `| ${L('col.start')} | ${L('col.end')} | ${L('col.duration')} | ${L('col.event')} | ${L('col.task')} |`, '|---|---|---|---|---|',

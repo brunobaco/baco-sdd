@@ -121,6 +121,75 @@ async function closedDelivery(withEvents = true, folder = true) {
   return dir;
 }
 
+// The junction made by a script of the project: no merge-check says it, git does.
+const commitAt = (dir, date, ...args) => execFileSync('git', args, { cwd: dir, env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } });
+
+async function scriptMerged(how) {
+  const dir = await makeRepo({ '.baco/config.yaml': CONFIG, '.gitignore': '.baco/logs/\n', [`${ENT}/plano.md`]: '# Plano\n' });
+  g(dir, 'checkout', '-q', '-b', 'develop');
+  g(dir, 'checkout', '-q', '-b', 'baco/ENT-001');
+  commit(dir, { 'a.txt': 'ok\n' }, 'ent work');
+  g(dir, 'checkout', '-q', 'develop');
+  commit(dir, { 'b.txt': 'other\n' }, 'other work');
+  if (how === 'squash') {
+    g(dir, 'merge', '-q', '--squash', 'baco/ENT-001');
+    commitAt(dir, at('12:30'), 'commit', '-q', '-m', 'squash');
+  } else if (how !== 'none') {
+    commitAt(dir, at('12:30'), 'merge', '-q', '--no-ff', 'baco/ENT-001', '-m', 'merge');
+    if (how === 'tag') g(dir, 'tag', 'entrega/ENT-001');
+    // Later adjustments of the same branch, merged again: the first junction stays.
+    g(dir, 'checkout', '-q', 'baco/ENT-001');
+    commit(dir, { 'c.txt': 'fix\n' }, 'adjust');
+    g(dir, 'checkout', '-q', 'develop');
+    commitAt(dir, at('15:00'), 'merge', '-q', '--no-ff', 'baco/ENT-001', '-m', 'merge again');
+  }
+  const events = EVENTS.filter((e) => e.kind !== 'merge-check');
+  mkdirSync(join(dir, '.baco', 'logs'), { recursive: true });
+  writeFileSync(join(dir, '.baco', 'logs', 'eventos-ENT-001.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  return dir;
+}
+const timelineOf = async (dir) => JSON.parse((await call(dir, 'cost', 'timeline', 'ENT-001', '--json')).stdout).timeline;
+
+test('timeline: without a merge-check the junction comes from git, by the delivery tag or by the branch merge commit', async () => {
+  for (const [how, when] of [['tag', '12:30'], ['branch', '15:00']]) {
+    const merge = (await timelineOf(await scriptMerged(how))).items.find((i) => i.type === 'merge');
+    assert.equal(new Date(merge?.at ?? 0).toISOString(), at(when), how);
+    assert.equal(merge.detail.target, 'develop');
+  }
+});
+
+test('timeline: a squash or an unmerged branch is no proof of a junction', async () => {
+  for (const how of ['squash', 'none']) {
+    const tl = await timelineOf(await scriptMerged(how));
+    assert.equal(tl.items.find((i) => i.type === 'merge'), undefined, how);
+    assert.equal(tl.indicators.approvalToMerge, null, how);
+  }
+});
+
+test('timeline: a gap that ends with a recorded answer of the person is waiting for them, not unknown', async () => {
+  const dir = await deliveryRepo();
+  writeFileSync(join(dir, '.baco', 'local.env'), 'TZ=America/Sao_Paulo\n');
+  const late = ev('16:00', 'harness-answer', 'FIX-002', { agent: 'implementer-standard' });
+  writeFileSync(join(dir, '.baco', 'logs', 'eventos-ENT-001.jsonl'), [...EVENTS, late].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  writeFileSync(join(dir, ENT, 'progresso.md'), [
+    '# Progresso', '', '## Instruções da pessoa', '',
+    '- 2026-03-10 (abertura) | sem hora não conta',
+    '- 2026-03-10 08:00 | dentro de uma tarefa (11:00 UTC), não é espera',
+    '- `2026-03-10 11:10 | testei, pode seguir`',
+    '', '## Decisões', '', '- 2026-03-10 12:00 | não é resposta da pessoa', '',
+  ].join('\n'));
+  const tl = await timelineOf(dir);
+  const min = 60000;
+  // Last event before the answer: merge-check at 12:10 UTC; the answer came at 14:10 UTC.
+  assert.equal(tl.indicators.waitingPerson, 120 * min);
+  assert.equal(tl.span, 360 * min);
+  assert.equal(tl.coveredMs, 115 * min);
+  assert.equal(tl.unknownMs, (360 - 115 - 120) * min);
+  assert.ok(tl.gaps.every((x) => x.end <= Date.parse(at('12:10')) || x.start >= Date.parse(at('14:10'))));
+  const md = (await call(dir, 'cost', 'timeline', 'ENT-001', '--write'), readFileSync(join(dir, ENT, 'linha-do-tempo.md'), 'utf8'));
+  assert.match(md, /Espera pela pessoa \(até a resposta registrada\) \| 2 h 00 min/);
+});
+
 test('cleanup-branches --apply writes the timeline and the consolidated events before deleting the events file', async () => {
   const dir = await closedDelivery();
   const dry = await call(dir, 'cleanup-branches');

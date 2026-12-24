@@ -614,7 +614,7 @@ function timelineCommand(args, ctx) {
   const i = timeline.indicators;
   const messages = [
     { key: 'cost.timeline_head', params: { ent, events: timeline.events, start: stamp(timeline.first), end: stamp(timeline.last), span: formatDuration(timeline.span), unknown: formatDuration(timeline.unknownMs) } },
-    { key: 'cost.timeline_indicators', params: { a: formatDuration(i.approvalToLastTask), b: formatDuration(i.lastTaskToFinalApproval), c: formatDuration(i.regressionAndCi), d: formatDuration(i.approvalToMerge) } },
+    { key: 'cost.timeline_indicators', params: { a: formatDuration(i.approvalToLastTask), b: formatDuration(i.lastTaskToFinalApproval), c: formatDuration(i.regressionAndCi), d: formatDuration(i.approvalToMerge), e: formatDuration(i.waitingPerson) } },
   ];
   for (const g of timeline.gaps) messages.push({ key: 'cost.timeline_gap', params: { start: stamp(g.start), end: stamp(g.end), duration: formatDuration(g.end - g.start) } });
   if (file) messages.push({ key: 'cost.timeline_written', params: { file } });
