@@ -112,8 +112,11 @@ function makeLedger() {
     note(key, texts) { notes.set(key, [...(notes.get(key) ?? []), ...texts]); },
     // Takes the responses of those conversations out of the ledger and returns them.
     drop(keys) {
-      const out = responses.filter((e) => keys.has(e.conv));
-      responses.splice(0, responses.length, ...responses.filter((e) => !keys.has(e.conv)));
+      const out = [];
+      let kept = 0;
+      // In place and without spreading: a long period holds more responses than a call takes.
+      for (const e of responses) if (keys.has(e.conv)) out.push(e); else responses[kept++] = e;
+      responses.length = kept;
       return out;
     },
     // Every response of a conductor session, inside the window or not (before the window filter).
