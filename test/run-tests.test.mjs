@@ -572,7 +572,7 @@ test('battery stamp: a re-run of one layer with files, without --quick, on the s
   let s = stampOf(dir);
   assert.equal(s.reruns.length, 1);
   // The names of the tests that passed and failed, from the JUnit files the re-run wrote (a skipped one is neither).
-  assert.deepEqual({ ...s.reruns[0], at: 'x' }, { at: 'x', layer: 'api', args: ['tests/soma.test.js'], exit: 0, passed: ['[CA-001] soma dois números'], failed: [] });
+  assert.deepEqual({ ...s.reruns[0], at: 'x' }, { at: 'x', layer: 'api', args: ['tests/soma.test.js'], exit: 0, passed: ['[CA-001] soma dois números'], passedIn: [{ name: '[CA-001] soma dois números', file: 'tests/soma.test.js' }], failed: [] });
   assert.ok(!Number.isNaN(Date.parse(s.reruns[0].at)));
   // A re-run that selected no test is recorded with both lists empty.
   await cli(dir, ['--layer', 'api', '--', 'vazio']);

@@ -9,8 +9,7 @@ import { readText, headings, tables, fold } from '../lib/markdown.mjs';
 import { readWaiver } from '../lib/waiver.mjs';
 import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError, verdictHolds } from './acceptance-report.mjs';
 import { run as boardRun } from './board.mjs';
-import { STAMP_FILE, codePathspecs } from './run-tests.mjs';
-import { extensionChain, resolvedByExtensions } from '../lib/battery.mjs';
+import { STAMP_FILE, classifyFailures, codePathspecs, extensionChain } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
 export const usage = 'baco merge-check <ENT-NNN> --target <branch> [--pr <number>] [--apply] [--json] [--cwd <dir>]';
@@ -102,19 +101,6 @@ export function exit3Decided(md, verdictFile) {
     .some((l) => { const f = fold(l); return /\b(saida|exit)[ -]?3\b/.test(f) && named.test(f); });
 }
 
-// Names a re-run entry recorded as passed: only when that same name did not also fail in it (two
-// browsers). An entry without the lists (recorded before them) or with both empty (a re-run that
-// selected no test) proves nothing.
-// A flaky test fails once and then passes in FLAKY_PASSES re-runs of only what failed; failing in
-// any re-run makes it a real failure, so re-running more often never turns a failure into a pass.
-export const FLAKY_PASSES = 2;
-
-function rerunNames(r) {
-  const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
-  const failed = new Set(names(r.failed));
-  return { passed: new Set(names(r.passed).filter((n) => !failed.has(n))), failed };
-}
-
 // With an `origin` remote, brings `origin/<target>` up to date before it is compared (a push to the
 // target on GitHub is seen only after a fetch). true when there is no origin or the fetch worked.
 function fetchTarget(root, target) {
@@ -149,7 +135,6 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   const chain = extensionChain(root, s, config);
   if (!chain.ok) return { reason: 'extension_broken', params: { index: chain.index + 1 } };
   if (!diffQuiet(chain.head, tip, codePathspecs(config), root)) return { reason: 'code_changed', params: { head: short(chain.head) } };
-  const resolved = resolvedByExtensions(chain.extensions);
   if (!fetchTarget(root, target)) return { reason: 'fetch_failed', params: { target } };
   if (!refExists(target, root)) return { reason: 'target_missing', params: { target } };
   const refs = [[target, target]];
@@ -157,36 +142,13 @@ function batteryCondition({ root, config, tip, branch, target, read }) {
   for (const [ref, label] of refs) {
     if (!isAncestor(ref, tip, root)) return { reason: 'target_moved', params: { ref: label, branch } };
   }
-  // Filtered failures can also be recorded against an extended battery.
-  const reruns = (Array.isArray(s.reruns) ? s.reruns : []).filter((r) => r && typeof r === 'object');
-  const flaky = [];
-  const unproven = [];
-  const again = [];
-  for (const l of s.layers) {
-    if (l.exit === 0) continue;
-    const failures = (Array.isArray(l.failures) ? l.failures : []).filter((f) => f && typeof f === 'object');
-    // A failed layer that listed no failing test cannot be proven by a re-run of some tests.
-    if (!failures.length) { unproven.push(l.layer); continue; }
-    const own = reruns.filter((r) => r.layer === l.layer).map(r => ({ ...rerunNames(r), at: Date.parse(r.at) }));
-    for (const f of failures) {
-      const label = `${f.name ?? '-'} (${f.file ?? l.layer})`;
-      const named = typeof f.name === 'string' && f.name !== '';
-      const proof = named && resolved.get(`${l.layer}\0${f.name}\0${f.file ?? ''}`);
-      if (proof) {
-        const at = Date.parse(proof.at);
-        // Only a failure known to predate the fix is superseded.
-        if (own.some(r => r.failed.has(f.name) && !(r.at < at))) again.push(label);
-        continue;
-      }
-      // Flaky only when FLAKY_PASSES re-runs of the layer show that same test name passing and none
-      // shows it failing; failing again is a real failure.
-      if (named && own.some((r) => r.failed.has(f.name))) again.push(label);
-      else if (named && own.filter((r) => r.passed.has(f.name)).length >= FLAKY_PASSES) flaky.push({ layer: l.layer, name: f.name, file: f.file });
-      else unproven.push(label);
-    }
-  }
+  const { failures, unlisted, adverse } = classifyFailures(s, chain.extensions);
+  const labels = (status) => failures.filter((f) => f.status === status).map((f) => `${f.name ?? '-'} (${f.file ?? f.layer})`);
+  const again = labels('failed_again');
+  // A failed layer that listed no failing test cannot be proven by a re-run of some tests.
+  const unproven = [...unlisted, ...labels('unproven')];
+  const flaky = failures.filter((f) => f.status === 'flaky').map(({ layer, name, file }) => ({ layer, name, file }));
   if (again.length) return { reason: 'failed_again', params: { tests: again.join(', ') } };
-  const adverse = [...new Set(reruns.filter((r) => r.invalidated === true).map((r) => r.layer))];
   if (adverse.length) return { reason: 'filtered_adverse', params: { layers: adverse.join(', ') } };
   if (unproven.length) return { reason: 'failed', params: { tests: unproven.join(', ') } };
   if (flaky.length) return { ok: true, reason: 'ok_flaky', params: { head, tests: flaky.map((f) => `${f.name} (${f.file})`).join(', ') }, flaky };

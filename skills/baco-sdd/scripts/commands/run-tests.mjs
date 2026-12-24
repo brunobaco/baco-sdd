@@ -5,11 +5,14 @@ import { join, relative, resolve } from 'node:path';
 import { testLayers, layerCommand, queuedLayers, smokeCommand, affectedCommand } from '../lib/config.mjs';
 import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
-import { caseFile, caseKey, parseJUnit } from '../lib/junit.mjs';
-import { codePathspecs, codeChanges, extensionChain, fullPathMatches, resolvedByExtensions, SHA_RE } from '../lib/battery.mjs';
+import { caseFile, caseKey, normFile, parseJUnit } from '../lib/junit.mjs';
+import {
+  classifyFailures, codePathspecs, codeChanges, currentCode, extensionChain, FLAKY_PASSES, fullPathMatches, gitText, LOGS_DIR,
+  matchesBattery, readStamp, resolvedByExtensions, SHA_RE, sha256, STAMP_FILE, treeDirty,
+} from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
-export { codePathspecs };
+export { codePathspecs, LOGS_DIR, STAMP_FILE };
 
 export const usage = 'baco run-tests (--layer <name>... | --all) [--quick] [--verbose] [-- <extra args>] | baco run-tests --affected [--verbose] | baco run-tests --smoke [--json] [--cwd <dir>]';
 
@@ -18,7 +21,6 @@ const SAFE_WORD = /^[\w@%+=:,./-]+$/;
 export const shellQuote = (s) => (s !== '' && SAFE_WORD.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`);
 
 const OUTPUT_TAIL = 16000; // characters of captured output kept in --json data
-export const LOGS_DIR = '.baco/logs';
 const TAIL_LINES = 20; // lines shown when a failed layer has no failing test in its JUnit report
 const MAX_FAILURES = 20; // failing tests listed in the summary
 const MESSAGE_LINES = 20; // lines of each failing test's message shown in the summary
@@ -188,9 +190,6 @@ function openLog(root, layer) {
 // `git check-ignore -q`: 0 = ignored, 1 = not ignored, anything else = cannot tell (no warning).
 const logsIgnored = (root) => spawnSync('git', ['check-ignore', '-q', `${LOGS_DIR}/x.log`], { cwd: root, stdio: 'ignore' }).status !== 1;
 
-// Battery stamp: written by a full `--all` run (no --quick, no extra args), read by `baco merge-check`.
-export const STAMP_FILE = `${LOGS_DIR}/bateria-completa.json`;
-
 // `--affected`: each layer writes into a scratch folder `.baco-affected-*` of tests.junit_dir (kept
 // there when the extension fails); a recorded extension N offers its reports to trace at the top of
 // the folder as `.baco-extension-NNN@<layer>@<file>`. A new full battery clears both.
@@ -205,24 +204,31 @@ function clearExtensionReports(dir) {
   }
 }
 
-const gitText = (args, root) => {
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  return r.status === 0 ? r.stdout.trim() : null;
-};
-
-// Uncommitted changes to code (codePathspecs), leaving out what the engine and the tests write
-// (.baco/logs/, the JUnit folder). When git cannot tell, the tree counts as dirty (fail safe).
-function treeDirty(root, config, junitDirRel) {
-  const specs = [...codePathspecs(config), `:(exclude)${LOGS_DIR}/**`];
-  const junit = String(junitDirRel ?? '').replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
-  if (junit && !junit.startsWith('/') && !junit.startsWith('..')) specs.push(`:(exclude)${junit}/**`);
-  const out = gitText(['status', '--porcelain', '--untracked-files=all', '--', ...specs], root);
-  return out === null ? true : out !== '';
+// The entry of a filtered run in the stamp's `reruns`, or null when it says nothing about the battery.
+// `passes`: whether it may show a battery failure passing (a re-run, without --quick, of the battery's
+// code); a failure or a loss of evidence is recorded either way.
+function rerunRecord({ battery, layer, args, exit, cases, skippedProof, passes }) {
+  const failed = cases.filter((c) => c.status === 'failed').map((c) => c.name);
+  const known = new Set(battery.layers.find((l) => l.layer === layer)?.failures?.map((f) => f.name) ?? []);
+  const invalidated = skippedProof || failed.some((name) => !known.has(name)) || (exit !== 0 && !failed.length);
+  if (!passes && !invalidated && !failed.length) return null;
+  const passed = passes && exit === 0 ? cases.filter((c) => c.status === 'passed') : [];
+  return {
+    at: new Date().toISOString(), layer, args, exit, passed: passed.map((c) => c.name),
+    passedIn: passed.map((c) => ({ name: c.name, file: c.file || caseFile(c) })), failed, ...(invalidated ? { invalidated } : {}),
+  };
 }
 
-function readStamp(root) {
-  try { return JSON.parse(readFileSync(join(root, STAMP_FILE), 'utf8')); } catch { return null; }
+// The path to hand to a test command for a file named by JUnit: some runners name it from the test
+// folder, so a path that is not in the repository becomes the one tracked file that ends with it.
+function repoTestFile(root, file) {
+  const path = normFile(file);
+  if (existsSync(resolve(root, path))) return path;
+  const hits = (gitText(['-c', 'core.quotepath=off', 'ls-files'], root) ?? '').split('\n').filter((f) => f.endsWith(`/${path}`));
+  return hits.length === 1 ? hits[0] : path;
 }
+
+const failureLabels = (failures) => [...new Set(failures.map((f) => `${f.name} (${f.file || f.layer})`))].join(', ');
 
 function writeStamp(root, stamp) {
   const scratch = mkdtempSync(join(root, LOGS_DIR, '.battery-'));
@@ -295,7 +301,7 @@ function plan(args, ctx, quick) {
 // still the ones planned, appends the extension to the stamp, then offers each layer's reports to
 // trace at the top of tests.junit_dir (`.baco-extension-NNN@<layer>@<file>`). Otherwise the stamp
 // stays as it was and the reports stay in their scratch folders.
-function recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDirRel, started, messages, say }) {
+function recordExtension({ ctx, extension, runs, proofs, code, junitDir, started, messages, say }) {
   const short = (sha) => String(sha).slice(0, 12);
   const allRan = extension.steps.every(({ layer }) => proofs.has(layer) && runs.find((r) => r.layer === layer)?.exit === 0);
   const notRecorded = () => {
@@ -303,7 +309,7 @@ function recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDi
     for (const r of runs) if (r.junitReports.length) messages.push({ key: 'runtests.affected.reports', params: { layer: r.layer, files: r.junitReports.join(', ') } });
   };
   if (code !== 0 || !allRan) return notRecorded();
-  if (gitText(['rev-parse', 'HEAD'], ctx.root) !== extension.head || treeDirty(ctx.root, ctx.config, junitDirRel)) {
+  if (gitText(['rev-parse', 'HEAD'], ctx.root) !== extension.head || treeDirty(ctx.root, ctx.config)) {
     messages.push({ key: 'runtests.affected.moved' });
     return notRecorded();
   }
@@ -367,23 +373,14 @@ function queueMessage(e, layer) {
   throw e;
 }
 
-// Whether the current code is the code the stamp proves: its head or, when extended by diff, the head
-// of its last extension (an unbroken chain), with no code change since.
-function matchesBattery(root, stampBase, stamp, config) {
-  if (!stamp || stamp.dirty !== false || stampBase.dirty || !stampBase.head || !SHA_RE.test(String(stamp.head))) return false;
-  const chain = extensionChain(root, stamp, config);
-  if (!chain.ok) return false;
-  if (chain.head === stampBase.head) return true;
-  return spawnSync('git', ['diff', '--quiet', chain.head, stampBase.head, '--', ...codePathspecs(config)], { cwd: root, stdio: 'ignore' }).status === 0;
-}
-
 // `--affected`: the plan of the extension of the battery stamp to HEAD, or why it is refused (the
 // battery then runs whole with --all). Preconditions: a valid stamp whose tree was clean and whose
 // chain of extensions holds, a clean tree now, no adverse filtered run recorded, the same layers as
 // the battery, every battery failure named. The code diff from the last proven head
 // must have no deleted file and no tests.full_paths match, and every layer needs tests.affected.
 // Each layer's command gets the changed files plus the files of its battery failures as arguments.
-function planAffected(ctx, junitDirRel) {
+// With no code change, the plan is to repeat only the battery failures still open (planRetry).
+function planAffected(ctx) {
   const refuse = (reason, params = {}) => ({
     refused: { code: 65, data: { runs: [], refused: { reason, ...params } }, messages: [{ key: `runtests.affected.${reason}`, params }] },
   });
@@ -394,7 +391,7 @@ function planAffected(ctx, junitDirRel) {
   if (stamp.dirty !== false) return refuse('stamp_dirty', { head: short(stamp.head) });
   const head = gitText(['rev-parse', 'HEAD'], ctx.root);
   if (!head || !SHA_RE.test(head)) return refuse('git_unknown');
-  if (treeDirty(ctx.root, ctx.config, junitDirRel)) return refuse('tree_dirty');
+  if (treeDirty(ctx.root, ctx.config)) return refuse('tree_dirty');
   const chain = extensionChain(ctx.root, stamp, ctx.config);
   if (!chain.ok) return refuse('chain_broken', { index: chain.index + 1 });
   const reruns = Array.isArray(stamp.reruns) ? stamp.reruns : [];
@@ -416,7 +413,7 @@ function planAffected(ctx, junitDirRel) {
   if (unproven.length) return refuse('unproven', { layers: unproven.join(', ') });
   const changes = codeChanges(ctx.root, chain.head, head, ctx.config);
   if (changes === null) return refuse('git_unknown');
-  if (!changes.length) return { nothing: { code: 0, data: { runs: [] }, messages: [{ key: 'runtests.affected.nothing', params: { head: short(head) } }] } };
+  if (!changes.length) return planRetry({ stamp, chain, head, refuse });
   const deleted = changes.filter((c) => c.status === 'D').map((c) => c.path);
   if (deleted.length) return refuse('deleted', { files: deleted.join(', ') });
   const files = changes.map((c) => c.path);
@@ -435,6 +432,28 @@ function planAffected(ctx, junitDirRel) {
     };
   });
   return { steps, stamp, base: chain.head, head, files, count: chain.extensions.length };
+}
+
+// `--affected` with no code change: what is left to repeat of the battery failures, on the same code.
+// Nothing open: the battery holds. Refused when a failure already failed again in a re-run (a real
+// failure), when an extension left one unresolved (it could not have been recorded) or when the
+// report named no file for it (nothing to select it by).
+function planRetry({ stamp, chain, head, refuse }) {
+  const { failures } = classifyFailures(stamp, chain.extensions);
+  const withStatus = (status) => failures.filter((f) => f.status === status);
+  const again = withStatus('failed_again');
+  if (again.length) return refuse('failed_again', { tests: failureLabels(again) });
+  const open = withStatus('unproven');
+  const flaky = withStatus('flaky');
+  if (!open.length) {
+    const message = flaky.length ? { key: 'runtests.affected.flaky', params: { tests: failureLabels(flaky), count: FLAKY_PASSES } }
+      : { key: 'runtests.affected.nothing', params: { head: head.slice(0, 12) } };
+    return { nothing: { code: 0, data: { runs: [] }, messages: [message] } };
+  }
+  if (chain.extensions.length) return refuse('chain_broken', { index: chain.extensions.length });
+  const noFile = open.filter((f) => !f.file);
+  if (noFile.length) return refuse('no_file', { tests: failureLabels(noFile), layers: [...new Set(noFile.map((f) => f.layer))].map((l) => `--layer ${l}`).join(', '), count: FLAKY_PASSES });
+  return { retry: open, steps: [], stamp, base: chain.head, head, files: [], count: 0 };
 }
 
 // Standalone layer execution for task-close (affected command on task diff) reusing queue locks,
@@ -553,7 +572,7 @@ export async function run(args, ctx) {
     } catch (e) {
       return { code: 65, data: { runs: [] }, messages: [queueMessage(e, planned.steps[0].layer)] };
     }
-    const extension = affectedMode ? planAffected(ctx, junitDirRel) : null;
+    const extension = affectedMode ? planAffected(ctx) : null;
     if (extension?.refused) return extension.refused;
     if (extension?.nothing) return extension.nothing;
     if (extension) planned = { steps: extension.steps };
@@ -564,18 +583,17 @@ export async function run(args, ctx) {
     const logging = !verbose;
     if (logging && !logsIgnored(ctx.root)) say('runtests.logs_not_ignored', { path: `${LOGS_DIR}/` });
     // A full battery (--all, no --quick, no extra args) writes the stamp; one layer with files after
-    // `--`, without --quick, on the stamp's head and a clean tree, is a re-run of tests that failed.
+    // `--`, without --quick, on the stamp's code and a clean tree, is a re-run of tests that failed.
     const fullBattery = !quick && args.flags.all === true && extra.length === 0;
     const rerun = !quick && args.flags.layer !== undefined && extra.length > 0;
     const savedBattery = quick || extra.length ? readStamp(ctx.root) : null;
     const stampBase = fullBattery || savedBattery ? {
-      head: gitText(['rev-parse', 'HEAD'], ctx.root),
+      ...currentCode(ctx.root, ctx.config),
       branch: gitText(['rev-parse', '--abbrev-ref', 'HEAD'], ctx.root),
-      dirty: treeDirty(ctx.root, ctx.config, junitDirRel),
     } : null;
     const preserve = matchesBattery(ctx.root, stampBase, savedBattery, ctx.config);
     const previous = extra.length || preserve ? savedBattery : null;
-    const rerunNames = new Map();
+    const evidence = new Map();
     // The machine queue and database locks of a layer: { waitedMs }, or { error } when not acquired.
     async function takeLocks(layer) {
       let waitedMs = 0;
@@ -604,12 +622,13 @@ export async function run(args, ctx) {
     // command that writes into tests.junit_dir itself has its reports moved to that folder and the
     // complete reports put back byte for byte. The layer proves the extension only when it exits 0,
     // wrote a report, failed nothing, showed every battery failure of the layer passing and skipped no
-    // test that passed in the reports it extends.
-    async function runAffected({ layer, command, affected }) {
+    // test that passed in the reports it extends. A re-run of the battery failures (`mode` retry) is
+    // run and judged the same way.
+    async function runAffected({ layer, command, affected, mode = 'affected' }) {
       const layerMessages = [];
       const lock = await takeLocks(layer);
       if (lock.error) return lock.error;
-      say('runtests.start', { layer, mode: t(ctx.lang, 'runtests.mode.affected'), command });
+      say('runtests.start', { layer, mode: t(ctx.lang, `runtests.mode.${mode}`), command });
       const stage = junitStage(junitDir, AFFECTED_STAGE);
       const before = junitSnapshot(junitDir);
       const backup = protectReports(junitDir, before);
@@ -667,7 +686,53 @@ export async function run(args, ctx) {
         if (!failures.length && r.output !== null && r.output.trim()) layerMessages.push({ key: 'runtests.output_tail', params: { layer, lines: TAIL_LINES, text: lastLines(r.output, TAIL_LINES) } });
       }
       if (logRel) layerMessages.push({ key: 'runtests.log', params: { layer, path: logRel } });
-      return { code: proven ? 0 : 1, result, affected: { stage, written, passed, resolved: affected.expected }, messages: layerMessages };
+      return {
+        code: proven ? 0 : 1, result, messages: layerMessages,
+        affected: { stage, written, passed, resolved: affected.expected, cases, lost: lost.length > 0, exit: r.exit === 0 && failures.length ? 1 : r.exit },
+      };
+    }
+    // `--affected` with no code change: repeats only the files of the battery failures still open, layer
+    // by layer, until each one passed FLAKY_PASSES times, and records each re-run in the stamp. Stops at
+    // the first re-run that does not show all of them passing.
+    async function retryFailures() {
+      const { stamp } = extension;
+      const flaky = () => classifyFailures(stamp).failures.filter((f) => f.status === 'flaky');
+      const stop = (stopCode, key, params) => ({ code: stopCode, data: { runs }, messages: key ? [...messages, { key, params }] : messages });
+      const openIn = (layer) => classifyFailures(stamp).failures.filter((f) => f.layer === layer && f.status === 'unproven');
+      say('runtests.affected.retry', { tests: failureLabels(extension.retry), count: FLAKY_PASSES });
+      for (const layer of [...new Set(extension.retry.map((f) => f.layer))]) {
+        for (let round = 0, open = openIn(layer); open.length; round++, open = openIn(layer)) {
+          const manual = { layer, tests: failureLabels(open), files: [...new Set(open.map((f) => repoTestFile(ctx.root, f.file)))].sort() };
+          if (round === FLAKY_PASSES) return stop(1, 'runtests.affected.retry_unproven', { ...manual, files: manual.files.join(' ') });
+          const { files } = manual;
+          const command = `${affectedCommand(ctx.config, layer) || layerCommand(ctx.config, layer, false)} ${files.map(shellQuote).join(' ')}`;
+          const value = await runAffected({ layer, command, mode: 'retry', affected: { failedFiles: files, expected: open } });
+          messages.push(...value.messages);
+          if (value.result) runs.push(value.result);
+          if (state.signalCode) return stop(state.signalCode);
+          if (!value.affected) return stop(value.code);
+          const { stage, written, cases, lost, exit } = value.affected;
+          const sameCode = matchesBattery(ctx.root, currentCode(ctx.root, ctx.config), stamp, ctx.config);
+          const record = rerunRecord({ battery: stamp, layer, args: files, exit, cases, skippedProof: lost, passes: value.code === 0 && sameCode });
+          if (record) {
+            stamp.reruns = [...(Array.isArray(stamp.reruns) ? stamp.reruns : []), record];
+            try {
+              writeStamp(ctx.root, stamp);
+            } catch (error) {
+              return stop(1, 'runtests.stamp_failed', { path: STAMP_FILE, message: error.message });
+            }
+            messages.push({ key: 'runtests.rerun_recorded', params: { path: STAMP_FILE, layer } });
+          }
+          // A failure, or a test now skipped, is offered to trace like that of any filtered run.
+          if (cases.some((c) => c.status === 'failed') || lost) saveReports(stage, written, junitDir, `${FILTERED_PREFIX}${relative(junitDir, stage).slice(AFFECTED_STAGE.length)}@`);
+          const again = open.filter((f) => record?.failed.includes(f.name));
+          if (again.length) return stop(1, 'runtests.affected.failed_again', { tests: failureLabels(again) });
+          if (record?.invalidated) return stop(1, 'runtests.affected.adverse', { layers: layer });
+          if (!sameCode) return stop(1, 'runtests.affected.retry_moved');
+          if (value.code !== 0) return stop(1, 'runtests.affected.retry_unproven', { ...manual, files: files.join(' ') });
+        }
+      }
+      return stop(0, 'runtests.affected.flaky', { tests: failureLabels(flaky()), count: FLAKY_PASSES });
     }
     async function runLayer({ layer, command: base, fast }) {
       const layerMessages = [];
@@ -704,6 +769,8 @@ export async function run(args, ctx) {
       const earlier = skipped.length && preserve ? junitCases(backup ?? junitDir, [...canonicalBefore.keys()]) : [];
       const skippedProof = skipped.some((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname));
       const adverse = failures.length > 0 || skippedProof;
+      // Which reports are this layer's, as they were when it ended (a later layer may overwrite one).
+      const reports = fullBattery ? changed.map((file) => ({ file: prefix + file, sha256: sha256(readFileSync(join(source, file))) })) : [];
       let paths = changed.map((file) => join(source, file));
       try {
         if ((extra.length || preserve) && (backup || stage)) {
@@ -716,7 +783,6 @@ export async function run(args, ctx) {
       if (stage && r.exit === 0 && !junitWritten) return { code: 65, messages: [{ key: 'runtests.parallel_no_junit', params: { layer } }] };
       const logRel = logFd !== null ? log.rel : null;
       const result = { layer, quick, command, exit, junitWritten, junitReports: paths.map((file) => relative(ctx.root, file)), seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures };
-      const names = { passed: exit === 0 ? cases.filter((c) => c.status === 'passed').map((c) => c.name) : [], failed: failures.map((f) => f.name), skippedProof };
       if (exit === 0) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
       else {
         layerMessages.push({ key: 'runtests.failed', params: { layer, exit: exit ?? r.signal, seconds } });
@@ -726,8 +792,9 @@ export async function run(args, ctx) {
       }
       if (logRel) layerMessages.push({ key: 'runtests.log', params: { layer, path: logRel } });
       if ((extra.length || preserve) && result.junitReports.length) layerMessages.push({ key: 'runtests.filtered_junit', params: { layer, files: result.junitReports.join(', ') } });
-      return { code: exit === 0 ? 0 : 1, result, names, messages: layerMessages };
+      return { code: exit === 0 ? 0 : 1, result, evidence: { cases, skippedProof, reports }, messages: layerMessages };
     }
+    if (extension?.retry) return await retryFailures();
     const proofs = new Map();
     // Affected commands may write directly to the same top-level XML files.
     for (const batch of batches(planned.steps, extension ? new Map() : groups)) {
@@ -738,14 +805,14 @@ export async function run(args, ctx) {
         code = Math.max(code, value.code);
         messages.push(...value.messages);
         if (value.result) runs.push(value.result);
-        if (value.result) rerunNames.set(value.result.layer, value.names);
+        if (value.evidence) evidence.set(value.result.layer, value.evidence);
         if (value.affected) proofs.set(value.result.layer, value.affected);
       }
       if (state.signalCode) return { code: state.signalCode, data: { runs }, messages };
       if (code === 65) break;
     }
     if (extension) {
-      recordExtension({ ctx, extension, runs, proofs, code, junitDir, junitDirRel, started: batteryStart, messages, say });
+      recordExtension({ ctx, extension, runs, proofs, code, junitDir, started: batteryStart, messages, say });
       return { code, data: { runs }, messages };
     }
     if (stampBase?.head) {
@@ -754,8 +821,14 @@ export async function run(args, ctx) {
           // A layer that did not run (queue or spawn error) is recorded with exit null: never a pass.
           const layers = planned.steps.map(({ layer }) => {
             const r = runs.find((x) => x.layer === layer);
-            return r ? { layer, exit: r.exit, seconds: r.seconds, failures: r.failures.map((f) => ({ name: f.name, file: f.file || caseFile(f) })) }
-              : { layer, exit: null, seconds: 0, failures: [] };
+            if (!r) return { layer, exit: null, seconds: 0, failures: [], reports: [] };
+            const { cases, reports } = evidence.get(layer);
+            // `cases`: how many times a test of that name and file ran (one per browser), when more than one.
+            const failures = r.failures.map((f) => {
+              const ran = cases.filter((c) => c.status !== 'skipped' && caseKey(c) === caseKey(f)).length;
+              return { name: f.name, file: f.file || caseFile(f), ...(ran > 1 ? { cases: ran } : {}) };
+            });
+            return { layer, exit: r.exit, seconds: r.seconds, failures, reports };
           });
           writeStamp(ctx.root, {
             at: new Date().toISOString(), head: stampBase.head, branch: stampBase.branch, dirty: stampBase.dirty,
@@ -767,16 +840,12 @@ export async function run(args, ctx) {
           clearExtensionReports(junitDir);
           messages.push({ key: 'runtests.stamp_written', params: { path: STAMP_FILE, head: stampBase.head.slice(0, 12) } });
         } else if (preserve && Array.isArray(previous.reruns)) {
-          const records = [];
-          for (const { layer, exit } of runs) {
-            const { passed, failed, skippedProof } = rerunNames.get(layer);
-            const known = new Set(previous.layers.find((record) => record.layer === layer)?.failures?.map((f) => f.name) ?? []);
-            const invalidated = skippedProof || failed.some((name) => !known.has(name)) || (exit !== 0 && !failed.length);
-            const provesFlaky = rerun && previous.head === stampBase.head;
-            if (provesFlaky || invalidated || failed.length) {
-              records.push({ at: new Date().toISOString(), layer, args: [...extra], exit, passed: provesFlaky ? passed : [], failed, ...(invalidated ? { invalidated } : {}) });
-            }
-          }
+          // Passes count for the code of the battery itself, before any extension, still there at the end.
+          const provesFlaky = rerun && !previous.extensions?.length && matchesBattery(ctx.root, currentCode(ctx.root, ctx.config), previous, ctx.config);
+          const records = runs.map(({ layer, exit }) => {
+            const { cases, skippedProof } = evidence.get(layer);
+            return rerunRecord({ battery: previous, layer, args: [...extra], exit, cases, skippedProof, passes: provesFlaky });
+          }).filter(Boolean);
           if (records.length) {
             previous.reruns.push(...records);
             writeStamp(ctx.root, previous);
