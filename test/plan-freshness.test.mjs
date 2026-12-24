@@ -34,6 +34,44 @@ test('equal versions exit 0; accepts a plan path', async () => {
   assert.equal(await main(['plan-freshness', 'docs/entregas/ENT-003-a/plano.md', '--cwd', dir], io), 0);
 });
 
+test('plan-freshness and approve-plan warn, without failing, about reviews the agents table leaves without a ready call', async () => {
+  const withTable = (reviewer, pr) => `${plan('docs/specs/spec-x.md@1.0')}
+## Entregas e tarefas
+
+| Tarefa | CAs | Classe | Harness e modelo | Faixa |
+|---|---|---|---|---|
+| \`T-001\` | nenhum | \`padrão\` | \`claude-code: opus, alto\` | A |
+| \`T-002\` | nenhum | \`arriscada\` | \`claude-code: opus, alto\` | A |
+
+## Agentes desta entrega
+
+| Papel | O que faz | Nível | Harness | Modelo e esforço | Máximo de revisões |
+|---|---|---|---|---|---|
+| revisor de tarefa (\`T-001\`) | revisa | medio | codex; reserva: antigravity | gpt-9-sol, alto; gemini-8-neon-high | 3 |
+| revisor de tarefa (\`T-002\`) | revisa | medio | ${reviewer} | 3 |
+| revisor do PR | revisa o PR | forte | ${pr} | 2 |
+`;
+  const files = (body) => ({ 'docs/specs/spec-x.md': spec('1.0'), 'docs/entregas/ENT-003-a/plano.md': body });
+  const run = async (dir, ...args) => {
+    const { io, out } = capture();
+    assert.equal(await main([...args, '--cwd', dir], io), 0, out.stderr + out.stdout);
+    return out.stdout;
+  };
+  const vague = await makeRepo(files(withTable('codex; reserva: claude-code | gpt-9-sol, alto', 'codex no back-end; claude-code no front-end | gpt-9-astra, alto; opus, alto')));
+  const unread = { tasks: [], roles: ['pr-reviewer'], reserves: ['claude-code'] };
+  assert.deepEqual(JSON.parse(await run(vague, 'plan-freshness', 'ENT-003', '--json')), { stale: [], agents: unread });
+  assert.deepEqual(JSON.parse(await run(vague, 'approve-plan', 'ENT-003', '--by', 'Ana', '--json')).agents, unread);
+
+  const none = await makeRepo(files(withTable('conforme a cota | o melhor disponível', 'codex | gpt-9-astra, alto')));
+  const text = await run(none, 'plan-freshness', 'ENT-003');
+  assert.match(text, /quem revisa T-002:/);
+  assert.doesNotMatch(text, /T-001|pr-reviewer|Reserva/);
+  assert.match(await run(none, 'approve-plan', 'ENT-003', '--by', 'Ana'), /quem revisa T-002:/);
+
+  const good = await makeRepo(files(withTable('claude-code | opus, alto', 'codex; reserva: antigravity | gpt-9-astra, alto; gemini-8-neon-high')));
+  assert.deepEqual(JSON.parse(await run(good, 'plan-freshness', 'ENT-003', '--json')), { stale: [] });
+});
+
 test('missing spec file counts as stale with current null', async () => {
   const dir = await makeRepo({ 'docs/entregas/ENT-001-a/plano.md': plan('docs/specs/gone.md@1.0') });
   const { io, out } = capture();

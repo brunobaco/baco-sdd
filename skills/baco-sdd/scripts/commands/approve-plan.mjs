@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { deliveryDir, computeDeliveryScope, unmarkedCriteria, ENT_ID } from '../lib/delivery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { PLAN_APPROVAL_FILE, renderPlanApproval, portraitInHistory } from '../lib/plan-approval.mjs';
+import { agentWarnings } from '../lib/planagents.mjs';
+import { parsePlanTasks } from './publish-tasks.mjs';
 import { formatZoned } from './waive-review.mjs';
 
 export const usage = 'baco approve-plan <ENT-NNN> [--by <name>] [--replace] [--json] [--cwd <dir>]';
@@ -76,6 +78,8 @@ export async function run(args, ctx) {
   // they would surface at the end as manual tests the person never had to do. The planner decides.
   const unmarked = unmarkedCriteria(scope);
   if (unmarked.length) warnings.push({ key: 'approve_plan.unmarked', params: { ids: unmarked.join(', ') } });
+  const { agents, messages: unread } = agentWarnings(planText, ctx.config, parsePlanTasks(planText).tasks);
+  warnings.push(...unread);
 
   if (scope.contradictions.length) {
     return {
@@ -115,6 +119,7 @@ export async function run(args, ctx) {
       outOfScopeScenarios: scope.outOfScopeScenarios,
       ...(scope.unrecognizedTasks.length ? { unrecognizedTasks: scope.unrecognizedTasks } : {}),
       ...(unmarked.length ? { unmarked } : {}),
+      ...(agents ? { agents } : {}),
     },
     messages: [
       ...warnings,

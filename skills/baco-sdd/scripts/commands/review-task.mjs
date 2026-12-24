@@ -4,19 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { deliveryDir, ENT_ID, numberedFiles, readPlanHeader } from '../lib/delivery.mjs';
 import { failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { codePathspecs } from '../lib/battery.mjs';
-import { accountTool, family } from '../lib/accounts.mjs';
-import { harnessTool, loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
+import { loadConfig, protectedBranches, reviewMode, testLayers } from '../lib/config.mjs';
 import { readEvents } from '../lib/events.mjs';
 import { diffQuiet, git, mainCheckout, refExists, worktrees } from '../lib/git.mjs';
 import { promptProblems } from '../lib/harnessprompt.mjs';
 import { expandRefs } from '../lib/ids.mjs';
 import { fold, headings, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
-import { agentRows, classOf, maxReviews, runnable, taskReviewerRow } from '../lib/planagents.mjs';
+import { agentRows, builderMaker, carries, classOf, makerOf, maxReviews, modelAt, reviewerFor, runnable } from '../lib/planagents.mjs';
 import { planCell } from '../lib/plannedeffort.mjs';
 import { qaPathFor, readQa } from '../lib/qa.mjs';
 import { readSpec } from '../lib/spec.mjs';
-import { alwaysFocus, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
+import { alwaysFocus, citationProblem, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { removeSandboxEmptyStubs } from './cleanup-branches.mjs';
 import { run as harnessRun } from './harness-run.mjs';
 import { leanContext } from './import-verdict.mjs';
@@ -163,22 +162,31 @@ function planPointers(plan, ids) {
   };
 }
 
-// The maker of a model, whatever the tool: a reviewer of the builder's maker is a weaker second look.
-function makerOf(config, harness, model) {
-  const known = family(model);
-  if (known && known !== 'other') return known;
-  return { codex: 'openai', 'claude-code': 'claude' }[accountTool(harnessTool(config, harness))] ?? null;
+// The level that checks the fix of a report in mode `enxuto` (references/review-protocol.md, "Conferência"):
+// `medio`, or `forte` when a finding of it cites an `item` to always look at.
+function fixLevel(file, config) {
+  const focus = alwaysFocus(config);
+  try {
+    const { findings } = parseVerdict(readText(file), { lean: true });
+    const item = findings.find((f) => f.severity !== 'sugestão' && f.impact !== 'fora' && f.cite?.focus && !citationProblem(f.cite, { criteria: new Set(), focus }))?.cite.focus;
+    return item ? { level: 'forte', item } : { level: 'medio' };
+  } catch (e) {
+    if (e instanceof VerdictError) return { level: 'medio' };
+    throw e;
+  }
 }
 
-function chooseReviewer(rows, config, { ids, cls, last, harness, builder }) {
-  const row = taskReviewerRow(rows, { ids, cls, last });
-  const options = row?.options ?? [];
-  const option = harness === undefined ? options[0] : options.find((o) => o.harness === harness);
+// The first option of the plan's row, or the reserve asked by `--harness` (`antigravity`, or
+// `antigravity/carbon` for the reserve of that family), with the model of `level` on its harness when given.
+function chooseReviewer(rows, config, { ids, cls, last, harness, builder, level }) {
+  const options = reviewerFor(rows, config, { ids, cls, last, builder });
+  const [name, pin] = (harness ?? '').split('/');
+  const option = harness === undefined ? options[0] : options.find((o) => o.harness === name && (!pin || carries(o.model, pin)));
   if (harness !== undefined && !option) return { error: failure(7, 'rtask.harness_not_planned', { harness, planned: options.map((o) => o.harness).join(', ') || '-' }) };
   if (!runnable(option)) return { reviewer: null };
-  const [, tool, model] = /^\s*([\w.-]+)\s*:\s*([^,;\s]+)/.exec(builder ?? '') ?? [];
-  const maker = tool ? makerOf(config, tool, model) : null;
-  return { reviewer: { agent: 'task-reviewer', ...option }, sameMaker: maker !== null && maker === makerOf(config, option.harness, option.model) };
+  const model = level && !pin ? modelAt(rows, config, option, level) : option.model;
+  const maker = builderMaker(config, builder);
+  return { reviewer: { agent: 'task-reviewer', ...option, model }, planned: option.model, sameMaker: maker !== null && maker === makerOf(config, option.harness, model) };
 }
 
 // The task's branch and folder. A group of findings shares the branch of its first one, whose ID names
@@ -276,9 +284,13 @@ export async function run(args, ctx) {
     return failure(6, 'rtask.no_tests', { task, commit: short('HEAD'), command, folder: posix(main, folder) });
   }
 
-  const choice = chooseReviewer(rows, config, { ids, cls, last: round === max, harness: f.harness, builder: planCell(taskTexts[0]) });
+  // The review of a fix, except the last one when the plan gives it a reviewer of its own.
+  const ownLast = round === max && rows.some((r) => r.role === 'task-reviewer-last');
+  const check = reviewMode(config) === 'enxuto' && earlier.length && !ownLast ? fixLevel(join(revDir, earlier.at(-1).name), config) : null;
+  const choice = chooseReviewer(rows, config, { ids, cls, last: round === max, harness: f.harness, builder: planCell(taskTexts[0]), level: check?.level });
   if (choice.error) return choice.error;
   const { reviewer } = choice;
+  const other = reviewer && reviewer.model !== choice.planned;
   if (f.start && !reviewer) return failure(7, 'rtask.no_reviewer', { task });
 
   const pointers = planPointers(plan, ids);
@@ -318,12 +330,16 @@ export async function run(args, ctx) {
     call = ['node', cli, 'harness-run', 'start', '--calls', callsFile].map(shellQuote).join(' ');
   }
 
-  const data = { task, tasks: ids, round, max, reissue: Boolean(problem), ...(problem ? { reason: problem } : {}), request, answer, reviewer, calls: reviewer ? callsFile : null, call };
+  const data = {
+    task, tasks: ids, round, max, reissue: Boolean(problem), ...(problem ? { reason: problem } : {}), request, answer,
+    reviewer, ...(other ? { level: check.level } : {}), calls: reviewer ? callsFile : null, call,
+  };
   const shown = { request: posix(main, request), answer: posix(main, answer) };
   const messages = [problem
     ? { key: 'rtask.reissue', params: { task, round, reason: problem, ...shown } }
     : { key: 'rtask.ready', params: { task, round, max, ...shown } }];
   if (proof.failing) messages.push({ key: 'rtask.tests_failing', params: { task } });
+  if (other) messages.push(check.item ? { key: 'rtask.fix_strong', params: { model: reviewer.model, item: check.item } } : { key: 'rtask.fix_level', params: { model: reviewer.model } });
   if (choice.sameMaker) messages.push({ key: 'rtask.same_maker', params: { harness: reviewer.harness } });
   if (!reviewer) messages.push({ key: 'rtask.no_reviewer', params: { task } });
   else messages.push({ key: 'rtask.reviewer', params: { ...reviewer, ...shown } });

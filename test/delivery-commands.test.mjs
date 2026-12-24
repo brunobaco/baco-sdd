@@ -452,6 +452,43 @@ test('review-round selects the conference level from the planned harness and res
   assert.match((await round('--check', 'INT-01')).data.calls[0], /--model modelo-b /);
 });
 
+test('review-round reads one row for both reviews and never calls a model by the name of its family', async t => {
+  const root = await project(t, 'review:\n  mode: enxuto\n  focus:\n    always: [login]\nharnesses:\n  codex:\n    models: { forte: astra, medio: sol }\n');
+  const path = dir + '/plano.md';
+  const table = '| Papel | O que faz | Nível | Harness | Modelo e esforço |\n|---|---|---|---|---|\n';
+  const both = '| revisor final e do PR | uma revisão do conjunto | medio | `codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `gpt-9-sol`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` |\n';
+  const withTable = (rows) => read(root, path).replace(/\| Papel[\s\S]*$/, table + rows);
+  commit(root, { [path]: withTable(both) }, 'table');
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  const round = (...extra) => cli(root, 'review-round', 'ENT-001', ...extra);
+  const r = await round();
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.data.calls.map((c) => /--agent (\S+) --model (\S+)/.exec(c).slice(1)), [['final-reviewer', 'gpt-9-sol'], ['pr-reviewer', 'gpt-9-sol']]);
+  assert.deepEqual(r.data.uncalled, []);
+  writeFileSync(r.data.answer, 'Veredito: aprovado\n## O que foi conferido\nA\n');
+  assert.equal((await cli(root, 'import-pr-verdict', 'ENT-001')).code, 0);
+  write(root, tasks + '/INT-01.md', '- **Gravidade:** crítico\n- **Descrição:** check\n- **Cita:** foco: login\n');
+  // The strong family has no exact name in this plan: the planned model stays.
+  assert.match((await round('--check', 'INT-01')).data.calls[0], /--model gpt-9-sol .*--effort high/);
+  commit(root, { [path]: withTable(both + '| revisor de tarefa | revisa | forte | codex | gpt-9-astra, alto |\n') }, 'strong');
+  assert.match((await round('--check', 'INT-01')).data.calls[0], /--model gpt-9-astra .*--effort high/);
+});
+
+test('review-round says which review has no ready call: split by part, or a row it cannot read', async t => {
+  const root = await project(t);
+  const path = dir + '/plano.md';
+  commit(root, { [path]: read(root, path).replace('claude-code | modelo-a, alto', 'antigravity no back-end; claude-code no front-end | gemini-8-neon-high no back-end; opus, alto no front-end') }, 'split');
+  write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');
+  const r = await cli(root, 'review-round', 'ENT-001');
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.data.uncalled, ['final-reviewer']);
+  assert.equal(r.data.calls.length, 1);
+  assert.match(r.data.calls[0], /--agent pr-reviewer/);
+  let out = '';
+  await main(['review-round', 'ENT-001', '--cwd', root], { stdout: { write: (s) => { out += s; } }, stderr: { write: () => {} } });
+  assert.match(out, /final-reviewer.*uma chamada por parte/);
+});
+
 test('task-close uses tests.affected instead of full layer when tests_quick is absent, skips tempo, and merges a batch once', async t => {
   const cfg = [
     'tests:',

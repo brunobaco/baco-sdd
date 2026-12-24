@@ -1,121 +1,372 @@
 // The agents table of an approved plan (`## Agentes desta entrega` of plano.md): who runs each reviewer
 // role, with its reserves, and the maximum of reviews of each class. Read by review-round, review-task
 // and harness-run, so the three always pick the same harness, model and effort.
-import { fold, tables } from './markdown.mjs';
+//
+// Planners write these cells as prose: notes in parentheses, reserves by `;` or `,`, a model per class or
+// per task. Only names of harnesses, models and efforts are read; what cannot be told is null, never a
+// guess, and plan-freshness and approve-plan say so before the approval (`unreadReviewers`).
+import { accountTool, family } from './accounts.mjs';
 import { harnessTool } from './config.mjs';
+import { fold, tables } from './markdown.mjs';
 import { modelEffort, normalizeEffort } from './plannedeffort.mjs';
 
+// From the lightest class to the heaviest.
 const CLASS_WORDS = { mechanical: /\b(?:mecanic[ao]s?|mechanical)\b/, standard: /\b(?:padrao|standard)\b/, risky: /\b(?:arriscad[ao]s?|risky)\b/ };
+const CLASSES = Object.keys(CLASS_WORDS);
+const OTHERS = 'others';
 const DEFAULT_ROUNDS = { mechanical: 2, standard: 3, risky: 4 };
-const RESERVE = /^\s*(?:reservas?|principal)\s*\d*\s*:\s*/i;
+const EFFORTS = ['low', 'medium', 'high'];
+const HARNESSES = ['claude-code', 'codex', 'antigravity', 'opencode', 'grok'];
+// The names Claude Code takes as they are. A family of any other tool is not a name it can be called by.
+const CLAUDE_NAMES = ['opus', 'sonnet', 'haiku', 'fable'];
+
+const classesIn = (text) => {
+  const folded = fold(text);
+  return [...CLASSES.filter((c) => CLASS_WORDS[c].test(folded)), ...(/\b(?:demais|outr[ao]s|restante)\b/.test(folded) ? [OTHERS] : [])];
+};
 
 // The class named in a text (`arriscada`, `padrão`...) as its config key, or null.
 export function classOf(text) {
   const folded = fold(text ?? '');
-  return Object.keys(CLASS_WORDS).find((k) => CLASS_WORDS[k].test(folded)) ?? null;
+  return CLASSES.find((k) => CLASS_WORDS[k].test(folded)) ?? null;
 }
 
-// The role of a `Papel` cell (or of an `--agent` name), or null when it is not one read here.
-export function roleOf(text) {
-  const role = fold(text).trim().replace(/^baco[:-]/, '').replace(/_/g, '-');
-  if (/^(revisor final|revisao final|final-reviewer)$/.test(role)) return 'final-reviewer';
-  if (/^(revisor (do )?pr|revisao (do )?pr|pr-reviewer)$/.test(role)) return 'pr-reviewer';
-  const last = /\b(?:last|ultim[ao])\b/.test(role);
-  if (/^task-reviewer\b/.test(role) || /^(?:ultima )?revis(?:or|ao)\b.*\btarefas?\b/.test(role) || /^revis(?:or|ao) da ultima (?:rodada|revisao)\b/.test(role)) {
-    return last ? 'task-reviewer-last' : 'task-reviewer';
+// A text without its notes: parentheses (nested ones too), backticks and bold.
+function plain(text) {
+  let out = String(text ?? '').replace(/[`*]/g, '');
+  for (let before = null; before !== out;) {
+    before = out;
+    out = out.replace(/\([^()]*\)/g, ' ');
   }
-  return /^(?:implement|construt|construc)/.test(role) ? 'implementer' : null;
+  return out.trim();
 }
 
-// `codex (2 contas); reserva: claude-code: opus, baixo` as [{ harness, spec }] in order.
-function harnessList(cell, config) {
+// The roles a `Papel` cell (or an `--agent` name) names: `revisor final e do PR` names two.
+export function rolesOf(text) {
+  const all = fold(text).replace(/[`*]/g, '').replace(/_/g, '-').trim();
+  const last = /\b(?:last|ultim[ao])\b/.test(all) && !/\b(?:inclusive|incluindo|tambem)\b/.test(all);
+  const task = last ? 'task-reviewer-last' : 'task-reviewer';
+  const read = (s) => {
+    const agents = [...s.matchAll(/\b(final|pr|task)[- ]reviewer\b/g)].map((m) => (m[1] === 'task' ? task : `${m[1]}-reviewer`));
+    if (agents.length) return agents;
+    if (/^(?:implement|construt|construc)/.test(s)) return ['implementer'];
+    if (!/^(?:ultima )?revis(?:or|ao)\b/.test(s)) return [];
+    return s.split(/[,;/]|\be\b/).flatMap((part) => {
+      if (/\bfinal\b/.test(part)) return ['final-reviewer'];
+      if (/\b(?:pr|pull request)\b/.test(part)) return ['pr-reviewer'];
+      return /\btarefas?\b|\bultima (?:rodada|revisao)\b/.test(part) ? [task] : [];
+    });
+  };
+  const named = read(plain(all));
+  return [...new Set(named.length ? named : read(all))];
+}
+
+export const roleOf = (text) => rolesOf(text)[0] ?? null;
+
+const TASK_IDS = /\b(T|INT|FIX|CI)-(\d+)\b(?:\s*(?:\ba\b|at[ée]|\bto\b|\.{2,3}|[-–—])\s*(?:(T|INT|FIX|CI)-)?(\d+)\b)?/g;
+
+// The task IDs a text names, every one of a range (`T-003 a T-012`).
+export function taskIds(text) {
+  const out = new Set();
+  for (const [, kind, first, endKind, end] of String(text).replace(/[`*]/g, '').matchAll(TASK_IDS)) {
+    out.add(`${kind}-${first}`);
+    if (endKind) out.add(`${endKind}-${end}`);
+    if (end === undefined || (endKind ? endKind !== kind : end.length !== first.length)) continue;
+    for (let n = Number(first) + 1; n <= Math.min(Number(end), Number(first) + 200); n++) out.add(`${kind}-${String(n).padStart(first.length, '0')}`);
+  }
+  return new Set([...out].sort((a, b) => a.split('-')[0] === b.split('-')[0] && Number(a.split('-')[1]) - Number(b.split('-')[1])));
+}
+
+// Who made a model, whatever the tool that runs it, or null when neither says.
+export function makerOf(config, harness, model) {
+  const known = CLAUDE_NAMES.includes(fold(model ?? '')) ? 'claude' : family(model);
+  if (known && known !== 'other') return known;
+  return { codex: 'openai', 'claude-code': 'claude' }[accountTool(harnessTool(config, harness))] ?? null;
+}
+
+// The maker of who builds a task, from its row `Harness e modelo`.
+export function builderMaker(config, cell) {
+  const [, harness, model] = /^\s*([\w.-]+)\s*:\s*([^,;\s]+)/.exec(cell ?? '') ?? [];
+  return harness ? makerOf(config, harness, model) : null;
+}
+
+// Whether the tool of a harness can run a model of this maker, so a misplaced name is never called.
+function canRun(config, harness, model) {
+  const tool = accountTool(harnessTool(config, harness));
+  const maker = makerOf({}, null, model);
+  if (maker === null) return true;
+  if (tool === 'antigravity') return maker !== 'openai' || /oss/i.test(model);
+  return !['codex', 'claude-code'].includes(tool) || maker === makerOf(config, harness, null);
+}
+
+const RESERVE = /^(?:(?:reservas?|principal|depois|sen[aã]o)\b\s*\d*|\d+[.)ºª])\s*:?\s*/i;
+
+// What the cells of one config can name: the harnesses and the models written without a digit.
+function vocabulary(config) {
+  const entries = Object.values(config.harnesses ?? {});
+  const models = [...CLAUDE_NAMES, ...entries.flatMap((h) => Object.values(h?.models ?? {}))].filter((m) => typeof m === 'string' && m);
+  const byName = (list) => new Map(list.map((n) => [fold(n), n]));
+  return { harnesses: byName([...HARNESSES, ...Object.keys(config.harnesses ?? {})]), models: byName(models) };
+}
+
+// `antigravity/carbon@baixo` or `codex` at the start of a text, or null. `part`: the entry covers only
+// one part of the work (`antigravity no back-end`), which no single call can stand for.
+function entryOf(text, vocab) {
+  const m = /^([\w.-]+)(?:\/([\w.-]+))?(?:@(\p{L}+))?(?![\w/@])(.*)$/u.exec(text.trim().replace(/^claude code\b/i, 'claude-code'));
+  const harness = m && vocab.harnesses.get(fold(m[1]));
+  const rest = m && fold(m[4]).trim();
+  if (!harness || /^(?:fora|sai|saiu|nao|sem|exceto)\b/.test(rest)) return null;
+  return { harness, pin: m[2] ?? null, effort: normalizeEffort(m[3]), part: /^(?:n[ao]s?|para|so|apenas)\b/.test(rest), rest: m[4].trim() };
+}
+
+const LABEL = /^([^:]+?)\s*:(\s*)(.+)$/;
+
+// The entries of a `Harness` cell in order, each with the text after its colon (`claude-code: opus, alto`).
+function harnessEntries(cell, vocab) {
   const out = [];
-  for (const raw of cell.split(';')) {
-    const text = raw.replace(RESERVE, '').trim();
-    const names = text.split(',').map((s) => s.trim());
-    if (names.length > 1 && names.every((n) => Object.hasOwn(config.harnesses ?? {}, n))) {
-      out.push(...names.map((harness) => ({ harness, spec: null })));
-      continue;
+  for (const piece of plain(cell).split(';')) {
+    let text = piece.trim().replace(RESERVE, '');
+    let part = false;
+    let entry = null;
+    for (let m; !entry && (m = LABEL.exec(text));) {
+      entry = entryOf(m[1], vocab);
+      if (entry) out.push({ ...entry, spec: m[3] });
+      part ||= /^parte\b|\b(?:back|front)-?end\b/.test(fold(m[1]));
+      text = m[3].replace(RESERVE, '');
     }
-    const m = /^([a-z0-9][a-z0-9._-]*)(?:\/([^\s@:,;]+))?(?:@(\p{L}+))?(.*)$/iu.exec(text);
-    if (!m) continue;
-    const listed = /^\s*(?:\([^)]*\))?\s*:\s*(.+)$/.exec(m[4])?.[1];
-    out.push({ harness: m[1], spec: listed ?? ([m[2], m[3]].filter(Boolean).join(', ') || null) });
+    if (entry) continue;
+    for (const name of text.split(/,|\s(?:e|ou|\/)\s/)) {
+      const found = entryOf(name.trim().replace(RESERVE, ''), vocab);
+      if (found) out.push({ ...found, part: part || found.part, spec: null });
+    }
   }
   return out;
 }
 
-// { harness, model, effort } of one entry; model or effort is null when the plan and the harness level
-// give none, and the entry then cannot be run. Never invented here.
-function resolveEntry(harness, spec, { config, level, effortCell }) {
-  const tool = harnessTool(config, harness);
-  const words = String(spec ?? '').trim().replace(/[/@](alto|m[eé]dio|baixo|high|medium|low)$/i, ', $1').split(/[,\s()]+/).filter(Boolean);
-  const [name] = words;
-  const model = name && !normalizeEffort(name) ? name : config.harnesses?.[harness]?.models?.[level] ?? null;
-  const effort = words.map(normalizeEffort).find(Boolean) ?? normalizeEffort(effortCell) ?? (tool === 'antigravity' ? modelEffort(model) : null);
-  return { harness, model, effort: ['low', 'medium', 'high'].includes(effort) ? effort : null };
+const JOINER = /^(?:e|ou|n[ao]s?|em|para|[ao]s?|com|de|d[ao]s?|esforco|tarefas?)$/;
+const looksLikeModel = (word) => /^[a-z][\w.:/+-]*$/i.test(word) && /\d/.test(word) && !/^[A-Z]{1,6}-\d+$/.test(word);
+
+// The words of a text. `opus/sonnet` is two names; `openrouter/qwen3` is one.
+const wordsOf = (text, vocab) => text.split(/\s+/).flatMap((w) => {
+  const pieces = w.split('/').filter(Boolean);
+  const each = (p) => vocab.models.has(fold(p)) || normalizeEffort(p.replace(/^-/, '')) || looksLikeModel(p);
+  return pieces.length === 1 || pieces.every(each) ? pieces : [w];
+}).map((w) => w.replace(/^[-@"'“]+|[.:"'”]+$/g, '')).filter(Boolean);
+
+// The models of a text in order: [{ model, effort, classes }]. An effort goes to the names before it that
+// have none, and a second one repeats the last name; a class goes to the name it follows, or to the next.
+function choicesOf(text, vocab) {
+  const out = [];
+  let waiting = null;
+  const add = (model, effort) => { out.push({ model, effort, classes: waiting }); waiting = null; };
+  for (const part of text.split(',')) {
+    const words = wordsOf(part, vocab);
+    const alone = words.filter((w) => !normalizeEffort(w) && !classesIn(w).length && !JOINER.test(fold(w))).length === 1;
+    let joins = false;
+    for (const word of words) {
+      const effort = normalizeEffort(word);
+      const classes = classesIn(word);
+      const last = out.at(-1);
+      const model = vocab.models.get(fold(word)) ?? (looksLikeModel(word) || (alone && /\w-\w/.test(word) && !effort && !/^(?:back|front)-end$/i.test(word)) ? word : null);
+      if (model) add(model, modelEffort(model));
+      else if (effort) {
+        const bare = out.filter((c) => !c.effort);
+        if (bare.length) bare.forEach((c) => { c.effort = effort; });
+        else if (!last) add(null, effort);
+        else if (last.effort !== effort) add(modelEffort(last.model) ? last.model.replace(/-[a-z]+$/i, `-${effort}`) : last.model, effort);
+      } else if (classes.length) {
+        if (last && (!last.classes || joins)) last.classes = [...(last.classes ?? []), ...classes];
+        else waiting = [...(waiting ?? []), ...classes];
+      }
+      joins = classes.length > 0 || (joins && JOINER.test(fold(word)));
+    }
+  }
+  if (waiting && out.length) out.at(-1).classes = [...(out.at(-1).classes ?? []), ...waiting];
+  return out;
 }
 
-// Every row of the plan's agents tables: { role, text, max, options }, options in the order of the plan.
+// One `;` piece of a `Modelo e esforço` cell, with what its labels say (`reserva`, a harness, tasks, a class).
+function segmentOf(piece, vocab) {
+  const out = { reserve: false, harness: null, choices: [] };
+  let tasks = null;
+  let classes = null;
+  const strip = (s) => {
+    if (!RESERVE.test(s)) return s;
+    out.reserve = true;
+    return s.replace(RESERVE, '');
+  };
+  let text = piece.trim();
+  for (let m; (m = LABEL.exec(text)); text = m[3]) {
+    const label = strip(m[1]);
+    const entry = entryOf(label, vocab);
+    const ids = taskIds(label);
+    if (entry) out.harness = entry.harness;
+    else if (ids.size) tasks = ids;
+    else if (choicesOf(label, vocab).some((c) => c.model)) break; // a note after the model, not a label
+    else if (classesIn(label).length) classes = classesIn(label);
+    else if (!m[2] && !out.reserve) break; // the colon belongs to a model name
+  }
+  text = strip(text);
+  const entry = entryOf(text, vocab);
+  if (entry) { out.harness = entry.harness; text = entry.rest; }
+  out.choices = choicesOf(text, vocab).map((c) => ({ ...c, tasks, classes: c.classes ?? classes }));
+  return out;
+}
+
+// The choices of a `Modelo e esforço` cell, one group per entry of the `Harness` cell: a list by class or
+// by task is one group, and a list by commas has one name per entry.
+function modelGroups(cell, entries, vocab) {
+  const keys = (choices) => choices.flatMap((c) => [...(c.tasks ?? []), ...(c.classes ?? [])]);
+  const groups = [];
+  for (const { reserve, harness, choices } of plain(cell).split(';').map((s) => segmentOf(s, vocab))) {
+    if (!choices.length) continue;
+    const last = groups.at(-1);
+    const [own, before] = [keys(choices), last ? keys(last.choices) : []];
+    if (own.length && before.length && !reserve && harness === last.harness && !own.some((k) => before.includes(k))) last.choices.push(...choices);
+    else groups.push({ harness, choices });
+  }
+  const all = groups.flatMap((g) => g.choices);
+  const listed = groups.length < entries.length && all.length === entries.length && !keys(all).length && groups.every((g) => !g.harness);
+  return listed ? all.map((c) => ({ harness: null, choices: [c] })) : groups;
+}
+
+// Whether a model is of the family `name`: `gpt-9-astra` carries `astra`.
+export const carries = (model, name) => fold(model) === fold(name) || fold(model).split(/[-/]/).includes(fold(name));
+
+// Each entry with the choices written for it: by its own colon, by the harness, by the pinned family,
+// then in order. A group left over (a reserve only the model cell names) stays with the harness that runs it.
+function assign(entries, groups, config, vocab) {
+  const free = new Set(groups);
+  const take = (entry, harness) => {
+    const mine = (c) => c.model === null || canRun(config, entry.harness, c.model);
+    const group = [...free].find((g) => g.harness === harness && g.choices.some((c) => mine(c) && (!entry.pin || (c.model && carries(c.model, entry.pin)))));
+    if (!group) return null;
+    free.delete(group);
+    return group.choices.filter(mine);
+  };
+  const own = entries.map((e) => {
+    const listed = e.spec ? choicesOf(e.spec, vocab) : [];
+    return { entry: e, choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [] };
+  });
+  const spare = [...free].flatMap((g) => g.choices.map((c) => ({ entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && c.model && canRun(config, e.harness, c.model)), choices: [c] })));
+  return { own, spare: spare.filter((s) => s.entry) };
+}
+
+// The choice for one task: the one that names it, then the one of its class, then the nearest heavier class.
+function choiceFor(choices, { ids = [], cls = null }) {
+  const named = choices.filter((c) => c.tasks && ids.some((id) => c.tasks.has(id)));
+  const open = choices.filter((c) => !c.tasks);
+  const list = [named, open, choices].find((l) => l.length) ?? [];
+  if (cls === null || !list.some((c) => c.classes)) return list[0] ?? null;
+  const of = (k) => list.find((c) => c.classes?.includes(k));
+  const at = CLASSES.indexOf(cls);
+  return of(cls) ?? of(OTHERS) ?? list.find((c) => !c.classes) ?? [...CLASSES.slice(at + 1), ...CLASSES.slice(0, at).reverse()].map(of).find(Boolean) ?? list[0];
+}
+
+// The exact name a tool takes for `name`. A family (`astra`) is only worth the exact name the plan uses for
+// it, with the planned effort when the name carries one; null when the plan uses none.
+function exactName(name, { config, harness, effort, used }) {
+  if (!name || !/^\p{L}+$/u.test(name)) return name ?? null;
+  const tool = harnessTool(config, harness);
+  if (accountTool(tool) === 'claude-code' && CLAUDE_NAMES.includes(fold(name))) return name;
+  return used.find((m) => fold(m) !== fold(name) && carries(m, name) && canRun(config, harness, m)
+    && (accountTool(tool) !== 'antigravity' || !effort || [null, effort].includes(modelEffort(m)))) ?? null;
+}
+
+const usedModels = (rows) => [...new Set(rows.flatMap((r) => r.models))];
+
+// Every row of the plan's agents tables, once per role it names: { role, title, text, ids, max, models,
+// options, all, optionsFor }. `options` follow the order of the plan, and `optionsFor({ ids, cls })` picks
+// those of one task; `all` also has the alternatives of each entry.
 export function agentRows(plan, config) {
   const rows = [];
+  const vocab = vocabulary(config);
   for (const table of tables(plan)) {
     const columns = table.headers.map((h) => fold(h).trim());
-    const at = (name) => columns.indexOf(name);
-    if (at('papel') < 0 || at('harness') < 0) continue;
-    const maxColumn = columns.findIndex((c) => c.startsWith('maximo de'));
+    const at = (...names) => columns.findIndex((c) => names.some((n) => c.startsWith(n)));
+    const [role, harness] = [at('papel'), at('harness', 'ferramenta')];
+    if (role < 0 || harness < 0 || at('modelo') < 0) continue;
     for (const { cells } of table.rows) {
-      const cell = (name) => cells[at(name)] ?? '';
-      const harnesses = harnessList(cell('harness'), config);
-      const names = new Set(harnesses.map((h) => h.harness));
-      const keyed = new Map();
-      const positional = [];
-      for (const raw of (cell('modelo e esforco') || cell('modelo')).split(';')) {
-        const text = raw.replace(RESERVE, '').trim();
-        const m = /^([\w.-]+)\s*(?:\([^)]*\))?\s*:\s*(.+)$/.exec(text);
-        if (m && names.has(m[1])) keyed.set(m[1], [...(keyed.get(m[1]) ?? []), m[2]]);
-        else positional.push(m && !names.has(m[1]) && harnesses.length < 2 ? m[2] : text);
-      }
-      const context = { config, level: fold(cell('nivel')).trim(), effortCell: cell('esforco') };
-      rows.push({
-        role: roleOf(cell('papel')), text: fold(`${cell('papel')} | ${cell('o que faz')}`), title: fold(cell('papel')),
-        max: maxColumn < 0 ? '' : cells[maxColumn] ?? '',
-        options: harnesses.map(({ harness, spec }, i) => resolveEntry(harness, spec ?? keyed.get(harness)?.shift() ?? positional[i], context)),
-      });
+      const cell = (...names) => cells[at(...names)] ?? '';
+      const entries = harnessEntries(cells[harness] ?? '', vocab);
+      const { own, spare } = assign(entries, modelGroups(cell('modelo'), entries, vocab), config, vocab);
+      const level = /\b(?:forte|medio|leve)\b/.exec(fold(cell('nivel')))?.[0];
+      const resolve = (entry, choice) => {
+        const asked = choice?.effort ?? entry.effort ?? normalizeEffort(cell('esforco'));
+        const name = choice?.model ?? entry.pin ?? config.harnesses?.[entry.harness]?.models?.[level] ?? null;
+        const model = exactName(name, { config, harness: entry.harness, effort: asked, used: usedModels(rows) });
+        const effort = (accountTool(harnessTool(config, entry.harness)) === 'antigravity' ? modelEffort(model) : null) ?? asked;
+        return { harness: entry.harness, model, effort: EFFORTS.includes(effort) ? effort : null, ...(entry.part ? { part: true } : {}) };
+      };
+      const text = `${cells[role] ?? ''} | ${cell('o que faz')}`;
+      const row = {
+        title: fold(cells[role] ?? ''), text: fold(text), ids: taskIds(text), max: cell('maximo de'),
+        models: [...own, ...spare].flatMap((o) => o.choices).map((c) => c.model).filter((m) => m && !/^\p{L}+$/u.test(m)),
+        optionsFor: (task) => own.map(({ entry, choices }) => resolve(entry, choiceFor(choices, task))),
+        get options() { return this.optionsFor({}); },
+        get all() { return [...own, ...spare].flatMap(({ entry, choices }) => (choices.length ? choices : [null]).map((c) => resolve(entry, c))); },
+      };
+      const roles = rolesOf(cells[role] ?? '');
+      for (const name of roles.length ? roles : [null]) rows.push(Object.defineProperties({ role: name }, Object.getOwnPropertyDescriptors(row)));
     }
   }
   return rows;
 }
 
-export const runnable = (option) => Boolean(option?.model && option?.effort);
+export const runnable = (option) => Boolean(option?.model && option?.effort && !option.part);
 
-// The task reviewer's row for one task: a row that names the task, then one for its class, then one
-// that names no class. `last`: the review is the last one the task may have, which has its own row in
-// some plans. null when the plan has none for it.
-export function taskReviewerRow(rows, { ids, cls, last }) {
-  const pick = (role) => {
-    const own = rows.filter((r) => r.role === role && r.options.length);
-    return own.find((r) => ids.some((id) => new RegExp(`\\b${id.toLowerCase()}\\b`).test(r.text)))
-      ?? own.find((r) => CLASS_WORDS[cls].test(r.title))
-      ?? own.find((r) => classOf(r.title) === null && !/\b(?:t|int|fix|ci)-\d+\b/.test(r.title)) ?? null;
+// The options of the reviewer of one task, in the order of the plan: from the row that names the task, then
+// the one of its class, then the general one. A task no row covers (`INT`, `FIX`) goes to the first reviewer
+// of another maker than the builder's (`builder` is the task's `Harness e modelo`), then to the first row.
+// `last`: the last review the task may have, which has its own row in some plans.
+export function reviewerFor(rows, config, { ids, cls, last = false, builder = null }) {
+  const covering = (role) => {
+    const own = rows.filter((r) => r.role === role);
+    return own.find((r) => ids.some((id) => r.ids.has(id))) ?? own.find((r) => CLASS_WORDS[cls].test(r.title))
+      ?? own.find((r) => classOf(r.title) === null && !r.ids.size);
   };
-  return (last ? pick('task-reviewer-last') : null) ?? pick('task-reviewer');
+  const others = rows.filter((r) => r.role === 'task-reviewer');
+  const maker = builderMaker(config, builder);
+  const independent = (r) => maker !== null && runnable(r.options[0]) && makerOf(config, r.options[0].harness, r.options[0].model) !== maker;
+  const row = (last ? covering('task-reviewer-last') : null) ?? covering('task-reviewer') ?? others.find(independent) ?? others[0];
+  return row?.optionsFor({ ids, cls }) ?? [];
 }
 
-// The number a `Máximo de revisões` cell gives to a class: `padrão 3, arriscada 4`, or a lone number.
+// The options of a review of the whole delivery (`final-reviewer`, `pr-reviewer`), from its only row. Two
+// rows split the review by part, which no single call can stand for.
+export function wholeReviewer(rows, role) {
+  const own = rows.filter((r) => r.role === role);
+  return own.length === 1 ? own[0].options : [];
+}
+
+// The model of a level (`forte`, `medio`) on the harness of a planned option, at the planned effort. Only a
+// model the plan or the config names exactly; the planned one when there is none.
+export function modelAt(rows, config, { harness, model, effort }, level) {
+  const name = config.harnesses?.[harness]?.models?.[level];
+  return exactName(name, { config, harness, effort, used: [model, ...usedModels(rows)].filter(Boolean) }) ?? model;
+}
+
+// The number a `Máximo de revisões` cell gives to a class (`padrão 3, arriscada 4`, `3 nas arriscadas, 2 nas
+// mecânicas`), or its lone number.
 function maxIn(cell, cls) {
-  const text = fold(cell);
-  const named = new RegExp(`${CLASS_WORDS[cls].source}\\D{0,12}?(\\d+)`).exec(text)?.[1];
-  if (named) return Number(named);
-  const numbers = text.match(/\d+/g) ?? [];
-  return numbers.length === 1 && (classOf(text) === null || CLASS_WORDS[cls].test(text)) ? Number(numbers[0]) : null;
+  const isNumber = (w) => /^\d/.test(w);
+  const text = fold(cell).replace(/\b(?:t|int|fix|ci)-\d+/g, ' ');
+  if (classOf(text) === null) {
+    const numbers = plain(text).match(/\d+/g) ?? [];
+    return numbers.length === 1 ? Number(numbers[0]) : null;
+  }
+  const words = text.match(/\d+|\b(?:mecanic[ao]s?|mechanical|padrao|standard|arriscad[ao]s?|risky)\b/g);
+  const i = words.findIndex((w) => CLASS_WORDS[cls].test(w));
+  if (i < 0) return null;
+  const number = (isNumber(words[0]) ? words.slice(0, i).reverse() : words.slice(i)).find(isNumber);
+  return number === undefined ? null : Number(number);
 }
 
 // The maximum of reviews of a class: the plan's implementer row of that class, its general row, the
 // reviewer's row, then `review.task_rounds` of the config.
 export function maxReviews(rows, config, cls) {
   const builders = rows.filter((r) => r.role === 'implementer');
-  const ordered = [...builders.filter((r) => CLASS_WORDS[cls].test(r.text)),...builders.filter((r) => classOf(r.text) === null),
+  const ordered = [...builders.filter((r) => CLASS_WORDS[cls].test(r.text)), ...builders.filter((r) => classOf(r.text) === null),
     ...rows.filter((r) => r.role === 'task-reviewer')];
   for (const r of ordered) {
     const n = maxIn(r.max, cls);
@@ -129,6 +380,33 @@ export function maxReviews(rows, config, cls) {
 export function plannedReviewer(plan, config, agent, { names, model, effort }) {
   const role = roleOf(agent);
   const options = agentRows(plan, config).filter((r) => r.role === role || (role === 'task-reviewer' && r.role === 'task-reviewer-last'))
-    .flatMap((r) => r.options).filter((o) => names.includes(o.harness) && o.effort);
+    .flatMap((r) => r.all).filter((o) => names.includes(o.harness) && o.effort).map(({ part, ...o }) => o);
   return options.find((o) => o.effort === effort && o.model === model) ?? options.find((o) => o.effort === effort) ?? options[0] ?? null;
+}
+
+// What a plan would leave without a ready call: the tasks and the reviewer roles whose first choice the
+// engine cannot read, and the reserves it would skip. `tasks` come from the plan ({ id, classe, harness }).
+export function unreadReviewers(plan, config, tasks) {
+  const rows = agentRows(plan, config);
+  const reserves = new Set();
+  const unread = (options) => {
+    if (!runnable(options[0])) return true;
+    for (const o of options) if (!runnable(o)) reserves.add(o.harness);
+    return false;
+  };
+  const reviewer = ({ id, classe, harness }) => reviewerFor(rows, config, { ids: [id], cls: classOf(classe) ?? 'standard', builder: harness });
+  return {
+    tasks: tasks.filter((task) => unread(reviewer(task))).map(({ id }) => id),
+    roles: ['final-reviewer', 'pr-reviewer'].filter((role) => rows.some((r) => r.role === role) && unread(wholeReviewer(rows, role))),
+    reserves: [...reserves],
+  };
+}
+
+const UNREAD = { tasks: 'plan.unread_tasks', roles: 'plan.unread_roles', reserves: 'plan.unread_reserves' };
+
+// The same as warnings of plan-freshness and approve-plan: { agents, messages }, `agents` null when all is read.
+export function agentWarnings(plan, config, tasks) {
+  const agents = unreadReviewers(plan, config, tasks);
+  const messages = Object.keys(UNREAD).filter((k) => agents[k].length).map((k) => ({ key: UNREAD[k], params: { names: agents[k].join(', ') } }));
+  return { agents: messages.length ? agents : null, messages };
 }

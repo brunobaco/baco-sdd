@@ -1,0 +1,174 @@
+// The agents table of a plan, in the forms planners really write it: who reviews each task, with which
+// model and effort, and what the engine says when it cannot tell.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { agentRows, maxReviews, modelAt, plannedReviewer, reviewerFor, rolesOf, taskIds, unreadReviewers } from '../skills/baco-sdd/scripts/lib/planagents.mjs';
+
+const config = {
+  harnesses: {
+    codex: { models: { forte: 'astra', medio: 'sol', leve: 'luna' } },
+    'claude-code': { models: { forte: 'opus', medio: 'sonnet', leve: 'haiku' } },
+    antigravity: { models: { forte: 'neon', medio: 'neon', leve: 'hydrogen' } },
+    'antigravity-claude': { tool: 'antigravity', models: { forte: 'opus', medio: 'sonnet' } },
+  },
+};
+const HEAD = '| Papel | O que faz | Nível | Harness | Modelo e esforço | Máximo de revisões |\n|---|---|---|---|---|---|\n';
+const plan = (...rows) => `# Plano | ENT-001 loja\n\n## Agentes desta entrega\n\n${HEAD}${rows.map((r) => `| ${r.join(' | ')} |\n`).join('')}\n## Faixas\n`;
+const row = (harness, models, { role = 'revisor de tarefa', what = 'revisa cada tarefa', level = 'medio', max = '3' } = {}) => [role, what, level, harness, models, max];
+const shown = (options) => options.map((o) => `${o.harness} ${o.model} ${o.effort}`);
+const review = (text, { id = 'T-001', cls = 'standard', last = false, builder } = {}) => shown(reviewerFor(agentRows(text, config), config, { ids: [id], cls, last, builder }));
+
+test('roles: the name of the role is found in any of the ways a plan writes it', () => {
+  const cases = {
+    'revisor de tarefa': ['task-reviewer'],
+    'revisor de tarefa do back-end (T-001 a T-006)': ['task-reviewer'],
+    'Revisor de tarefa, telas (`task_reviewer`)': ['task-reviewer'],
+    'revisor de tarefa do que o Claude construiu (`T-001`, `T-002`)': ['task-reviewer'],
+    'revisão por tarefa': ['task-reviewer'],
+    'task_reviewer, inclusive última': ['task-reviewer'],
+    task_reviewer_last: ['task-reviewer-last'],
+    'revisor da última revisão da tarefa': ['task-reviewer-last'],
+    'revisor final (`final_reviewer`)': ['final-reviewer'],
+    'revisor final (todas as tarefas)': ['final-reviewer'],
+    'revisor final e do PR': ['final-reviewer', 'pr-reviewer'],
+    'Revisor do PR (dividido por parte)': ['pr-reviewer'],
+    '`pr_reviewer`': ['pr-reviewer'],
+    'baco:pr-reviewer': ['pr-reviewer'],
+    'implementador back-end, arriscada (`backend`)': ['implementer'],
+    'implementer-risky': ['implementer'],
+    'triagem do CI e validador do aceite': [],
+    simplificador: [],
+  };
+  for (const [text, roles] of Object.entries(cases)) assert.deepEqual(rolesOf(text), roles, text);
+});
+
+test('task IDs: a range names every task in it', () => {
+  const ids = (text) => [...taskIds(text)];
+  assert.deepEqual(ids('`T-001`, `T-003` a `T-005` e INT-02'), ['T-001', 'T-003', 'T-004', 'T-005', 'INT-02']);
+  assert.deepEqual(ids('T-001–T-003'), ['T-001', 'T-002', 'T-003']);
+  assert.deepEqual(ids('T-001 a 3 pessoas'), ['T-001']);
+});
+
+test('one row: reserves by comma or semicolon, account notes and pinned reserves', () => {
+  const full = ['codex gpt-9-astra high', 'antigravity gemini-8-neon-high high', 'antigravity gemini-8-carbon-low low'];
+  assert.deepEqual(review(plan(row('`codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo`', '`gpt-9-astra`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low`'))), full);
+  assert.deepEqual(review(plan(row('codex; reserva: antigravity; reserva: antigravity/carbon@baixo', 'gpt-9-astra, high; reserva: gemini-8-neon-high; gemini-8-carbon-low'))), full);
+  assert.deepEqual(review(plan(row('`codex` (1 conta); reservas: `antigravity` Gemini (5 contas*), `antigravity/carbon@baixo` (5 contas, menos independente)',
+    '`codex`: `gpt-9-astra`, `high`; reservas: `antigravity`: `gemini-8-neon-high`; `antigravity`: `gemini-8-carbon-low`'))), full);
+  assert.deepEqual(review(plan(row('codex (6), antigravity (5), antigravity (5), com filtro abaixo', 'gpt-9-astra high, gemini-8-neon-high, gemini-8-carbon-low'))), full);
+  // The list whole in the Harness column, as references/planning.md shows it.
+  assert.deepEqual(review(plan(row('`antigravity (4 contas): gemini-8-neon-high; reserva: claude-code: opus, baixo`', 'conforme a lista'))),
+    ['antigravity gemini-8-neon-high high', 'claude-code opus low']);
+  assert.deepEqual(review(plan(row('`claude-code` (subagente do condutor)', '`sonnet` (`claude-sonnet-9-1`), alto'))), ['claude-code sonnet high']);
+  assert.deepEqual(review(plan(row('claude-code', 'opus/sonnet, medio'))), ['claude-code opus medium']);
+});
+
+test('what a note says is never read as a harness or a model', () => {
+  assert.deepEqual(review(plan(row('antigravity (claude-code sai da lista: mesma família; codex fora desde ontem, por decisão)', 'gemini-8-neon-high'))), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(review(plan(row('claude-code; codex fora desde ontem', 'opus, alto'))), ['claude-code opus high']);
+  assert.deepEqual(review(plan(row('`codex`, que não construiu nada; reserva se `codex` esgotar: dividida por parte, back-end com `antigravity`', '`gpt-9-astra`, alto'))), ['codex gpt-9-astra high']);
+  // Nothing readable: no model at all, never a word of the sentence.
+  for (const models of ['conforme a lista', 'o do papel', '-', '']) {
+    assert.deepEqual(review(plan(row('opencode', models))), ['opencode null null'], models);
+  }
+});
+
+test('rows by task, by class and by part choose the reviewer of each task', () => {
+  const parts = plan(
+    row('codex', 'gpt-9-sol, alto', { role: 'revisor de tarefa do que o Claude construiu (`T-001` a `T-004`)' }),
+    row('claude-code; reserva: claude-code/fable@baixo', '`T-005`: sonnet, high; `T-006` e `T-007`: opus, high; reserva: fable, low', { role: 'revisor de tarefa', what: 'revisa `T-005` a `T-007`' }),
+  );
+  assert.deepEqual(review(parts, { id: 'T-003' }), ['codex gpt-9-sol high']);
+  assert.deepEqual(review(parts, { id: 'T-005' }), ['claude-code sonnet high', 'claude-code fable low']);
+  assert.deepEqual(review(parts, { id: 'T-007' }), ['claude-code opus high', 'claude-code fable low']);
+  const classes = plan(row('antigravity; reserva: codex', 'gemini-8-neon-high nas arriscadas, gemini-8-neon-medium na padrão, gemini-8-hydrogen-low na mecânica; reserva: gpt-9-sol, high nas arriscadas e medium nas demais'));
+  assert.deepEqual(review(classes, { cls: 'risky' }), ['antigravity gemini-8-neon-high high', 'codex gpt-9-sol high']);
+  assert.equal(review(classes, { cls: 'standard' })[0], 'antigravity gemini-8-neon-medium medium');
+  assert.equal(review(classes, { cls: 'mechanical' })[0], 'antigravity gemini-8-hydrogen-low low');
+  const own = plan(row('claude-code', 'opus, high nas arriscadas; sonnet, medium nas padrão'));
+  assert.deepEqual([review(own, { cls: 'risky' }), review(own, { cls: 'standard' })], [['claude-code opus high'], ['claude-code sonnet medium']]);
+  // The first of two alternatives; the other is still a planned one.
+  const two = plan(row('codex', '`gpt-9-astra`, high (1ª revisão) / `gpt-9-sol`, medium (conferência)'));
+  assert.deepEqual(review(two), ['codex gpt-9-astra high']);
+  assert.deepEqual(plannedReviewer(two, config, 'task-reviewer', { names: ['codex'], model: 'gpt-9-sol', effort: 'medium' }), { harness: 'codex', model: 'gpt-9-sol', effort: 'medium' });
+});
+
+test('a task no row names goes to a reviewer of another maker, then to the first row', () => {
+  const parts = plan(
+    row('antigravity', 'gemini-8-neon-high', { role: 'revisor de tarefa do back-end (T-001 a T-004)' }),
+    row('claude-code', 'sonnet, high', { role: 'revisor de tarefa do front-end (T-005, FIX e INT de tela)' }),
+  );
+  assert.deepEqual(review(parts, { id: 'INT-01', builder: 'antigravity: gemini-8-neon-high' }), ['claude-code sonnet high']);
+  assert.deepEqual(review(parts, { id: 'INT-01', builder: 'claude-code: opus, alto' }), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(review(parts, { id: 'INT-01' }), ['antigravity gemini-8-neon-high high']);
+  // The row of a task is the plan's word, even with the builder's own maker.
+  assert.deepEqual(review(parts, { id: 'T-005', builder: 'claude-code: opus, alto' }), ['claude-code sonnet high']);
+  assert.deepEqual(review(plan()), []);
+});
+
+test('the last review has its own row only when the plan gives it one', () => {
+  const usual = row('codex', 'gpt-9-sol, alto');
+  const last = row('antigravity', 'gemini-8-neon-high', { role: 'revisor da última revisão da tarefa' });
+  assert.deepEqual([review(plan(usual, last)), review(plan(usual, last), { last: true })], [['codex gpt-9-sol high'], ['antigravity gemini-8-neon-high high']]);
+  const both = plan(row('codex', 'gpt-9-sol, alto', { role: 'task_reviewer, inclusive última' }));
+  assert.deepEqual([review(both), review(both, { last: true })], [['codex gpt-9-sol high'], ['codex gpt-9-sol high']]);
+});
+
+test('a level or a pinned family becomes the exact model the plan uses, never the name of the family', () => {
+  const pr = row('codex', 'gpt-9-astra, alto', { role: 'revisor do PR', level: 'forte' });
+  assert.deepEqual(review(plan(row('codex', 'alto', { level: 'forte' }), pr)), ['codex gpt-9-astra high']);
+  assert.deepEqual(review(plan(row('codex', 'alto', { level: 'medio' }), pr)), ['codex null high'], 'no model of that family in the plan');
+  assert.deepEqual(review(plan(row('antigravity/carbon@baixo', '-'), row('antigravity', 'gemini-8-carbon-low', { role: 'redator' }), row('antigravity', 'gemini-8-neon-high', { role: 'planner' }))), ['antigravity gemini-8-carbon-low low']);
+  // A config with exact names keeps them.
+  const exact = { harnesses: { codex: { models: { forte: 'modelo-b' } } } };
+  assert.deepEqual(shown(agentRows(plan(row('codex', 'alto', { level: 'forte' })), exact)[0].options), ['codex modelo-b high']);
+});
+
+test('modelAt: the model of a level is one the plan uses at the planned effort, else the planned one', () => {
+  const rows = agentRows(plan(row('codex; reserva: antigravity', 'gpt-9-sol, alto; gemini-8-neon-high'),
+    row('codex', 'gpt-9-astra, medio', { role: 'revisor do PR', level: 'forte' }), row('antigravity', 'gemini-8-hydrogen-low', { role: 'redator' })), config);
+  const [codex, antigravity] = rows[0].options;
+  assert.equal(modelAt(rows, config, codex, 'forte'), 'gpt-9-astra');
+  assert.equal(modelAt(rows, config, codex, 'leve'), 'gpt-9-sol', 'no model of that family in the plan');
+  assert.equal(modelAt(rows, config, antigravity, 'forte'), 'gemini-8-neon-high');
+  assert.equal(modelAt(rows, config, antigravity, 'leve'), 'gemini-8-neon-high', 'the effort is in the name');
+  assert.equal(modelAt(rows, config, { harness: 'claude-code', model: 'sonnet', effort: 'high' }, 'forte'), 'opus');
+});
+
+test('the maximum of reviews comes from the row of the builder, then of the reviewer', () => {
+  const rows = agentRows(plan(row('codex', 'gpt-9-sol, alto', { max: '3 nas arriscadas, 2 nas mecânicas' })), config);
+  assert.deepEqual([maxReviews(rows, config, 'risky'), maxReviews(rows, config, 'mechanical'), maxReviews(rows, config, 'standard')], [3, 2, 3]);
+  const built = agentRows(plan(row('claude-code', 'opus, alto', { role: 'implementador, arriscada', what: '`T-001`', max: '5 (`review.task_rounds.risky`)' }), row('codex', 'gpt-9-sol, alto', { max: 'o da tarefa' })), config);
+  assert.equal(maxReviews(built, config, 'risky'), 5);
+});
+
+test('unreadReviewers: names the tasks, the reviews and the reserves no command could run', () => {
+  const tasks = [{ id: 'T-001', classe: 'padrão' }, { id: 'T-002', classe: 'arriscada' }];
+  const unread = (...rows) => unreadReviewers(plan(...rows), config, tasks);
+  const good = row('codex; reserva: antigravity', 'gpt-9-sol, alto; gemini-8-neon-high');
+  assert.deepEqual(unread(good), { tasks: [], roles: [], reserves: [] });
+  assert.deepEqual(unread(row('codex; reserva: antigravity', 'gpt-9-sol, alto')), { tasks: [], roles: [], reserves: ['antigravity'] });
+  assert.deepEqual(unread(row('conforme a conta livre', 'o melhor modelo')), { tasks: ['T-001', 'T-002'], roles: [], reserves: [] });
+  assert.deepEqual(unread(row('codex', 'sem modelo', { role: 'revisor de tarefa (T-001)' }), row('claude-code', 'opus, alto', { role: 'revisor de tarefa (T-002)' })), { tasks: ['T-001'], roles: [], reserves: [] });
+  assert.deepEqual(unread(), { tasks: ['T-001', 'T-002'], roles: [], reserves: [] });
+  // A name of the wrong tool is never called.
+  assert.deepEqual(unread(row('codex; reserva: claude-code', 'opus, alto; gpt-9-sol, alto')).tasks, []);
+  assert.deepEqual(unread(row('codex', 'opus, alto')).tasks, ['T-001', 'T-002']);
+  // One review split by part needs one call per part, which the table alone does not give.
+  const split = (role) => row('antigravity no back-end; claude-code no front-end; reservas antigravity/carbon@baixo e claude-code/fable@baixo', 'gemini-8-neon-high no back-end; opus, high no front-end; reservas: gemini-8-carbon-low e fable, low', { role });
+  assert.deepEqual(unread(good, split('revisor final'), split('revisor do PR (dividido por parte)')), { tasks: [], roles: ['final-reviewer', 'pr-reviewer'], reserves: [] });
+  assert.deepEqual(unread(good, row('parte back-end/contrato: `antigravity` (5 contas); parte front-end: `codex` (1 conta)', 'back-end: `antigravity`: `gemini-8-neon-high`; front-end: `codex`: `gpt-9-astra`, `high`', { role: 'revisor final e do PR' })).roles, ['final-reviewer', 'pr-reviewer']);
+  const half = (part, harness, models) => row(harness, models, { role: `revisor do PR, ${part}` });
+  assert.deepEqual(unread(good, half('back-end', 'antigravity', 'gemini-8-neon-high'), half('front-end', 'claude-code', 'opus, alto')).roles, ['pr-reviewer']);
+  assert.deepEqual(unread(good, row('codex (6 contas), a única família que não constrói; reserva: dividida por parte, back-end com antigravity Gemini e front-end com claude-code; depois antigravity/carbon (back-end) e claude-code/fable (front-end)',
+    '`gpt-9-astra`, high; `gemini-8-neon-high` e `opus`, alto; `gemini-8-carbon-low`; `fable`, baixo', { role: 'revisor final (`final_reviewer`)' })), { tasks: [], roles: [], reserves: [] });
+});
+
+test('plannedReviewer: a split review still says which model and effort each part was planned with', () => {
+  const split = plan(row('antigravity no que o Claude construiu; claude-code no que o Gemini construiu; reservas antigravity/carbon@baixo e claude-code/fable@baixo', 'gemini-8-neon-high; opus, high; reservas: gemini-8-carbon-low e fable, low', { role: 'revisor do PR' }));
+  const planned = (harness, model, effort) => plannedReviewer(split, config, 'pr-reviewer', { names: [harness], model, effort });
+  assert.deepEqual(planned('claude-code', 'opus', 'high'), { harness: 'claude-code', model: 'opus', effort: 'high' });
+  assert.deepEqual(planned('claude-code', 'fable', 'low'), { harness: 'claude-code', model: 'fable', effort: 'low' });
+  assert.deepEqual(planned('antigravity', 'gemini-8-carbon-low', 'low'), { harness: 'antigravity', model: 'gemini-8-carbon-low', effort: 'low' });
+  assert.equal(planned('codex', 'gpt-9-astra', 'high'), null);
+});

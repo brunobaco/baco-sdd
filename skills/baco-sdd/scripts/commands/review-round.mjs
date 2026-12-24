@@ -5,7 +5,7 @@ import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work
 import { fold, readText } from '../lib/markdown.mjs';
 import { qaPathFor } from '../lib/qa.mjs';
 import { t } from '../lib/messages.mjs';
-import { agentRows, runnable } from '../lib/planagents.mjs';
+import { agentRows, modelAt, runnable, wholeReviewer } from '../lib/planagents.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
 import { alwaysFocus, citationProblem } from '../lib/verdict.mjs';
 import { readFindingTask } from './import-verdict.mjs';
@@ -22,26 +22,28 @@ function planMode(plan) {
   return /\b(pr|repositorio|pacote)\b/.exec(value ?? '')?.[1] ?? 'pr';
 }
 
-// Use the primary entry of the approved agents table. Never pick a reserve or
-// invent a model or effort when the plan has no executable assignment.
-const assignments = (plan, config) => agentRows(plan, config)
-  .filter(r => ['final-reviewer', 'pr-reviewer'].includes(r.role) && runnable(r.options[0]))
-  .map(r => ({ agent: r.role, ...r.options[0] }));
-
+// The calls of this round, from the primary entry of each row of the approved agents table, and the reviews
+// with none (`uncalled`): no row, a review split by part or a row the engine cannot read. Never picks a
+// reserve or invents a model or effort.
 function reviewerCalls(ctx, plan, ent, data, brief) {
   const { root, config, lang } = ctx;
   const calls = [];
+  const uncalled = [];
   const focus = alwaysFocus(config);
   const strong = data.conference?.some(id => {
     const cite = readFindingTask(join(root, dirname(brief.plan), 'tarefas'), id)?.cite;
     const item = /^foco:\s*(.+)/i.exec(cite)?.[1];
     return item && !citationProblem({ focus: item }, { focus });
   });
-  for (const { agent, harness, model: planned, effort } of assignments(plan, config)) {
+  const rows = agentRows(plan, config);
+  for (const agent of ['final-reviewer', 'pr-reviewer']) {
     const final = agent === 'final-reviewer';
     if (final && data.conference) continue;
     if (!final && (data.mode !== 'pr' || config.review.pr.reviewer === 'pessoa')) continue;
-    const model = data.conference ? config.harnesses[harness]?.models?.[strong ? 'forte' : 'medio'] ?? planned : planned;
+    const [option] = wholeReviewer(rows, agent);
+    if (!runnable(option)) { uncalled.push(agent); continue; }
+    const { harness, effort } = option;
+    const model = data.conference ? modelAt(rows, config, option, strong ? 'forte' : 'medio') : option.model;
     const answer = final ? data.finalReport : relative(root, data.answer);
     const prompt = final ? t(lang, 'round.final', brief) : t(lang, 'round.pr', {
       request: relative(root, data.request),
@@ -52,7 +54,7 @@ function reviewerCalls(ctx, plan, ent, data, brief) {
       '--model', model, '--prompt', prompt, '--answer', answer, '--effort', effort,
       '--ent', ent, '--phase', '7', '--note', note].map(shellQuote).join(' '));
   }
-  return calls;
+  return { calls, uncalled };
 }
 
 export async function run(args, ctx) {
@@ -106,10 +108,11 @@ export async function run(args, ctx) {
     data.request ??= mode === 'repositorio' ? join(data.dest, 'REVISAO.md') : data.file;
     const round = nextNumber(rev, 'revisao-final');
     data.finalReport = relative(root, join(rev, 'revisao-final-' + round + '.md'));
-    data.calls = reviewerCalls(ctx, plan, ent, data, { plan: planPath, base: baseRef, round, qa: qa.join(', '), adr: adr.join(', ') || '-' });
+    Object.assign(data, reviewerCalls(ctx, plan, ent, data, { plan: planPath, base: baseRef, round, qa: qa.join(', '), adr: adr.join(', ') || '-' }));
     return { code: 0, data, messages: [
       { key: 'round.ready', params: { request: data.request, traces: traces.join(', ') } },
       ...data.calls.map(call => ({ key: 'round.call', params: { call } })),
+      ...data.uncalled.map(agent => ({ key: 'round.no_call', params: { agent } })),
     ] };
   } catch (e) {
     if (!data.step) throw e;

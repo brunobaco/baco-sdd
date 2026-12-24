@@ -436,6 +436,74 @@ test('review-task: reserves come only from the plan, and the last review goes to
   assert.equal((await listed.review('--harness', 'claude-code')).data.reviewer.effort, 'low');
 });
 
+test('review-task: a reserve pinned to another family of the same tool is asked for by its name', async t => {
+  const row = '| revisor de tarefa | revisa | medio | `codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `modelo-codex`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` | |';
+  const p = await project(t, { row });
+  const asked = async (...args) => { const { reviewer } = (await p.review(...args)).data; return [reviewer.harness, reviewer.model, reviewer.effort]; };
+  assert.deepEqual(await asked(), ['codex', 'modelo-codex', 'high']);
+  assert.deepEqual(await asked('--harness', 'antigravity'), ['antigravity', 'gemini-8-neon-high', 'high']);
+  assert.deepEqual(await asked('--harness', 'antigravity/carbon'), ['antigravity', 'gemini-8-carbon-low', 'low']);
+  const outside = await p.review('--harness', 'antigravity/argon');
+  assert.equal(outside.code, 7);
+  assert.equal(outside.data.error.params.planned, 'codex, antigravity, antigravity');
+});
+
+const FAMILIES = `harnesses:
+  codex:
+    models: { forte: astra, medio: sol }
+  claude-code:
+    models: { forte: opus, medio: sonnet }
+`;
+
+test('review-task: in mode enxuto the review of a fix runs at level medio, and only with a model the plan uses', async t => {
+  const row = '| revisor de tarefa | revisa | forte | codex; reserva: claude-code | gpt-9-astra, alto; opus, alto | |';
+  const extra = '| implementador mecânico | constrói | medio | codex | gpt-9-sol, baixo | 2 |';
+  const models = async (options) => {
+    const p = await project(t, { row, extra, ...options });
+    const first = (await p.review()).data;
+    await fixed(p);
+    const second = (await p.review()).data;
+    assert.deepEqual([first.reviewer.effort, second.reviewer.effort], ['high', 'high']);
+    // The conductor keeps the planned model by its family, for a fix no finding ties to such an item.
+    assert.equal((await p.review('--harness', 'codex/astra')).data.reviewer.model, 'gpt-9-astra');
+    return [first.reviewer.model, second.reviewer.model, second.level, (await p.review('--harness', 'claude-code')).data.reviewer.model];
+  };
+  assert.deepEqual(await models({ config: LEAN + FAMILIES + TESTS }), ['gpt-9-astra', 'gpt-9-sol', 'medio', 'sonnet']);
+  assert.deepEqual(await models({ config: LEAN + FAMILIES + TESTS, extra: '' }), ['gpt-9-astra', 'gpt-9-astra', undefined, 'sonnet']);
+  assert.deepEqual(await models({ config: LEAN.replace('enxuto', 'completo') + FAMILIES + TESTS }), ['gpt-9-astra', 'gpt-9-astra', undefined, 'opus']);
+});
+
+test('review-task: the fix of a finding on an item to always look at is checked by the strong model of the plan', async t => {
+  const config = LEAN + FAMILIES + TESTS;
+  const row = '| revisor de tarefa | revisa | medio | codex; reserva: claude-code | gpt-9-sol, alto; sonnet, alto | |';
+  const p = await project(t, { config, row, extra: '| revisor do PR | revisa o PR | forte | codex | gpt-9-astra, medio | |' });
+  const report = async (n, cite, severity = 'importante') => {
+    p.report(n, `Veredito: ajustes\n## Achados\n- [crítico] [impacto: promessa] src/soma.js:1 - a soma ignora o segundo item. Promessa: CA-001. Classe: soma.\n- [${severity}] [impacto: dano] [cita: ${cite}] src/soma.js:1 - outro cliente vê a soma. Classe: permissão.\n`);
+    commit(p.wt, {}, 'docs: review');
+    commit(p.wt, { 'src/soma.js': `versão ${n}\n` }, 'fix: sum');
+    assert.equal((await p.runTests()).code, 0);
+  };
+  assert.equal((await p.review()).data.reviewer.model, 'gpt-9-sol');
+  // Neither a suggestion nor an item out of the list asks for it.
+  await report(1, 'foco: login', 'sugestão');
+  assert.equal((await p.review()).data.reviewer.model, 'gpt-9-sol');
+  await report(2, 'foco: login');
+  const r = await p.review();
+  assert.deepEqual(r.data.reviewer, { agent: 'task-reviewer', harness: 'codex', model: 'gpt-9-astra', effort: 'high' });
+  assert.equal(r.data.level, 'forte');
+  assert.match((await text(p.root, 'review-task', 'ENT-001', 'T-001')).out, /login.*nível forte.*gpt-9-astra/);
+  assert.equal((await p.review('--harness', 'claude-code')).data.reviewer.model, 'opus');
+  // A plan that uses no strong model there keeps its own.
+  const q = await project(t, { config, row });
+  q.report(1, 'Veredito: ajustes\n## Achados\n- [importante] [impacto: dano] [cita: foco: login] src/soma.js:1 - outro cliente vê a soma. Classe: permissão.\n');
+  commit(q.wt, {}, 'docs: review');
+  commit(q.wt, { 'src/soma.js': 'dois\n' }, 'fix: sum');
+  await q.runTests();
+  const kept = await q.review();
+  assert.equal(kept.data.reviewer.model, 'gpt-9-sol');
+  assert.equal(kept.data.level, undefined);
+});
+
 test('review-task: with no executable reviewer in the plan it gives the request without a call', async t => {
   const p = await project(t, { row: '' });
   const r = await p.review();
