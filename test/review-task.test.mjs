@@ -394,16 +394,16 @@ test('review-task: a run that left out a test file of the task is not enough for
     assert.equal((await q.review()).code, 0, args.join(' '));
   }
   // An option next to the file that ran does not make up for the one left out.
-  for (const args of [['--bail', 'test/conta.test.js'], ['test/conta.test.js', '--grep=soma']]) {
+  for (const args of [['--bail', 'test/conta.test.js'], ['test/conta.test.js', '--grep=soma'], ['test/conta.test.js', '--grep', 'test']]) {
     const q = await project(t, { tested: false });
     assert.equal((await q.runTests(...args)).code, 0);
     assert.equal((await q.review()).data.error?.params.files, 'test/soma.test.js', args.join(' '));
   }
   // A folder next to a file, with or without the slash; a word that is only part of a name tells nothing.
-  for (const [arg, files] of [['test', undefined], ['test/', undefined], ['tes', 'test/soma.test.js']]) {
+  for (const [args, files] of [[['test'], undefined], [['test/'], undefined], [['--reporter=dot', 'test'], undefined], [['tes'], 'test/soma.test.js']]) {
     const q = await project(t, { tested: false });
-    await q.runTests(arg, 'test/conta.test.js');
-    assert.equal((await q.review()).data.error?.params.files, files, arg);
+    await q.runTests(...args, 'test/conta.test.js');
+    assert.equal((await q.review()).data.error?.params.files, files, args.join(' '));
   }
   // From the second review on, what matters is the code of the fix.
   await p.runTests();
