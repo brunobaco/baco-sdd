@@ -113,7 +113,7 @@ export function traceCoverage({ spec, qa, cases = [], delivery = null, alsoKnown
   // Optional fields only when they apply: the flaky mark, the declared layer and the specialist flag
   // (with its kind).
   const withLayer = (sc, o) => {
-    const out = { ...o, ...mark(sc.id, o.result),...(sc.layer ? { layer: sc.layer } : {}) };
+    const out = { ...o, ...mark(sc.id, o.result), ...(sc.layer ? { layer: sc.layer } : {}) };
     if (!sc.specialist) return out;
     return sc.specialistKind ? { ...out, specialist: true, specialistKind: sc.specialistKind } : { ...out, specialist: true };
   };
