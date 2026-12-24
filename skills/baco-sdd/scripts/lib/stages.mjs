@@ -43,13 +43,28 @@ export function citedDeliveries(texts) {
   return counts;
 }
 
+// The deliveries a folder or file path names, also written as `ent001` or `ent-001`, as a folder of
+// working files usually is.
+export function deliveriesInPaths(paths) {
+  return citedDeliveries(paths.map((p) => String(p ?? '').replace(/(?<![A-Za-z])ent[-_]?(\d{3})(?!\d)/gi, 'ENT-$1')));
+}
+
 // At least `min` citations of this delivery, and more than of any other.
 function cites(counts, ent, min = 1) {
   const mine = counts?.get(ent) ?? 0;
   return mine >= min && [...counts].every(([other, n]) => other === ent || n < mine);
 }
 
-const idOf = (key) => key.slice(key.indexOf(':') + 1).toLowerCase();
+// A `harness-run` call with no delivery in its state. Its answer and folder paths say it first. A
+// prompt may name another delivery only in passing ("ENT-002 is being built elsewhere"), so a name
+// found just there also needs the call's own commands and paths to agree, when it made any.
+function runCites(cites_, calls, ent) {
+  if (cites_?.paths.size) return cites(cites_.paths, ent);
+  if (!cites(cites_?.prompt, ent)) return false;
+  return !calls.some(Boolean) || cites(citedDeliveries(calls), ent);
+}
+
+const idOf =(key) => key.slice(key.indexOf(':') + 1).toLowerCase();
 
 // `conversations`: key -> { kind: 'main' | 'run' | 'loose', role }. `responses`: each with the key
 // of its conversation (a subagent carries the one that opened it, with `side`) and its calls.
@@ -69,11 +84,12 @@ export function separateStages({ ent, recorded }, conversations, responses, note
   let recognized = false;
   for (const [key, { kind, role }] of conversations) {
     if (!own.has(key) && !side.has(key)) continue;
-    const counts = citedDeliveries([...(own.get(key) ?? side.get(key)), ...(notes.get(key) ?? [])]);
+    const calls = [...(own.get(key) ?? side.get(key)), ...(notes.get(key) ?? [])];
+    const counts = citedDeliveries(calls);
     // A main conversation with only its subagents' responses in the period is judged by theirs.
     const main = kind === 'main' && own.has(key);
     let mine = recorded.has(idOf(key));
-    if (!mine && kind === 'run') mine = role?.ent ? role.ent === ent : cites(role?.cites, ent);
+    if (!mine && kind === 'run') mine = role?.ent ? role.ent === ent : runCites(role?.cites, calls, ent);
     else if (!mine) mine = cites(counts, ent, main ? MAIN_CITATIONS : 1);
     if (main && mine) recognized = true;
     if (!mine) outside.add(key);

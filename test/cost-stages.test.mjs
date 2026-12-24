@@ -183,6 +183,15 @@ test('measure ENT: Codex conversations and harness-run calls go to their own sta
   runState(dir, 'run-b', { conversation: U(15), ent: null, answer: join(dir, ENT, 'revisao', 'r.md'), prompt: 'Leia' });
   runState(dir, 'run-c', { conversation: U(16), ent: 'ENT-002', answer: join(dir, ENT, 'revisao', 'r2.md') });
   runState(dir, 'run-d', { conversation: U(17), ent: null, answer: join(dir, '.baco', 'logs', 'spec.md'), prompt: 'Audite a spec' });
+  // Named only in the prompt: in passing (its commands read specs), or for real.
+  codexSession(sessions, U(20), dir, 'exec', 32000, [execJs('x4', 'cat specs/a.md')]);
+  codexSession(sessions, U(21), dir, 'exec', 32, [execJs('x5', `cat ${ENT}/aceite.md`)]);
+  codexSession(sessions, U(22), dir, 'exec', 64);
+  codexSession(sessions, U(23), dir, 'exec', 128, [execJs('x6', 'cat specs/a.md')]);
+  runState(dir, 'run-h', { conversation: U(23), answer: join(dir, '.baco', 'logs', 'ent001', 'aceite.md'), prompt: 'Valide' });
+  runState(dir, 'run-e', { conversation: U(20), answer: join(dir, '.baco', 'logs', 'a.md'), prompt: 'Audite a spec. A ENT-001 segue em outra branch.' });
+  runState(dir, 'run-f', { conversation: U(21), answer: join(dir, '.baco', 'logs', 'b.md'), prompt: 'Valide o aceite da ENT-001' });
+  runState(dir, 'run-g', { conversation: U(22), answer: join(dir, '.baco', 'logs', 'c.md'), prompt: 'Valide o aceite da ENT-001' });
   // Plain `codex exec` calls, read by their own commands.
   codexSession(sessions, U(18), dir, 'exec', 16, [execJs('x3', `cat ${ENT}/plano.md`)]);
   codexSession(sessions, U(19), dir, 'exec', 16000);
@@ -191,8 +200,8 @@ test('measure ENT: Codex conversations and harness-run calls go to their own sta
     '--no-antigravity', '--no-opencode', '--conductor-harness', 'codex', '--json');
   assert.equal(r.code, 0, r.stderr + r.stdout);
   const d = JSON.parse(r.stdout);
-  assert.equal(d.total.total, 1 + 2 + 4 + 8 + 16);
-  assert.equal(d.outside.total.total, 1000 + 2000 + 4000 + 8000 + 16000);
+  assert.equal(d.total.total, 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128);
+  assert.equal(d.outside.total.total, 1000 + 2000 + 4000 + 8000 + 16000 + 32000);
 });
 
 test('measure ENT: Antigravity and OpenCode conversations are separated by their commands, paths and recorded id', (t) => {

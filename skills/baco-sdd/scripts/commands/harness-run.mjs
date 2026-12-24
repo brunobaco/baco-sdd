@@ -17,6 +17,7 @@ import { run as antigravityTask } from './antigravity-task.mjs';
 import { deliveryOfBranch, personZone, recordEvent } from '../lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
 import { AGY_SESSION, RUN_DIR, SESSION_LINE, runTokens } from '../lib/rolecalls.mjs';
+import { deliveriesInPaths } from '../lib/stages.mjs';
 import { raiseWait, waitFloor } from '../lib/waitfloor.mjs';
 
 const TASK_IN = /\b((?:T|FIX|INT)-\d+)\b/;
@@ -190,7 +191,7 @@ const refuse = (key, params) => ({ code: 1, messages: [{ key, params }] });
 
 // The delivery a call without --ent is for: named by its answer path, else its folder's branch.
 function deliveryOfCall(answer, folder) {
-  const named = /ENT-\d{3}(?!\d)/.exec(answer)?.[0];
+  const [named] = deliveriesInPaths([answer]).keys();
   if (named) return named;
   try { return deliveryOfBranch(currentBranch(folder))?.ent ?? null; } catch { return null; }
 }
