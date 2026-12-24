@@ -613,6 +613,35 @@ test('harness-run: wait with its output filtered is denied; start chained with a
   ]) assert.equal(run(bash(repo, cmd, OTHER), tmp()).stdout, '', cmd);
 });
 
+// `baco review-task --start` starts the reviewer's call through the same harness-run; without
+// `--start` it only writes the request, so it is an ordinary engine command.
+test('review-task: --start runs alone, --start --wait keeps its output whole, and without --start nothing is asked of it', async () => {
+  const repo = track(await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' }));
+  const B = 'node /x/skills/baco-sdd/scripts/baco.mjs';
+  const runCmd = (command) => ({
+    hookEventName: 'PreToolUse', conversationId: CONDUCTOR, cwd: repo, transcriptPath: AGY_MAIN(),
+    toolCall: { id: 'call-4', name: 'run_command', args: { CommandLine: command } },
+  });
+  for (const [cmd, reason] of [
+    [`${B} review-task ENT-001 T-001 --start --wait > .baco/logs/w.txt`, /review-task/],
+    [`$B review-task ENT-001 T-001 --start && git status`, /sozinha/],
+    [`${B} review-task ENT-001 T-001 --start ; echo ok`, /sozinha/],
+  ]) {
+    const out = json(run(bash(repo, cmd, OTHER), tmp()))?.hookSpecificOutput;
+    assert.equal(out?.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, reason);
+    assert.equal(json(runAgy(runCmd(cmd), tmp())).decision, 'deny', cmd);
+  }
+  for (const cmd of [
+    `${B} review-task ENT-001 T-001 --start --wait 2>&1`, `${B} review-task ENT-001 T-001 --note "a | b && c" --start`,
+    `cd app && ${B} review-task ENT-001 T-001 --start --wait`, `${B} review-task ENT-001 T-001 && git status`,
+    `${B} review-task ENT-001 T-001 --json | head -3`, `${B} review-task ENT-001 T-001 --note "sem --start" | head -3`,
+  ]) {
+    assert.equal(run(bash(repo, cmd, OTHER), tmp()).stdout, '', cmd);
+    assert.deepEqual(json(runAgy(runCmd(cmd), tmp())), { decision: 'allow' }, cmd);
+  }
+});
+
 // A conversation opened by another one in the Ratoeira starts in auto mode, not in the bypass of the
 // conversation that opened it. In one real overnight run an `ssh ... sudo` on a staging server became
 // a permission card and the delivery waited 2h13 for it; a loop with `rm "$W/$f"` tripped Claude
