@@ -589,6 +589,19 @@ test('board-sync worker renews the lock timestamp on every round and then remove
   assert.equal(existsSync(lockPath), false, 'its own lock is removed at the end');
 });
 
+test('board-sync worker takes up again a round cut by its time limit, up to the maximum of rounds', async (t) => {
+  const cut = { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  for (const [answers, expected] of [[[cut, { status: 0 }], 2], [[{ status: 1 }], 1], [Array(9).fill(cut), 5]]) {
+    const { conf, lockPath, dirtyPath, hook } = await syncRepo(t);
+    let args = null;
+    hook({ now: () => 1_000_000, spawnFn: (_c, a) => { args = a; return { unref() {} }; } });
+    const rounds = runBoardSyncWorker({ entId: 'ENT-001', root: conf, owner: args.at(-1), nowFn: () => 1_000_000, execFn: () => answers.shift() });
+    assert.equal(rounds, expected);
+    assert.equal(existsSync(lockPath), false);
+    assert.equal(existsSync(dirtyPath), expected === 5, 'what never finished stays marked for the next edit');
+  }
+});
+
 test('board-sync worker never removes a lock that expired and now belongs to another process', async (t) => {
   const { conf, lockPath, dirtyPath, hook } = await syncRepo(t);
   let now = 1_000_000;

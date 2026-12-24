@@ -145,11 +145,13 @@ export function runBoardSyncWorker({ entId, root, execFn = spawnSync, maxRounds 
   const runOnce = () => {
     try { unlinkSync(dirtyPath); } catch { /* not dirty */ }
     rounds++;
-    execFn(process.execPath, [BACO_BIN, 'board', entId, '--apply', '--cwd', root], {
+    const r = execFn(process.execPath, [BACO_BIN, 'board', entId, '--apply', '--cwd', root], {
       cwd: root,
       stdio: 'inherit',
       timeout: ROUND_TIMEOUT_MS,
     });
+    // Cut by the time limit: the mark sends what is left to another round.
+    if (r?.error?.code === 'ETIMEDOUT') { try { writeFileSync(dirtyPath, String(nowFn())); } catch { /* best effort */ } }
   };
   try {
     while (rounds < maxRounds) {
