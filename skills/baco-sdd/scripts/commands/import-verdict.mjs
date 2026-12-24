@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { computeDeliveryScope, deliveryDir, nextNumber, nextFindingNumber, latestHandoff, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
 import { fold, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
+import { cutTitle } from '../lib/github-issues.mjs';
 import { parseVerdict, hasScopeSection, requiresFix, stillOpen, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
 
 export { parseVerdict, VerdictError };
@@ -178,7 +179,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
 
 export function findingTaskText(entId, name, f, origin, config) {
   return [
-    `# ${name} | ${(f.title ?? f.text).slice(0, 60)}`,
+    `# ${name} | ${cutTitle(f.title ?? f.text, 60)}`,
     `- **Origem:** ${origin}`,
     `- **Gravidade:** ${f.severity}`,
     ...(f.impact ? [`- **Impacto:** ${f.impact}`] : []),

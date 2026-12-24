@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
+import { fakeGh } from './helpers/fake-gh.mjs';
 
 const ENT = 'docs/entregas/ENT-001-teste';
 const read = (root, rel) => readFileSync(join(root, rel), 'utf8');
@@ -130,7 +131,44 @@ test('reconcile-close previews and applies catalog update, override, validation,
   assert.match(cat, /\| não conforme \|/);
 });
 
-test('fix-wave --apply creates real GitHub issue for product fix group and excludes test-only group from board drafts', async (t) => {
+test('publish-tasks finds or creates each issue through the shared module, with whole-word titles', async (t) => {
+  const long = 'Cria o item no servidor e devolve a lista completa para a tela principal da **aplicação**';
+  const root = await makeRepo({
+    '.gitignore': '.baco/logs/\n',
+    '.baco/config.yaml': 'tracker: [files, github]\ngates:\n  plan: false\n',
+    [`${ENT}/plano.md`]: PLAN('abc').replace('Cria item no servidor', long),
+    [`${ENT}/progresso.md`]: '# Progresso | ENT-001\n',
+  }, t);
+  const url = (n) => `https://github.com/acme/app/issues/${n}`;
+  const fake = fakeGh(t, { issues: [
+    { url: url(1), title: 'ENT-001 | Demo inicial', body: '' },
+    { url: url(3), title: 'Título mudado à mão', body: `<!-- baco-board: ${url(1)}/ENT-001/T-002 -->` },
+  ] });
+  const prevGh = process.env.BACO_GH;
+  process.env.BACO_GH = fake.bin;
+  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
+
+  fake.set({ fail: { 'issue list': 1 } });
+  const down = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.equal(down.code, 0, down.err);
+  assert.equal(fake.state().issues.length, 2, 'without the list nothing is created');
+  const done = await cli(root, 'publish-tasks', 'ENT-001', '--apply');
+  assert.equal(done.code, 0, done.err);
+  assert.equal(done.data.parentIssue, url(1));
+  assert.deepEqual(done.data.issues.map((i) => [i.task, i.reused]), [['T-001', false], ['T-002', true]]);
+  const made = fake.state().issues.at(-1);
+  assert.equal(made.title, 'ENT-001 T-001 | Cria o item no servidor e devolve a lista completa para a tela');
+  assert.ok(made.body.includes(`<!-- baco-board: ${url(1)}/ENT-001/T-001 -->`));
+  assert.match(read(root, `${ENT}/tarefas/T-001.md`), new RegExp(`\\| Issue \\| ${made.url} \\|`));
+  assert.match(read(root, `${ENT}/tarefas/T-002.md`), /\| Issue \| https:\/\/github\.com\/acme\/app\/issues\/3 \|/);
+  assert.equal(fake.state().subIssues.length, 1);
+  assert.equal(fake.calls().some((c) => c.includes('--search')), false);
+  const total = fake.state().issues.length;
+  assert.equal((await cli(root, 'publish-tasks', 'ENT-001', '--apply')).code, 0);
+  assert.equal(fake.state().issues.length, total);
+});
+
+test('fix-wave --apply creates real GitHub issue for product fix group and keeps the test-only group off the board', async (t) => {
   const root = await makeRepo({
     '.gitignore': '.baco/logs/\n.worktrees/\n',
     '.baco/config.yaml': 'tracker: [files, github]\ngithub:\n  project:\n    owner: acme\n    number: 7\n',
@@ -165,6 +203,7 @@ test('fix-wave --apply creates real GitHub issue for product fix group and exclu
   mkdirSync(dirname(fakeGh), { recursive: true });
   writeFileSync(fakeGh, `#!/usr/bin/env node
 const args = process.argv.slice(2);
+if (args[0] === 'issue' && args[1] === 'list') { process.stdout.write('[]'); process.exit(0); }
 if (args[0] === 'issue' && args[1] === 'create') {
   process.stdout.write('https://github.com/acme/demo/issues/42\\n');
   process.exit(0);
@@ -187,9 +226,10 @@ process.exit(0);
   assert.match(read(root, `${ENT}/tarefas/INT-01.md`), /\| Issue \| https:\/\/github\.com\/acme\/demo\/issues\/42 \|/);
   assert.match(read(root, `${ENT}/tarefas/INT-02.md`), /\| Quadro \| fora \(só teste\) \|/);
 
-  // Board sees INT-01 as a real issue (not a draft) and ignores INT-02 (no draft noise).
+  // Board sees INT-01 as a real issue and leaves INT-02 out.
   const board = await cli(root, 'board', 'ENT-001');
   assert.equal(board.code, 0, board.err);
-  assert.equal(board.data.items.some(it => it.kind === 'draft'), false);
+  assert.deepEqual(board.data.toCreate, []);
+  assert.equal(board.data.items.some(it => it.task === 'INT-02'), false);
   assert.equal(board.data.items.some(it => it.kind === 'task' && it.task === 'INT-01' && it.url === 'https://github.com/acme/demo/issues/42'), true);
 });

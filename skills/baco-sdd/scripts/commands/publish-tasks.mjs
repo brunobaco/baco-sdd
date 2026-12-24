@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { failure, safePath } from '../lib/delivery-work.mjs';
+import { createIssue, cutTitle, findIssue, gh, issueKey, issueMarker, linkSubIssue, listIssues, repoOf } from '../lib/github-issues.mjs';
 import { fold, headings, readText, tables } from '../lib/markdown.mjs';
+import { writeIssueRow } from '../lib/task-file.mjs';
 import { run as board } from './board.mjs';
 
 export const usage = 'baco publish-tasks ENT-NNN [--apply] [--no-github] [--json] [--cwd <dir>]';
@@ -94,7 +95,7 @@ export function parsePlanTasks(planMd) {
 }
 
 export function renderTaskFile(entId, t, issueUrl = null) {
-  const shortTitle = t.resultado.replace(/[`*]/g, '').slice(0, 72);
+  const shortTitle = cutTitle(t.resultado.replace(/[`*]/g, ''), 72);
   const rows = [
     `| Entrega | \`${entId}\` |`,
     `| CAs | \`${t.cas}\` |`,
@@ -134,20 +135,6 @@ export function renderTaskFile(entId, t, issueUrl = null) {
     `- **Produz:** ${t.produz}`,
     '',
   ].join('\n');
-}
-
-function gh(args, root) {
-  const r = spawnSync('gh', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return { ok: r.status === 0, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
-}
-
-function appendIssueRow(file, url) {
-  const body = readFileSync(file, 'utf8');
-  if (/^\|\s*Issue\s*\|/im.test(body)) return false;
-  const updated = body.replace(/(^\|\s*Parada humana\s*\|[^\n]*$)/im, `$1\n| Issue | ${url} |`);
-  if (updated === body) return false;
-  writeFileSync(file, updated);
-  return true;
 }
 
 function ensureParentLine(progressFile, url) {
@@ -221,55 +208,47 @@ export async function run(args, ctx) {
   const trackers = Array.isArray(config.tracker) ? config.tracker : [config.tracker ?? 'files'];
   if (!noGithub && trackers.includes('github')) {
     const auth = gh(['auth', 'status'], root);
-    const repoRes = auth.ok ? gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], root) : { ok: false, stderr: auth.stderr || 'not logged in' };
-    if (!auth.ok || !repoRes.ok || !repoRes.stdout) {
-      messages.push({ key: 'publish.gh_fallback', params: { reason: repoRes.stderr || auth.stderr || 'gh unavailable' } });
+    const progressFile = join(dir, 'progresso.md');
+    const existingParentFromProgress = existsSync(progressFile)
+      ? /^-\s*\*\*Issue mãe:\*\*\s*(https?:\/\/\S+)/im.exec(readFileSync(progressFile, 'utf8'))?.[1]
+      : null;
+    // The parent issue names the repository; without one yet, it is the repository of this folder.
+    const view = auth.ok && !repoOf(existingParentFromProgress) ? gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], root) : null;
+    const repo = auth.ok ? repoOf(existingParentFromProgress) ?? view.stdout.trim() : null;
+    // Without the list a duplicate could not be ruled out, so nothing is created.
+    const listed = repo ? listIssues(repo, root) : { ok: false, error: auth.error ?? view?.error };
+    if (!listed.ok) {
+      messages.push({ key: 'publish.gh_fallback', params: { reason: listed.error || 'gh unavailable' } });
     } else {
-      const repo = repoRes.stdout;
-      const listRes = gh(['issue', 'list', '--state', 'all', '--limit', '100', '--search', `${ent} in:title`, '--json', 'number,title,url'], root);
-      const foundIssues = listRes.ok ? JSON.parse(listRes.stdout || '[]') : [];
-      const progressFile = join(dir, 'progresso.md');
-      const existingParentFromProgress = existsSync(progressFile)
-        ? /^-\s*\*\*Issue mãe:\*\*\s*(https?:\/\/\S+)/im.exec(readFileSync(progressFile, 'utf8'))?.[1]
-        : null;
       let parentUrl = existingParentFromProgress
-        ?? foundIssues.find((i) => new RegExp(`^${ent}\\s*\\|`).test(i.title))?.url
+        ?? listed.issues.find((i) => new RegExp(`^${ent}\\s*\\|`).test(i.title))?.url
         ?? null;
       if (!parentUrl) {
         const title = deliveryTitle.startsWith(ent) ? deliveryTitle : `${ent} | ${deliveryTitle || 'Entrega'}`;
         const body = `Plano: \`${relative(root, planPath).split('\\').join('/')}\`\nTarefas: ${planned.map((t) => t.id).join(', ')}`;
-        const createdParent = gh(['issue', 'create', '--title', title, '--body', body], root);
-        if (createdParent.ok) parentUrl = createdParent.stdout.split('\n').pop().trim();
+        parentUrl = createIssue({ repo, title, body }, root).url;
       }
       if (parentUrl) {
         data.parentIssue = parentUrl;
         ensureParentLine(progressFile, parentUrl);
       }
-      const parentNum = parentUrl ? /\/issues\/(\d+)$/.exec(parentUrl)?.[1] : null;
       for (const t of planned) {
         const content = readFileSync(t.file, 'utf8');
         const already = /^\|\s*Issue\s*\|\s*(https?:\/\/\S+)/im.exec(content)?.[1];
         if (already) { data.issues.push({ task: t.id, url: already, reused: true }); continue; }
         let url = (t.issueOrigem && /^https?:\/\//.test(t.issueOrigem) ? t.issueOrigem : null)
-          ?? foundIssues.find((i) => new RegExp(`^${ent}\\s+${t.id}\\b`).test(i.title))?.url
-          ?? null;
-        let reused = Boolean(url);
+          ?? findIssue(listed.issues, { parentUrl, ent, id: t.id });
+        const reused = Boolean(url);
         if (!url) {
-          const title = `${ent} ${t.id} | ${t.resultado.replace(/[`*]/g, '').slice(0, 68)}`;
-          const body = `Arquivo canônico: \`${t.rel}\`\nCAs: \`${t.cas}\`\nClasse: \`${t.classe}\`\n\n${t.resultado}`;
-          const created = gh(['issue', 'create', '--title', title, '--body', body], root);
-          if (created.ok) url = created.stdout.split('\n').pop().trim();
+          const title = `${ent} ${t.id} | ${cutTitle(t.resultado.replace(/[`*]/g, ''), 68)}`;
+          const marker = parentUrl ? `\n\n${issueMarker(issueKey(parentUrl, ent, t.id))}` : '';
+          const body = `Arquivo canônico: \`${t.rel}\`\nCAs: \`${t.cas}\`\nClasse: \`${t.classe}\`\n\n${t.resultado}${marker}`;
+          url = createIssue({ repo, title, body }, root).url;
         }
         if (url) {
-          appendIssueRow(t.file, url);
+          writeIssueRow(root, t.file, url);
           data.issues.push({ task: t.id, url, reused });
-          const childNum = /\/issues\/(\d+)$/.exec(url)?.[1];
-          if (parentNum && childNum && !reused) {
-            const idRes = gh(['api', `repos/${repo}/issues/${childNum}`, '--jq', '.id'], root);
-            if (idRes.ok && /^\d+$/.test(idRes.stdout)) {
-              gh(['api', `repos/${repo}/issues/${parentNum}/sub_issues`, '-X', 'POST', '-F', `sub_issue_id=${idRes.stdout}`], root);
-            }
-          }
+          if (parentUrl && !reused) linkSubIssue(parentUrl, url, root);
         }
       }
       if (config.github?.project) {

@@ -20,8 +20,9 @@ import { readHookInput, quietAnswer } from './host.mjs';
 const PROGRESS_RE = /(?:^|[/\\])entregas[/\\](ENT-\d{3})-[^/\\]+[/\\]progresso\.md$/;
 const SELF_FILE = fileURLToPath(import.meta.url);
 const BACO_BIN = resolve(dirname(SELF_FILE), '..', 'skills', 'baco-sdd', 'scripts', 'baco.mjs');
-// A round of `baco board --apply` makes several `gh` calls (each up to 30 s), so it can take minutes.
-// The worker renews the lock before every round and each round is killed after ROUND_TIMEOUT_MS, so a
+// A round of `baco board --apply` waits for the delivery's board lock (up to 2 min), makes several `gh`
+// calls (each up to 30 s) and, when it created an issue, reads its card again seconds later, so it can
+// take minutes. A round cut in the middle is safe: the next one finds what it created. The worker renews the lock before every round and each round is killed after ROUND_TIMEOUT_MS, so a
 // live worker's lock is never older than one round: kept below the TTL, a new edit never finds it
 // expired and never starts a second worker beside the first. A worker that died leaves the lock for at
 // most LOCK_TTL_MS; the dirty mark keeps the edit until the next sync.

@@ -109,8 +109,9 @@ test('board: the parent follows delivery review, while task review leaves the pa
   assert.equal(statusOf(completed.data)['mãe'], 'In progress');
 });
 
-test('board: dry-run lists only accepted INT/FIX cards with their task status', async () => {
+test('board: dry-run lists only accepted INT/FIX issues to create, with their task status', async () => {
   const dir = await repo({
+    config: `${CONFIG}branches: {integration: develop, main: trunk}\n`, // no target branch yet: nothing is delivered
     prog: progress({ andamento: [['INT-01', 'revisão']], registro: [['FIX-02', 'FEITO']] }),
     extra: {
       [`${DIR}/tarefas/INT-01.md`]: '# INT-01 | Corrigir senha\n',
@@ -120,8 +121,9 @@ test('board: dry-run lists only accepted INT/FIX cards with their task status', 
   });
   const r = await run(dir, 'ENT-001', '--json');
   assert.equal(r.code, 0);
-  assert.deepEqual(r.data.items.filter((i) => i.kind === 'draft').map((i) => [i.task, i.status]), [
-    ['FIX-02', 'Done'], ['INT-01', 'In review'],
+  assert.deepEqual(r.data.toCreate.map((i) => [i.task, i.title, i.status, i.command]), [
+    ['FIX-02', 'ENT-001 FIX-02 | Corrigir retorno', 'Done', 'baco board ENT-001 --apply'],
+    ['INT-01', 'ENT-001 INT-01 | Corrigir senha', 'In review', 'baco board ENT-001 --apply'],
   ]);
   assert.equal(existsSync(join(dir, '.baco/logs/quadro-ENT-001.json')), false);
 });

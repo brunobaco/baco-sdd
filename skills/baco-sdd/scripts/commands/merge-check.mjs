@@ -475,7 +475,8 @@ export async function run(args, ctx) {
   if (githubProject(ctx.config)) {
     try {
       const b = await boardRun({ _: [entId], flags: { apply: true } }, ctx);
-      data.boardSync = { ok: b.code === 0, applied: b.data?.applied?.length ?? 0, failed: b.data?.applyFailed?.length ?? 0 };
+      const failed = (b.data?.applyFailed?.length ?? 0) + (b.data?.issueFailed?.length ?? 0);
+      data.boardSync = { ok: b.code === 0, applied: b.data?.applied?.length ?? 0, failed: b.code === 0 ? failed : Math.max(1, failed) };
       if (b.code === 0) messages.push({ key: 'mergecheck.board_synced', params: { n: data.boardSync.applied } });
       else messages.push({ key: 'mergecheck.board_sync_failed', params: { n: data.boardSync.failed } });
     } catch (e) {
