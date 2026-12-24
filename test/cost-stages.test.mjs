@@ -141,14 +141,28 @@ test('measure ENT: with no main conversation recognized it measures everything a
   assert.match(text.stdout, /não consegui separar/i);
 });
 
-test('measure ENT: conversations chosen by hand are not separated', async (t) => {
+const byWho = (rows) => rows.map((x) => [x.who, x.responses, x.total]).sort();
+
+test('measure ENT: sessions chosen by hand with --session are measured as chosen, with no separation', async (t) => {
   const claude = claudeFixture(tmp(t));
   const dir = await repo([U(1)]);
-  for (const extra of [['--session', U(3)], ['--conductor-session', `claude-code:${U(3)}`]]) {
-    const d = JSON.parse((await call(dir, ...measureArgs(claude, [...extra, '--json']))).stdout);
-    assert.equal(d.separation, 'off');
-    assert.ok(d.total.total >= 3500, extra[0]);
-  }
+  const d = JSON.parse((await call(dir, ...measureArgs(claude, ['--session', U(3), '--json']))).stdout);
+  assert.equal(d.separation, 'off');
+  assert.equal(d.total.total, 3000 + 500);
+  assert.deepEqual(byWho(d.rows), [['baco:cold-reader', 1, 500], ['condutor', 1, 3000]]);
+  assert.equal(d.outside.total.total, 0);
+});
+
+test('measure ENT: a --conductor-session conversation is the delivery\'s with its subagents; the others are still separated', async (t) => {
+  const claude = claudeFixture(tmp(t));
+  const dir = await repo([U(1)]);
+  const d = JSON.parse((await call(dir, ...measureArgs(claude, ['--conductor-session', `claude-code:${U(3)}`, '--json']))).stdout);
+  assert.equal(d.separation, 'separated');
+  assert.equal(d.total.total, 100 + 10 + 200 + 3000 + 500);
+  assert.deepEqual(byWho(d.rows), [
+    ['avulsa', 3, 300], ['baco:cold-reader', 1, 500], ['baco:implementer-standard', 1, 10], ['condutor', 1, 3000],
+  ]);
+  assert.deepEqual(byWho(d.outside.rows), [['avulsa', 1, 4000]]);
 });
 
 const usage = (input) => ({ input_tokens: input, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0 });
@@ -204,6 +218,50 @@ test('measure ENT: Codex conversations and harness-run calls go to their own sta
   assert.equal(d.outside.total.total, 1000 + 2000 + 4000 + 8000 + 16000 + 32000);
 });
 
+test('measure ENT: a headless Codex conductor named by --conductor-session separates the other conversations', (t) => {
+  const sessions = join(tmp(t), 'codex');
+  codexSession(sessions, U(30), '/proj', 'exec', 1);
+  codexSession(sessions, U(31), '/proj', 'cli', 1000, [execJs('x1', 'ls specs')]);
+  const d = measureUsage({
+    claudeDirs: [], codexDirs: [sessions], antigravityDir: null, since: SINCE, until: UNTIL, sessions: null, roots: ['/proj'],
+    conductorHarness: 'codex', conductorSessions: new Set([`codex:${U(30)}`]), delivery: { ent: 'ENT-001', recorded: new Set() },
+  });
+  assert.equal(d.separation, 'separated');
+  assert.equal(d.conductor.total, 1);
+  assert.equal(d.total.total, 1);
+  assert.equal(d.outside.total.total, 1000);
+});
+
+test('measure ENT: an Antigravity call recorded by harness-answer is judged by its separate tool steps too', (t) => {
+  const base = tmp(t);
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const agy = join(base, 'agy');
+  mkdirSync(agy, { recursive: true });
+  const db = new DatabaseSync(join(agy, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries (conversation_id text, workspace_uris text, agent_name text, parent_conversation_id text)');
+  const conv = (id, input, command) => {
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run(id, JSON.stringify(['file:///proj']), '', '');
+    put(join(agy, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), [
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: AT, input_tokens: input, output_tokens: 0 },
+      { step_index: 2, source: 'MODEL', type: 'RUN_COMMAND', created_at: AT, command },
+    ]);
+  };
+  conv('agy-conductor', 1, 'baco progress ENT-001');
+  conv('agy-ledger-mine', 2, 'baco progress ENT-001');
+  conv('agy-ledger-other', 1000, 'ls specs');
+  db.close();
+  const ledger = join(base, 'uso.jsonl');
+  const row = (id, input) => ({ at: AT, harness: 'antigravity', model: 'm', agent: 'task-reviewer', conversation: id, input, output: 0 });
+  put(ledger, [row('agy-ledger-mine', 2), row('agy-ledger-other', 1000)]);
+  const d = measureUsage({
+    claudeDirs: [], codexDirs: [], antigravityDir: agy, toolLedger: ledger, since: SINCE, until: UNTIL, sessions: null, roots: ['/proj'],
+    conductorHarness: 'antigravity', conductorSessions: new Set(['antigravity:agy-conductor']), delivery: { ent: 'ENT-001', recorded: new Set() },
+  });
+  assert.equal(d.separation, 'separated');
+  assert.equal(d.total.total, 1 + 2);
+  assert.equal(d.outside.total.total, 1000);
+});
+
 test('measure ENT: Antigravity and OpenCode conversations are separated by their commands, paths and recorded id', (t) => {
   const base = tmp(t);
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -254,7 +312,7 @@ test('measure ENT: Antigravity and OpenCode conversations are separated by their
   assert.equal(d.outside.total.total, 1000 + 2000 + 4000 + 8000);
 });
 
-test('measure: Claude Code effort comes from the transcript line or the subagent meta; old transcripts stay empty', (t) => {
+test('measure: Claude Code effort comes from the transcript line, else from the run state or subagent meta; old transcripts stay empty', (t) => {
   const base = tmp(t);
   const claude = join(base, 'claude');
   put(join(claude, `${U(1)}.jsonl`), [claudeLine('m1', 1)]);
@@ -262,11 +320,11 @@ test('measure: Claude Code effort comes from the transcript line or the subagent
   subagent(claude, U(1), 'b', [claudeLine('s2', 3)], { agentType: 'from-meta', effort: 'medium', model: 'opus' });
   subagent(claude, U(1), 'c', [claudeLine('s3', 4)], { agentType: 'old' });
   put(join(claude, `${U(2)}.jsonl`), [claudeLine('m2', 5, { effort: 'max' })]);
-  put(join(claude, `${U(3)}.jsonl`), [claudeLine('m3', 6, { effort: 'max' })]);
+  put(join(claude, `${U(3)}.jsonl`), [claudeLine('m3', 6)]);
   const d = measureUsage({
     claudeDirs: [claude], codexDirs: [], antigravityDir: null, since: SINCE, until: UNTIL, sessions: null, roots: [],
-    roleCalls: new Map([[`claude-code:${U(2)}`, { agent: 'run-with-effort', effort: 'high' }], [`claude-code:${U(3)}`, { agent: 'run-without', effort: null }]]),
+    roleCalls: new Map([[`claude-code:${U(2)}`, { agent: 'line-and-state', effort: 'high' }], [`claude-code:${U(3)}`, { agent: 'state-only', effort: 'high' }]]),
   });
   const efforts = Object.fromEntries(d.effective.map((e) => [e.who, e.effort]));
-  assert.deepEqual(efforts, { 'from-line': 'low', 'from-meta': 'medium', old: null, 'run-with-effort': 'high', 'run-without': 'max' });
+  assert.deepEqual(efforts, { 'from-line': 'low', 'from-meta': 'medium', old: null, 'line-and-state': 'max', 'state-only': 'high' });
 });

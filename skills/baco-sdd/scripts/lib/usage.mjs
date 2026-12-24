@@ -191,7 +191,8 @@ function makeLedger() {
 // is not the conductor's harness); null for a subagent transcript, whose `who` is its agent type, and
 // for a role call of `baco harness-run`, whose `who` is its role and `effort` the run's.
 // `conv` is the conversation the tokens belong to (`side`: of a subagent it opened). The effort is
-// the run's, else the line's, else the subagent's (`metaEffort`); older transcripts have none.
+// the line's (the one that applied), else the run's, else the subagent's (`metaEffort`); older
+// transcripts have none.
 function readClaudeFile(path, who, main, ledger, opts, stats, { conv, side = false, effort = null, metaEffort = null }) {
   let line = 0;
   for (const o of readLines(path, () => stats.skippedLines++)) {
@@ -214,7 +215,7 @@ function readClaudeFile(path, who, main, ledger, opts, stats, { conv, side = fal
       paths: [b.input?.file_path, b.input?.path, b.input?.notebook_path].filter((p) => typeof p === 'string'),
     }));
     ledger.add({
-      key: id ? `claude:${id}` : null, calls, effort: effort ?? text(o.effort) ?? text(o.perTurnEffort) ?? metaEffort,
+      key: id ? `claude:${id}` : null, calls, effort: text(o.effort) ?? text(o.perTurnEffort) ?? effort ?? metaEffort,
       conv, side: side || Boolean(sidechain),
       harness: 'claude-code', model: m.model, who: whoHere,
       session: main && !sidechain ? main.session : null, at: Number.isNaN(at) ? null : at,
@@ -532,11 +533,31 @@ function antigravityTranscriptPath(dir, id) {
 const AGY_CITED = ['CommandLine', 'command', 'Path', 'TargetFile', 'AbsolutePath', 'file_path', 'SearchPath', 'DirectoryPath'];
 const agyCite = (args, extra = []) => [...AGY_CITED.map((k) => args?.[k]), ...extra].filter((v) => typeof v === 'string').join('\n');
 
+// The tool calls a transcript line carries: a tool step, or those a planner response names.
+function antigravityCalls(o, line) {
+  if (o?.source !== 'MODEL' || typeof o.type !== 'string') return [];
+  if (o.type !== 'PLANNER_RESPONSE') {
+    const a = o.args ?? o.arguments ?? o.tool_call?.args ?? {};
+    return [{
+      id: `step-${o.step_index ?? line}`, name: o.type.toLowerCase(),
+      command: [o.command, o.command_line, a.CommandLine, a.command].find((x) => typeof x === 'string'),
+      paths: [o.path, o.file_path, a.TargetFile, a.AbsolutePath, a.file_path].filter((p) => typeof p === 'string'),
+      cite: agyCite(a, [o.command, o.command_line, o.path, o.file_path]),
+    }];
+  }
+  return (Array.isArray(o.tool_calls) ? o.tool_calls : []).map((c, i) => ({
+    id: `call-${o.step_index ?? line}-${i}`, name: String(c?.name ?? ''),
+    command: [c?.args?.CommandLine, c?.args?.command].find((x) => typeof x === 'string'),
+    paths: [c?.args?.TargetFile, c?.args?.AbsolutePath, c?.args?.file_path].filter((p) => typeof p === 'string'),
+    cite: agyCite(c?.args),
+  }));
+}
+
 // The cited texts of a transcript whose tokens come from the ledger of `harness-answer`.
 function antigravityCites(file, opts) {
   return readLines(file, () => {})
-    .filter((o) => o?.source === 'MODEL' && inWindow(o.created_at, opts.since, opts.until))
-    .flatMap((o) => (Array.isArray(o.tool_calls) ? o.tool_calls : []).map((c) => citeText({ cite: agyCite(c?.args) })));
+    .filter((o) => inWindow(o?.created_at, opts.since, opts.until))
+    .flatMap((o) => antigravityCalls(o).map(citeText));
 }
 
 function readAntigravityFile(file, id, who, tracked, ledger, opts, stats, conv = `antigravity:${id}`) {
@@ -544,23 +565,8 @@ function readAntigravityFile(file, id, who, tracked, ledger, opts, stats, conv =
   let calls = []; // the tool steps after a planner response belong to it, until the next one
   for (const o of readLines(file, () => stats.skippedLines++)) {
     line++;
-    if (o?.source === 'MODEL' && typeof o.type === 'string' && o.type !== 'PLANNER_RESPONSE') {
-      const a = o.args ?? o.arguments ?? o.tool_call?.args ?? {};
-      calls.push({
-        id: `step-${o.step_index ?? line}`, name: o.type.toLowerCase(),
-        command: [o.command, o.command_line, a.CommandLine, a.command].find((x) => typeof x === 'string'),
-        paths: [o.path, o.file_path, a.TargetFile, a.AbsolutePath, a.file_path].filter((p) => typeof p === 'string'),
-        cite: agyCite(a, [o.command, o.command_line, o.path, o.file_path]),
-      });
-      continue;
-    }
-    if (o?.type !== 'PLANNER_RESPONSE' || o.source !== 'MODEL') continue;
-    calls = (Array.isArray(o.tool_calls) ? o.tool_calls : []).map((c, i) => ({
-      id: `call-${o.step_index ?? line}-${i}`, name: String(c?.name ?? ''),
-      command: [c?.args?.CommandLine, c?.args?.command].find((x) => typeof x === 'string'),
-      paths: [c?.args?.TargetFile, c?.args?.AbsolutePath, c?.args?.file_path].filter((p) => typeof p === 'string'),
-      cite: agyCite(c?.args),
-    }));
+    if (o?.type !== 'PLANNER_RESPONSE' || o.source !== 'MODEL') { calls.push(...antigravityCalls(o, line)); continue; }
+    calls = antigravityCalls(o, line);
     if (!Number.isFinite(o.input_tokens) && !Number.isFinite(o.cache_read_tokens) && !Number.isFinite(o.output_tokens)) continue;
     const insideWin = inWindow(o.created_at, opts.since, opts.until);
     const respKey = Number.isInteger(o.step_index) ? `antigravity:${id}:${o.step_index}` : null;
@@ -883,11 +889,12 @@ export function measureUsage(given) {
     readAntigravity(opts.antigravityDir, ledger, opts, stats);
   }
   if (opts.opencodeDb && existsSync(opts.opencodeDb)) readOpenCode(opts.opencodeDb, ledger, opts, stats);
-  // Conversations chosen by hand are measured as chosen.
+  // --session is a closed list, measured as chosen. --conductor-session only says which
+  // conversations conduct: the others still go to their stage.
   let separation = 'off';
   let left = [];
-  if (opts.delivery && !opts.sessions && !opts.conductorSessions) {
-    const s = separateStages(opts.delivery, ledger.conversations, ledger.all(), ledger.notes);
+  if (opts.delivery && !opts.sessions) {
+    const s = separateStages({ ...opts.delivery, chosen: opts.conductorSessions }, ledger.conversations, ledger.all(), ledger.notes);
     separation = s.state;
     left = ledger.drop(s.outside);
   }

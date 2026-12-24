@@ -50,7 +50,7 @@ export function deliveriesInPaths(paths) {
 }
 
 // At least `min` citations of this delivery, and more than of any other.
-function cites(counts, ent, min = 1) {
+export function cites(counts, ent, min = 1) {
   const mine = counts?.get(ent) ?? 0;
   return mine >= min && [...counts].every(([other, n]) => other === ent || n < mine);
 }
@@ -70,9 +70,10 @@ const idOf = (key) => key.slice(key.indexOf(':') + 1).toLowerCase();
 // of its conversation (a subagent carries the one that opened it, with `side`) and its calls.
 // `notes`: key -> texts of the calls of a conversation whose tokens come from elsewhere.
 // Returns { state, outside }: the keys of the conversations of another stage. A conversation that
-// was not registered stays. When no main conversation of the delivery is recognized, nothing is
-// separated: a project without these records must not measure zero.
-export function separateStages({ ent, recorded }, conversations, responses, notes = new Map()) {
+// was not registered stays. A `chosen` one (--conductor-session) is a conductor of the delivery.
+// When no main conversation of the delivery is recognized, nothing is separated: a project without
+// these records must not measure zero.
+export function separateStages({ ent, recorded, chosen }, conversations, responses, notes = new Map()) {
   const own = new Map(), side = new Map();
   for (const r of responses) {
     if (!r.conv) continue;
@@ -84,6 +85,7 @@ export function separateStages({ ent, recorded }, conversations, responses, note
   let recognized = false;
   for (const [key, { kind, role }] of conversations) {
     if (!own.has(key) && !side.has(key)) continue;
+    if (chosen?.has(key)) { recognized = true; continue; }
     const calls = [...(own.get(key) ?? side.get(key)), ...(notes.get(key) ?? [])];
     const counts = citedDeliveries(calls);
     // A main conversation with only its subagents' responses in the period is judged by theirs.
