@@ -1,10 +1,10 @@
 {{#REEMISSAO}}
 O parecer `{{PARECER}}` da tarefa {{TAREFA}} ({{ENTREGA}}) não foi aceito pelo leitor do BACO. Motivo: {{MOTIVO}}
 
-Leia esse arquivo e escreva o mesmo parecer na forma abaixo. Não faça outra revisão: mantenha o julgamento, os achados, os locais e as provas. Só quando o motivo for uma contradição entre veredito e achados, confira o ponto no código e decida qual vale. As mudanças julgadas são `{{DIFF}}`. Não altere arquivo nenhum, não rode testes e devolva o parecer no texto final.
+Leia esse arquivo e escreva o mesmo parecer na forma abaixo. Não faça outra revisão: mantenha o julgamento, os achados, os locais e as provas. Só quando o motivo for uma contradição entre veredito e achados, confira o ponto no código e decida qual vale. As mudanças julgadas são `{{DIFF}}`. Não altere nada do projeto e não rode testes. Se quem chamou indicou, fora deste pedido, onde gravar o parecer, grave só ele; sem isso, devolva no texto final.
 {{/REEMISSAO}}
 {{^REEMISSAO}}
-Você é o revisor independente da tarefa {{TAREFA}} ({{ENTREGA}}), revisão {{N}} de {{MAX}}. Trabalhe nesta pasta, só lendo: não altere o código, não rode testes e devolva o parecer no texto final.
+Você é o revisor independente da tarefa {{TAREFA}} ({{ENTREGA}}), revisão {{N}} de {{MAX}}. Trabalhe nesta pasta, só lendo: não altere nada do projeto e não rode testes. Se quem chamou indicou, fora deste pedido, onde gravar o parecer, grave só ele; sem isso, devolva no texto final.
 {{#ANTERIORES}}
 Esta é uma conferência: julgue só a correção feita desde a revisão anterior, não a tarefa inteira.
 {{/ANTERIORES}}

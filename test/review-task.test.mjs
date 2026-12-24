@@ -212,6 +212,9 @@ async function fixed(p, n = 1, code = 'soma corrigida\n') {
   assert.equal((await p.runTests()).code, 0);
 }
 
+// The same request goes to a native subagent, told where to write the report, and to a call that cannot write.
+const WHERE_TO_ANSWER = /não altere nada do projeto e não rode testes\. Se quem chamou indicou, fora deste pedido, onde gravar o parecer, grave só ele; sem isso, devolva no texto final\./i;
+
 test('review-task: the first review points at the inputs, gives the exact diff, the proof and the planned reviewer', async t => {
   const p = await project(t);
   const r = await p.review();
@@ -238,6 +241,7 @@ test('review-task: the first review points at the inputs, gives the exact diff, 
   assert.match(body, /progresso\.md/);
   const short = git(['rev-parse', '--short', 'HEAD'], p.wt);
   assert.match(body, new RegExp(`run-tests --layer unit --quick -- test/soma\\.test\\.js.*${short}.*2 teste`));
+  assert.match(body, WHERE_TO_ANSWER);
   assert.doesNotMatch(body, /Achados anteriores|conferência/);
   assert.doesNotMatch(body, /[—–]|\{\{|undefined/);
   assert.ok(body.length <= 3000, `${body.length} characters`);
@@ -450,6 +454,7 @@ test('review-task: an answer the reader refuses is asked again with the same num
   assert.match(body, /Achado mal formado/);
   assert.ok(body.includes(`${rev}/T-001-revisao-01.md`));
   assert.match(body, /não faça outra revisão/i);
+  assert.match(body, WHERE_TO_ANSWER);
   assert.match(body, /## Formato/);
   assert.equal(r.data.answer, join(p.wt, rev, 'T-001-revisao-01.md'));
   // Committed: still the same review, as nothing changed in the code.
@@ -583,6 +588,30 @@ test('review-task: the fix of a finding on an item to always look at is checked 
   assert.equal(kept.data.level, undefined);
 });
 
+test('review-task: a last reviewer planned for another task does not change the level of this one', async t => {
+  const row = '| revisor de tarefa | revisa | forte | codex | gpt-9-astra, alto | |';
+  const level = async (who) => {
+    const p = await project(t, { config: LEAN + FAMILIES + TESTS, row,
+      extra: `| task_reviewer_last${who} | última revisão | forte | claude-code | opus, alto | |\n| implementador mecânico | constrói | medio | codex | gpt-9-sol, baixo | 2 |` });
+    await fixed(p, 1, 'um\n');
+    await fixed(p, 2, 'dois\n');
+    const { round, max, reviewer, level: used } = (await p.review()).data;
+    assert.equal(round, max);
+    return [reviewer.model, used];
+  };
+  assert.deepEqual(await level(' (T-002)'), ['gpt-9-sol', 'medio']);
+  assert.deepEqual(await level(''), ['opus', undefined]);
+});
+
+test('review-task: a finding task the engine wrote is reviewed by another family than the one of its class', async t => {
+  const row = '| revisor de tarefa (T-001) | revisa | medio | claude-code | sonnet, alto | |\n| revisor de tarefa (T-002) | revisa | medio | codex | modelo-codex, alto | |';
+  const engine = taskText('FIX-01').replace(/\| Harness e modelo \|.*/, '| Harness e modelo | `o que o plano dá aos implementadores da classe` |');
+  const p = await project(t, { id: 'FIX-01', row, files: { [`${dir}/tarefas/FIX-01.md`]: engine } });
+  assert.equal((await p.review()).data.reviewer.harness, 'codex');
+  const same = await project(t, { id: 'FIX-01', row: '| revisor de tarefa | revisa | medio | claude-code | sonnet, alto | |', files: { [`${dir}/tarefas/FIX-01.md`]: engine } });
+  assert.match((await text(same.root, 'review-task', 'ENT-001', 'FIX-01')).out, /mesma família/);
+});
+
 test('review-task: with no executable reviewer in the plan it gives the request without a call', async t => {
   const p = await project(t, { row: '' });
   const r = await p.review();
@@ -689,3 +718,23 @@ test('harness-run: the effort of a reviewer is compared with the agents table, n
   assert.deepEqual(high.data.runs[0].planned, { model: 'modelo-codex', effort: 'high' });
   await cli(p.root, 'harness-run', 'wait', '--max', '30');
 });
+
+for (const [harness, planned, other, model = () => 'gpt-9-sol'] of [
+  ['codex', 'gpt-9-sol, alto', 'gpt-9-sol, baixo'],
+  ['claude-code', 'sonnet, alto', 'sonnet, baixo', () => 'sonnet'],
+  ['antigravity', 'gemini-x-high', 'gemini-x-low', (effort) => (effort === 'alto' ? 'gemini-x-high' : 'gemini-x-low')],
+]) {
+  test(`harness-run: the effort planned for another task does not pass for this one (${harness})`, async t => {
+    const p = await project(t, { row: `| revisor de tarefa (T-001) | revisa | medio | ${harness} | ${planned} | |`, extra: `| revisor de tarefa (T-002) | revisa | medio | ${harness} | ${other} | |` });
+    const start = (effort, task = 'T-001') => cli(p.root, 'harness-run', 'start', '--harness', harness, '--agent', 'task-reviewer', '--model', model(effort),
+      '--effort', effort, '--prompt', 'Leia', '--answer', `.baco/logs/${task}.md`, '--ent', 'ENT-001', '--phase', '6', '--note', `${task} revisao 1`);
+    const low = await start('baixo');
+    assert.equal(low.code, 1);
+    assert.deepEqual(low.data.refused[0].params, { task: 'T-001', planned: 'high', effective: 'low', harness });
+    writeFileSync(ANSWER, 'Veredito: aprovado\n');
+    assert.equal((await start('alto')).code, 0);
+    // A task with no file tells nothing about its row: any combination of the plan passes, as before.
+    assert.equal((await start('baixo', 'T-002')).code, 0);
+    await cli(p.root, 'harness-run', 'wait', '--max', '30');
+  });
+}
