@@ -383,12 +383,18 @@ test('review-task: a run that left out a test file of the task is not enough for
   const body = p.request(await p.review('--no-tests', 'só roda no CI'));
   assert.match(body, /`test\/soma\.test\.js`.*só roda no CI/);
   assert.match(body, /-- test\/conta\.test\.js`.*1 teste/);
-  // Its folder, the file in another run, the whole layer, or options that say nothing about files.
-  for (const args of [['test/soma.test.js'], ['./test/soma.test.js', 'test/conta.test.js'], ['--bail'], []]) {
+  // The file, alone or with another, the whole layer, or arguments that name no test file.
+  for (const args of [['test/soma.test.js'], ['./test/soma.test.js', 'test/conta.test.js'], ['--bail'], ['--config', 'src/soma.js'], []]) {
     const q = await project(t, { tested: false });
     if (args.length) assert.equal((await q.runTests(...args)).code, 0);
     else assert.equal((await cli(q.wt, 'run-tests', '--layer', 'unit')).code, 0);
     assert.equal((await q.review()).code, 0, args.join(' '));
+  }
+  // An option next to the file that ran does not make up for the one left out.
+  for (const args of [['--bail', 'test/conta.test.js'], ['test/conta.test.js', '--grep=soma']]) {
+    const q = await project(t, { tested: false });
+    assert.equal((await q.runTests(...args)).code, 0);
+    assert.equal((await q.review()).data.error?.params.files, 'test/soma.test.js', args.join(' '));
   }
   // From the second review on, what matters is the code of the fix.
   await p.runTests();

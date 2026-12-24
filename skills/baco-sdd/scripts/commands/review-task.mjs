@@ -83,13 +83,14 @@ function testFiles(md) {
   return [...body.matchAll(/`([^`\n<>]+)`/g)].map((m) => m[1].trim()).filter(looksLikePath);
 }
 
-// Whether a run given `args` covers a test file: no argument, or one that names its path, the end of it or
-// a folder of it. An argument that is no path of the project (an option, a test name) does not tell which
-// files ran, so the run counts.
-function covers(args, file, tracked) {
+// Whether a run given `args` covers a test file. Only the arguments that name one of the project's `tests`
+// (its path, the end of it or a folder of it) tell which files ran; the others (an option and its value, a
+// test name) do not, so a run with none of the first kind counts.
+function covers(args, file, tests) {
   const names = (path, arg) => `/${path}`.includes(`/${arg}`) || `/${arg}`.endsWith(`/${path}`);
-  const paths = args.map((a) => normFile(a).replace(/:.*$/, '')); // `a.spec.ts:12`, `test_a.py::test_b`
-  return !paths.length || paths.some((a) => !looksLikePath(a) || names(file, a) || !tracked.some((f) => names(f, a)));
+  const named = args.map((a) => normFile(a).replace(/:.*$/, '')) // `a.spec.ts:12`, `test_a.py::test_b`
+    .filter((a) => looksLikePath(a) && tests.some((f) => names(f, a)));
+  return !named.length || named.some((a) => names(file, a));
 }
 
 // The latest run of each command recorded on code equal to HEAD's, as lines of the request, with the
@@ -289,9 +290,9 @@ export async function run(args, ctx) {
   // only the first review asks for all of them.
   let left = [];
   if (!last && proof.lines.length) {
-    const tracked = git(['ls-files', '-z'], folder).split('\0').filter(Boolean);
-    const tests = (config.tests?.patterns ?? []).map(globToRegExp);
-    left = files.map(normFile).filter((p) => tracked.includes(p) && tests.some((re) => re.test(p)) && !proof.runs.some((args) => covers(args, p, tracked)));
+    const patterns = (config.tests?.patterns ?? []).map(globToRegExp);
+    const tests = git(['ls-files', '-z'], folder).split('\0').filter((p) => patterns.some((re) => re.test(p)));
+    left = files.map(normFile).filter((p) => tests.includes(p) && !proof.runs.some((args) => covers(args, p, tests)));
   }
   if (!problem && (!proof.lines.length || left.length) && f['no-tests'] === undefined) {
     const layers = testLayers(config, { quick: true });
