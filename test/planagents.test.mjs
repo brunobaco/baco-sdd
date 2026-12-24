@@ -171,6 +171,19 @@ test('what the model column says again of a tool that has its own model is not f
   assert.deepEqual(review(plan(used, row('codex: gpt-9-sol; reserva: claude-code', 'alto; reserva: opus, baixo'))), ['codex gpt-9-sol high', 'claude-code opus low']);
 });
 
+test('a tool that has its model and effort leaves a value another one still needs', () => {
+  const used = row('codex', 'gpt-9-sol, alto; gpt-9-astra, alto', { role: 'implementador' });
+  const read = (harness, models, id = 'T-001', cls = 'standard') => review(plan(used, row(harness, models)), { id, cls });
+  for (const [id, effort] of [['T-001', 'low'], ['T-002', 'medium']])
+    assert.deepEqual(read('claude-code/opus@alto; reserva: codex', 'T-001: baixo; T-002: médio', id), ['claude-code opus high', `codex gpt-9-sol ${effort}`]);
+  assert.deepEqual(read('claude-code/opus@alto; reserva: codex', 'arriscada: médio; demais: baixo', 'T-001', 'risky'), ['claude-code opus high', 'codex gpt-9-sol medium']);
+  assert.deepEqual(read('antigravity; reserva: claude-code: opus, alto; reserva: codex', 'gemini-8-neon-high; reserva: baixo'), ['antigravity gemini-8-neon-high high', 'claude-code opus high', 'codex gpt-9-sol low']);
+  // The list that gives the effort of its own model, by task or by class, is its own.
+  assert.deepEqual(read('claude-code: opus; reserva: codex', 'T-001: opus, alto; T-002: opus, médio; baixo', 'T-002'), ['claude-code opus medium', 'codex gpt-9-sol low']);
+  assert.deepEqual(read('claude-code: opus; reserva: codex', 'arriscada: alto; demais: médio; reserva: baixo'), ['claude-code opus medium', 'codex gpt-9-sol low']);
+  assert.deepEqual(read('claude-code: opus; reserva: claude-code', 'alto; opus, baixo'), ['claude-code opus high', 'claude-code opus low']);
+});
+
 // Every pair of tools, in each way the README of the engine lets a plan write them, with the answer known
 // from what was written: no form may lose a model or an effort, or give it to the other tool.
 test('two tools and their models are read the same in every form a plan may write them', () => {
@@ -208,6 +221,41 @@ test('two tools and their models are read the same in every form a plan may writ
     }
   }
   assert.ok(read > 30000, String(read));
+  assert.deepEqual(wrong.slice(0, 5), []);
+});
+
+test('a list by class or by task of one tool, of the other or of both is read in every form', () => {
+  const used = row('codex', 'gpt-9-sol, alto; gpt-9-astra, alto', { role: 'implementador' });
+  const effort = { alto: 'high', médio: 'medium', baixo: 'low' };
+  const tools = {
+    'claude-code': [{ text: 'claude-code' }, { text: 'claude-code/opus', model: 'opus' }, { text: 'claude-code: opus', model: 'opus' }, { text: 'claude-code: opus, alto', model: 'opus', effort: 'alto' }],
+    codex: [{ text: 'codex' }, { text: 'codex/astra', model: 'gpt-9-astra' }, { text: 'codex/astra@baixo', model: 'gpt-9-astra', weak: 'baixo' }, { text: 'codex: gpt-9-astra', model: 'gpt-9-astra' }],
+  };
+  // What each cell gives to T-001 (risky) and to T-002 (standard).
+  const cells = (model, one) => [
+    { text: `${model}, ${one}`, model, efforts: [one, one] }, { text: one, efforts: [one, one] },
+    ...[['arriscada', 'demais'], ['T-001', 'T-002']].flatMap(([a, b]) => [
+      { list: a, text: `${a}: ${model}, ${one}; ${b}: ${model}, médio`, model, efforts: [one, 'médio'] },
+      { list: a, text: `${a}: ${one}; ${b}: médio`, efforts: [one, 'médio'] },
+    ]),
+  ];
+  const joins = [(a, b) => `${a}; ${b}`, (a, b) => `${a}; reserva: ${b}`, (a, b) => `principal: ${a}; reserva: ${b}`, (a, b) => `1. ${a}; 2. ${b}`];
+  const answer = (h, tool, cell, n) => `${h} ${tool.model ?? cell.model ?? { codex: 'gpt-9-sol', 'claude-code': 'sonnet' }[h]} ${effort[tool.effort ?? cell.efforts[n] ?? tool.weak]}`;
+  const wrong = [];
+  let read = 0;
+  for (const [a, b] of [['claude-code', 'codex'], ['codex', 'claude-code']]) for (const ta of tools[a]) for (const tb of tools[b]) {
+    for (const ma of cells(ta.model ?? { codex: 'gpt-9-astra', 'claude-code': 'opus' }[a], 'alto')) for (const mb of cells(tb.model ?? { codex: 'gpt-9-astra', 'claude-code': 'opus' }[b], 'baixo')) joins.forEach((join, i) => {
+      if (i === 0 && ma.list && mb.list && ma.list !== mb.list) return; // one list by class and by task
+      const pair = [`${ta.text}; reserva: ${tb.text}`, join(ma.text, mb.text)];
+      ['risky', 'standard'].forEach((cls, n) => {
+        const got = review(plan(used, row(...pair)), { id: `T-00${n + 1}`, cls }).join('; ');
+        const want = `${answer(a, ta, ma, n)}; ${answer(b, tb, mb, n)}`;
+        read += 1;
+        if (got !== want) wrong.push(`${pair.join(' | ')} (${cls}): ${got}, not ${want}`);
+      });
+    });
+  }
+  assert.ok(read > 8000, String(read));
   assert.deepEqual(wrong.slice(0, 5), []);
 });
 

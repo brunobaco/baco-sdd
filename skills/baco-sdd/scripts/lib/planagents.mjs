@@ -265,11 +265,12 @@ function modelGroups(cell, entries, vocab) {
 export const carries = (model, name) => fold(model) === fold(name) || fold(model).split(/[-/]/).includes(fold(name));
 
 // Each entry with the choices written for it: the ones after its own colon, else the first group of the model
-// cell it can use (of its harness, of its pinned family, then in order; a pinned family also goes with a group
-// that has only an effort). An effort alone after the colon (`codex: alto`) goes with the model of that group,
-// and a model alone with its effort (`repeated`: the group that says again what the entry has is not for the
-// next one). What comes after `reserva:` is for the first entry only when the others leave it. A group nobody
-// took stays with the harness that runs it (`spare`).
+// cell it can use (of its harness, of its pinned family, then in order). An effort alone after the colon
+// (`codex: alto`) goes with the model of that group. An entry that has its own model, or a pinned family, goes
+// with the group `about` it: only that model, or only an effort. With an effort of its own too, it takes the
+// group just so it does not go to the next entry, and only when there is one for each (`enough`). What comes
+// after `reserva:` is for the first entry only when the others leave it. A group nobody took stays with the
+// harness that runs it (`spare`).
 // `refused`: the entry has no model its tool runs, and one was written for it that the tool does not run (in
 // its own cell, or left over in the model cell when it got nothing there); the model of the level never takes
 // its place. The other entries of the row keep what the plan gave them.
@@ -285,24 +286,18 @@ function assign(entries, groups, config, vocab) {
   const isFor = (entry, group) => (group.harness ?? entry.harness) === entry.harness;
   const ofReserve = (entry, group) => group.reserve && entry === first && reserves.length > 0;
   const chosen = new Map(all.map((e) => [e, e.written.filter(mine(e))]));
-  const repeated = (entry, offered) => {
+  const enough = (g) => groups.length >= all.length || (g.reserve && groups.filter((x) => x.reserve).length >= reserves.length);
+  const about = (entry, model, effort) => (g) => isFor(entry, g) && g.choices.every((c) => [null, model].includes(c.model)) && (!effort || enough(g));
+  const take = (entry, offered) => {
     const [own, ...more] = chosen.get(entry);
     if (more.length) return;
-    const says = (model) => ({ choices: [c, ...rest], ...g }) => !rest.length && !c.tasks && !c.classes && c.model === model && isFor(entry, g)
-      && (!own.effort || g.reserve || groups.length >= all.length);
-    const group = offered.find(says(own.model)) ?? offered.find(says(null));
-    if (!group) return;
-    free.delete(group);
-    chosen.set(entry, [{ ...own, effort: own.effort ?? group.choices[0].effort }]);
-  };
-  const take = (entry, offered) => {
-    if (chosen.get(entry).length) return repeated(entry, offered);
     const fits = (g) => isFor(entry, g) && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin))));
-    const effortOnly = (g) => isFor(entry, g) && g.choices.every((c) => c.model === null);
-    const group = offered.find((g) => g.harness && fits(g)) ?? offered.find(fits) ?? offered.find(effortOnly);
+    const group = own ? offered.find(about(entry, own.model, own.effort))
+      : offered.find((g) => g.harness && fits(g)) ?? offered.find(fits) ?? offered.find(about(entry, null, entry.effort));
     if (!group) return;
     free.delete(group);
-    chosen.set(entry, group.choices.filter(mine(entry)));
+    if (!own) chosen.set(entry, group.choices.filter(mine(entry)));
+    else if (!own.effort) chosen.set(entry, group.choices.map((c) => ({ ...c, model: own.model })));
   };
   if (first) take(first, groups.filter((g) => !ofReserve(first, g)));
   for (const entry of reserves) take(entry, [...free]);
