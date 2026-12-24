@@ -2,11 +2,10 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveryDir, ENT_ID, nextNumber, readPlanHeader } from '../lib/delivery.mjs';
 import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
-import { fold, readText, tables } from '../lib/markdown.mjs';
+import { fold, readText } from '../lib/markdown.mjs';
 import { qaPathFor } from '../lib/qa.mjs';
 import { t } from '../lib/messages.mjs';
-import { harnessTool } from '../lib/config.mjs';
-import { modelEffort, normalizeEffort } from '../lib/plannedeffort.mjs';
+import { agentRows, runnable } from '../lib/planagents.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
 import { alwaysFocus, citationProblem } from '../lib/verdict.mjs';
 import { readFindingTask } from './import-verdict.mjs';
@@ -25,30 +24,9 @@ function planMode(plan) {
 
 // Use the primary entry of the approved agents table. Never pick a reserve or
 // invent a model or effort when the plan has no executable assignment.
-function assignments(plan, config) {
-  const result = [];
-  for (const { headers, rows } of tables(plan)) {
-    const columns = headers.map(fold);
-    const column = name => columns.indexOf(name);
-    if (column('papel') < 0 || column('harness') < 0) continue;
-    for (const { cells } of rows) {
-      const cell = name => cells[column(name)] ?? '';
-      const role = fold(cell('papel')).replace(/^baco[:-]/, '').replace(/_/g, '-');
-      const agent = /^(revisor final|revisao final|final-reviewer)$/.test(role) ? 'final-reviewer'
-        : /^(revisor (do )?pr|revisao (do )?pr|pr-reviewer)$/.test(role) ? 'pr-reviewer' : null;
-      const harness = /^[a-z0-9._-]+/i.exec(cell('harness'))?.[0];
-      if (!agent || !harness) continue;
-      const tool = harnessTool(config, harness);
-      const primary = (cell('modelo e esforco') || cell('modelo')).split(';')[0].replace(/^[\w.-]+:\s*/, '');
-      const [name, word] = primary.trim().replace(/\/(alto|medio|baixo|high|medium|low)$/i, ', $1').split(/[,\s()]+/);
-      const level = fold(cell('nivel'));
-      const model = name && !normalizeEffort(name) ? name : config.harnesses[harness]?.models?.[level];
-      const effort = normalizeEffort(word || cell('esforco') || name) ?? (tool === 'antigravity' ? modelEffort(model) : null);
-      if (model && ['low', 'medium', 'high'].includes(effort)) result.push({ agent, harness, model, effort });
-    }
-  }
-  return result;
-}
+const assignments = (plan, config) => agentRows(plan, config)
+  .filter(r => ['final-reviewer', 'pr-reviewer'].includes(r.role) && runnable(r.options[0]))
+  .map(r => ({ agent: r.role, ...r.options[0] }));
 
 function reviewerCalls(ctx, plan, ent, data, brief) {
   const { root, config, lang } = ctx;

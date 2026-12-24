@@ -36,6 +36,23 @@ function fastLayers(config) {
 
 const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 
+// Every file of a task folder that is not in HEAD as it is on disk (staged, changed or untracked).
+export const uncommitted = (folder) => new Set([
+  ...names(folder, ['diff', '--no-renames', '--name-only', '-z', 'HEAD']),
+  ...names(folder, ['diff', '--cached', '--no-renames', '--name-only', '-z']),
+  ...names(folder, ['ls-files', '-z', '--others', '--exclude-standard']),
+]);
+
+// What HEAD is compared with to see what the task changed since the commit `reviewed`: that commit
+// or, when the delivery branch was brought into the task folder after it, the tree of the clean merge of
+// both, so what came from the delivery does not count. `base` is null when git cannot compute that merge.
+export function reviewBase(folder, reviewed, delivery) {
+  const brought = mergeBases('HEAD', delivery, folder).filter(base => !isAncestor(base, reviewed, folder));
+  if (!brought.length) return { base: reviewed, brought: false, conflicts: [] };
+  const merged = brought.length === 1 ? mergeTree(reviewed, brought[0], folder) : null;
+  return { base: merged?.tree ?? null, brought: true, conflicts: merged?.conflicts ?? [] };
+}
+
 // True when the task's code at HEAD is still the code reviewed at `reviewed`. Bringing the delivery
 // branch into the task folder after the review (for browser tests, say) keeps the approval only when
 // HEAD's code is exactly a clean merge of the reviewed commit with the newest delivery commit HEAD
@@ -44,12 +61,9 @@ const names = (root, args) => git(args, root).split('\0').filter(Boolean);
 // the task's side), a change slipped into the merge commit and a merge of another branch.
 function reviewedCodeIsCurrent(folder, reviewed, delivery, code, docs) {
   if (!reviewed) return false;
-  const brought = mergeBases('HEAD', delivery, folder).filter(base => !isAncestor(base, reviewed, folder));
-  if (!brought.length) return diffQuiet(reviewed, 'HEAD', code, folder);
-  if (brought.length > 1) return false;
-  const merged = mergeTree(reviewed, brought[0], folder);
-  if (!merged || merged.conflicts.some(path => !path.startsWith(docs + '/'))) return false;
-  return diffQuiet(merged.tree, 'HEAD', code, folder);
+  const { base, conflicts } = reviewBase(folder, reviewed, delivery);
+  if (!base || conflicts.some(path => !path.startsWith(docs + '/'))) return false;
+  return diffQuiet(base, 'HEAD', code, folder);
 }
 
 // The newest commit of HEAD's first-parent line made before the uncommitted report was last written
@@ -57,6 +71,12 @@ function reviewedCodeIsCurrent(folder, reviewed, delivery, code, docs) {
 function commitBefore(folder, seconds) {
   return git(['rev-list', '--first-parent', '-1', '--before=@' + (seconds - 1), 'HEAD'], folder) || null;
 }
+
+// The commit a report judged: the one before it was last written while uncommitted (`changed`), else
+// the commit that recorded it.
+export const reviewedCommit = (folder, report, changed) => (changed
+  ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
+  : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder) || null);
 
 function validateTask(task, ent, ctx, linked) {
   const { root } = ctx;
@@ -75,18 +95,12 @@ function validateTask(task, ent, ctx, linked) {
   const data = { task, branch, report, merge: null, removed: false };
   if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };
   removeSandboxEmptyStubs(folder);
-  const dirty = new Set([
-    ...names(folder, ['diff', '--no-renames', '--name-only', '-z', 'HEAD']),
-    ...names(folder, ['diff', '--cached', '--no-renames', '--name-only', '-z']),
-    ...names(folder, ['ls-files', '-z', '--others', '--exclude-standard']),
-  ]);
+  const dirty = uncommitted(folder);
   const changed = dirty.delete(report);
   if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
   const docs = relative(folder, dir).split('\\').join('/');
   const code = ['.', ':(exclude)' + docs + '/**'];
-  const reviewed = changed
-    ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
-    : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder);
+  const reviewed = reviewedCommit(folder, report, changed);
   if (!reviewedCodeIsCurrent(folder, reviewed, 'refs/heads/baco/' + ent, code, docs)) {
     return { error: failure(4, 'close.approval', { task, report }, data) };
   }
