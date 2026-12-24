@@ -51,11 +51,11 @@ test('task IDs: a range names every task in it', () => {
 
 test('one row: reserves by comma or semicolon, account notes and pinned reserves', () => {
   const full = ['codex gpt-9-astra high', 'antigravity gemini-8-neon-high high', 'antigravity gemini-8-carbon-low low'];
-  assert.deepEqual(review(plan(row('`codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo`', '`gpt-9-astra`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low`'))), full);
+  assert.deepEqual(review(plan(row('`codex` (2 contas); reservas: `antigravity`, `antigravity/carbon@baixo`', '`gpt-9-astra`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low`'))), full);
   assert.deepEqual(review(plan(row('codex; reserva: antigravity; reserva: antigravity/carbon@baixo', 'gpt-9-astra, high; reserva: gemini-8-neon-high; gemini-8-carbon-low'))), full);
-  assert.deepEqual(review(plan(row('`codex` (1 conta); reservas: `antigravity` Gemini (5 contas*), `antigravity/carbon@baixo` (5 contas, menos independente)',
+  assert.deepEqual(review(plan(row('`codex` (2 contas); reservas: `antigravity` Gemini (4 contas*), `antigravity/carbon@baixo` (4 contas, menos independente)',
     '`codex`: `gpt-9-astra`, `high`; reservas: `antigravity`: `gemini-8-neon-high`; `antigravity`: `gemini-8-carbon-low`'))), full);
-  assert.deepEqual(review(plan(row('codex (6), antigravity (5), antigravity (5), com filtro abaixo', 'gpt-9-astra high, gemini-8-neon-high, gemini-8-carbon-low'))), full);
+  assert.deepEqual(review(plan(row('codex (2), antigravity (4), antigravity (4), com a divisão abaixo', 'gpt-9-astra high, gemini-8-neon-high, gemini-8-carbon-low'))), full);
   // The list whole in the Harness column, as references/planning.md shows it.
   assert.deepEqual(review(plan(row('`antigravity (4 contas): gemini-8-neon-high; reserva: claude-code: opus, baixo`', 'conforme a lista'))),
     ['antigravity gemini-8-neon-high high', 'claude-code opus low']);
@@ -64,9 +64,9 @@ test('one row: reserves by comma or semicolon, account notes and pinned reserves
 });
 
 test('what a note says is never read as a harness or a model', () => {
-  assert.deepEqual(review(plan(row('antigravity (claude-code sai da lista: mesma família; codex fora desde ontem, por decisão)', 'gemini-8-neon-high'))), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(review(plan(row('antigravity (claude-code não entra: mesma família; codex fora desde ontem, por decisão)', 'gemini-8-neon-high'))), ['antigravity gemini-8-neon-high high']);
   assert.deepEqual(review(plan(row('claude-code; codex fora desde ontem', 'opus, alto'))), ['claude-code opus high']);
-  assert.deepEqual(review(plan(row('`codex`, que não construiu nada; reserva se `codex` esgotar: dividida por parte, back-end com `antigravity`', '`gpt-9-astra`, alto'))), ['codex gpt-9-astra high']);
+  assert.deepEqual(review(plan(row('`codex`, que não escreveu nada; reserva se `codex` ficar sem cota: uma por parte, back-end com `antigravity`', '`gpt-9-astra`, alto'))), ['codex gpt-9-astra high']);
   // Nothing readable: no model at all, never a word of the sentence.
   for (const models of ['conforme a lista', 'o do papel', '-', '']) {
     assert.deepEqual(review(plan(row('opencode', models))), ['opencode null null'], models);
@@ -125,6 +125,19 @@ test('a model the plan wrote and its tool cannot run is never replaced by the on
     ['claude-code: opus, alto; reserva: antigravity: gpt-9-sol', 'alto'], ['claude-code; reserva: antigravity', 'opus, alto; reserva: gpt-9-sol, alto']]) {
     assert.deepEqual(read(row(harness, models)), ['claude-code opus high', 'antigravity null null'], `${harness} | ${models}`);
   }
+  // What comes after `reserva:` in the model cell is never of the first entry, not even the refusal.
+  const strong = { harnesses: { ...exact.harnesses, codex: { models: { medio: 'gpt-9-astra' } } } };
+  for (const [harness, models, expected] of [['antigravity; reserva: claude-code', 'alto; reserva: gpt-9-sol, alto', ['antigravity gemini-8-neon-high high', 'claude-code null null']],
+    ['antigravity; reserva: claude-code', 'reserva: gpt-9-sol, alto', ['antigravity gemini-8-neon-high high', 'claude-code null null']],
+    ['antigravity; reserva: claude-code', 'gpt-9-sol, alto; reserva: opus, alto', ['antigravity null null', 'claude-code opus high']],
+    ['codex: alto; reserva: codex/sol@baixo', 'reserva: gpt-9-sol, baixo', ['codex gpt-9-astra high', 'codex gpt-9-sol low']],
+    ['codex; reserva: antigravity', 'gpt-9-sol, alto; reserva: codex: gpt-9-luna, baixo', ['codex gpt-9-sol high', 'antigravity gemini-8-neon-high high']],
+    // The two cells in different orders: what the reserve leaves is of the first entry.
+    ['codex; reserva: claude-code', 'opus, alto; reserva: gpt-9-sol, alto', ['codex gpt-9-sol high', 'claude-code opus high']],
+    ['claude-code; reserva: antigravity', 'gemini-8-neon-high; reserva: opus, alto', ['claude-code opus high', 'antigravity gemini-8-neon-high high']]]) {
+    assert.deepEqual(shown(reviewerFor(agentRows(plan(row(harness, models)), strong), strong, { ids: ['T-001'], cls: 'standard' })), expected, `${harness} | ${models}`);
+  }
+  assert.deepEqual(read(row('codex', 'reserva: gpt-9-sol, alto')), ['codex gpt-9-sol high'], 'the only entry there is');
   // An effort alone beside the harness goes with the model of the other cell, not with the one of the level.
   for (const [harness, models, expected] of [['codex: alto', 'gpt-9-sol', ['codex gpt-9-sol high']], ['codex: alto', 'gpt-9-sol, baixo; reserva: gemini-8-neon-high', ['codex gpt-9-sol low']],
     ['codex: alto; reserva: claude-code: medio', 'gpt-9-sol; opus', ['codex gpt-9-sol high', 'claude-code opus medium']], ['codex: alto, gpt-9-sol', '-', ['codex gpt-9-sol high']], ['codex: alto', 'opus', ['codex null null']]]) {
@@ -238,10 +251,10 @@ test('unreadReviewers: names the tasks, the reviews and the reserves no command 
   // One review split by part needs one call per part, which the table alone does not give.
   const split = (role) => row('antigravity no back-end; claude-code no front-end; reservas antigravity/carbon@baixo e claude-code/fable@baixo', 'gemini-8-neon-high no back-end; opus, high no front-end; reservas: gemini-8-carbon-low e fable, low', { role });
   assert.deepEqual(unread(good, split('revisor final'), split('revisor do PR (dividido por parte)')), { tasks: [], roles: ['final-reviewer', 'pr-reviewer'], reserves: [] });
-  assert.deepEqual(unread(good, row('parte back-end/contrato: `antigravity` (5 contas); parte front-end: `codex` (1 conta)', 'back-end: `antigravity`: `gemini-8-neon-high`; front-end: `codex`: `gpt-9-astra`, `high`', { role: 'revisor final e do PR' })).roles, ['final-reviewer', 'pr-reviewer']);
+  assert.deepEqual(unread(good, row('parte back-end/API: `antigravity` (4 contas); parte front-end: `codex` (2 contas)', 'back-end: `antigravity`: `gemini-8-neon-high`; front-end: `codex`: `gpt-9-astra`, `high`', { role: 'revisor final e do PR' })).roles, ['final-reviewer', 'pr-reviewer']);
   const half = (part, harness, models) => row(harness, models, { role: `revisor do PR, ${part}` });
   assert.deepEqual(unread(good, half('back-end', 'antigravity', 'gemini-8-neon-high'), half('front-end', 'claude-code', 'opus, alto')).roles, ['pr-reviewer']);
-  assert.deepEqual(unread(good, row('codex (6 contas), a única família que não constrói; reserva: dividida por parte, back-end com antigravity Gemini e front-end com claude-code; depois antigravity/carbon (back-end) e claude-code/fable (front-end)',
+  assert.deepEqual(unread(good, row('codex (2 contas), que não escreveu nada; reserva: uma por parte, back-end com antigravity Gemini e front-end com claude-code; depois antigravity/carbon (back-end) e claude-code/fable (front-end)',
     '`gpt-9-astra`, high; `gemini-8-neon-high` e `opus`, alto; `gemini-8-carbon-low`; `fable`, baixo', { role: 'revisor final (`final_reviewer`)' })), { tasks: [], roles: [], reserves: [] });
 });
 

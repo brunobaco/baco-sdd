@@ -456,7 +456,7 @@ test('review-round reads one row for both reviews and never calls a model by the
   const root = await project(t, 'review:\n  mode: enxuto\n  focus:\n    always: [login]\nharnesses:\n  codex:\n    models: { forte: astra, medio: sol }\n');
   const path = dir + '/plano.md';
   const table = '| Papel | O que faz | Nível | Harness | Modelo e esforço |\n|---|---|---|---|---|\n';
-  const both = '| revisor final e do PR | uma revisão do conjunto | medio | `codex` (6 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `gpt-9-sol`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` |\n';
+  const both = '| revisor final e do PR | uma revisão do conjunto | medio | `codex` (2 contas); reservas: `antigravity`, `antigravity/carbon@baixo` | `gpt-9-sol`, alto; `gemini-8-neon-high`; `gemini-8-carbon-low` |\n';
   const withTable = (rows) => read(root, path).replace(/\| Papel[\s\S]*$/, table + rows);
   commit(root, { [path]: withTable(both) }, 'table');
   write(root, '.baco/junit/a.xml', '<testsuite><testcase name="[CA-001] a"/><testcase name="[CA-002] b"/></testsuite>');

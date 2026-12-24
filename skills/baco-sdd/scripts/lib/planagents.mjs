@@ -241,7 +241,8 @@ function segmentOf(piece, vocab) {
 }
 
 // The choices of a `Modelo e esforço` cell, one group per entry of the `Harness` cell: a list by class or
-// by task is one group, and a list by commas has one name per entry.
+// by task is one group, and a list by commas has one name per entry. `reserve`: the group comes after a
+// `reserva:`, so it is not of the first entry.
 function modelGroups(cell, entries, vocab) {
   const keys = (choices) => choices.flatMap((c) => [...(c.tasks ?? []), ...(c.classes ?? [])]);
   const groups = [];
@@ -250,47 +251,51 @@ function modelGroups(cell, entries, vocab) {
     const last = groups.at(-1);
     const [own, before] = [keys(choices), last ? keys(last.choices) : []];
     if (own.length && before.length && !reserve && harness === last.harness && !own.some((k) => before.includes(k))) last.choices.push(...choices);
-    else groups.push({ harness, choices });
+    else groups.push({ harness, reserve: reserve || Boolean(last?.reserve), choices });
   }
   const all = groups.flatMap((g) => g.choices);
   const listed = groups.length < entries.length && all.length === entries.length && !keys(all).length && groups.every((g) => !g.harness);
-  return listed ? all.map((c) => ({ harness: null, choices: [c] })) : groups;
+  return listed ? groups.flatMap((g) => g.choices.map((c) => ({ ...g, choices: [c] }))) : groups;
 }
 
 // Whether a model is of the family `name`: `gpt-9-astra` carries `astra`.
 export const carries = (model, name) => fold(model) === fold(name) || fold(model).split(/[-/]/).includes(fold(name));
 
-// Each entry with the choices written for it: by its own colon, by the harness, by the pinned family, then in
-// order. An effort alone after the colon (`codex: alto`) goes with the model of the other cell. A group left
-// over (a reserve only the model cell names) stays with the harness that runs it.
+// Each entry with the choices written for it: the ones after its own colon, else the first group of the model
+// cell it can use (of its harness, of its pinned family, then in order). An effort alone after the colon
+// (`codex: alto`) goes with the model of that group. What comes after `reserva:` is for the first entry only
+// when the others leave it. A group nobody took stays with the harness that runs it (`spare`).
 // `refused`: the entry has no model its tool runs, and one was written for it that the tool does not run (in
-// its own cell, or left over in the model cell for its harness or for none); the model of the level never
-// takes its place. The other entries of the row keep what the plan gave them.
+// its own cell, or left over in the model cell when it got nothing there); the model of the level never takes
+// its place. The other entries of the row keep what the plan gave them.
 function assign(entries, groups, config, vocab) {
+  const all = entries.map((e) => {
+    const spec = e.spec ? choicesOf(e.spec, vocab) : [];
+    return { ...e, effort: e.effort ?? spec.find((c) => !c.model)?.effort ?? null, written: spec.filter((c) => c.model) };
+  });
+  const [first, ...reserves] = all;
   const free = new Set(groups);
   const runs = (entry, model) => canRun(config, entry.harness, model);
   const mine = (entry) => (c) => c.model === null || runs(entry, c.model);
-  const take = (entry, harness) => {
-    const group = [...free].find((g) => g.harness === harness && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin)))));
-    if (!group) return null;
+  const isFor = (entry, group) => (group.harness ?? entry.harness) === entry.harness;
+  const ofReserve = (entry, group) => group.reserve && entry === first && reserves.length > 0;
+  const chosen = new Map(all.map((e) => [e, e.written.filter(mine(e))]));
+  const take = (entry, offered) => {
+    if (chosen.get(entry).length) return;
+    const fits = (g) => isFor(entry, g) && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin))));
+    const group = offered.find((g) => g.harness && fits(g)) ?? offered.find(fits);
+    if (!group) return;
     free.delete(group);
-    return group.choices.filter(mine(entry));
+    chosen.set(entry, group.choices.filter(mine(entry)));
   };
-  const own = entries.map((e) => {
-    const spec = e.spec ? choicesOf(e.spec, vocab) : [];
-    const written = spec.filter((c) => c.model);
-    const listed = written.filter(mine(e));
-    return {
-      entry: { ...e, effort: e.effort ?? spec.find((c) => !c.model)?.effort ?? null },
-      written: [e.pin, ...written.map((c) => c.model)].filter(Boolean),
-      choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [],
-    };
-  });
+  if (first) take(first, groups.filter((g) => !ofReserve(first, g)));
+  for (const entry of reserves) take(entry, [...free]);
+  if (first) take(first, [...free]);
   const left = [...free].flatMap((g) => g.choices.filter((c) => c.model)
-    .map((c) => ({ harness: g.harness, entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && runs(e, c.model)), choices: [c] })));
-  const refused = ({ entry, written, choices }) => !choices.some((c) => c.model) && !(entry.pin && runs(entry, entry.pin))
-    && (written.length > 0 || left.some((s) => !s.entry && (s.harness ?? entry.harness) === entry.harness));
-  return { own: own.map((o) => ({ ...o, refused: refused(o) })), spare: left.filter((s) => s.entry) };
+    .map((c) => ({ ...g, entry: all.find((e) => isFor(e, g) && runs(e, c.model)), choices: [c] })));
+  const refused = (entry, choices) => !choices.some((c) => c.model) && !(entry.pin && runs(entry, entry.pin))
+    && Boolean(entry.pin || entry.written.length || (!choices.length && left.some((s) => !s.entry && isFor(entry, s) && !ofReserve(entry, s))));
+  return { own: all.map((entry) => ({ entry, choices: chosen.get(entry), refused: refused(entry, chosen.get(entry)) })), spare: left.filter((s) => s.entry) };
 }
 
 // The choices for one task, the one to call first: those that name it, then those of its class, then of the
