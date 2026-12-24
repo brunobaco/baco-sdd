@@ -43,6 +43,13 @@ test('describeEvent: one short event per command that knows the delivery; none f
   const tests = describeEvent('run-tests', { _: [], flags: { layer: 'unit', quick: true } }, ctx, { code: 1, data: { runs: [{ layer: 'unit', quick: true, exit: 1, failures: [{}, {}] }] } });
   assert.deepEqual(tests, { ent: 'ENT-001', task: 'T-002', kind: 'run-tests', code: 1, detail: { layers: 'unit --quick', failures: 2 } });
   assert.equal(describeEvent('run-tests', { _: [], flags: {} }, ctx, { code: 64, data: {} }), null);
+  // What was tested goes along when the run says it: the commit, the files given and the count.
+  const proof = (over, passed = [2, 3]) => describeEvent('run-tests', { _: [], flags: {}, passthrough: ['test/a.test.js'] }, ctx, {
+    code: 0, data: { runs: passed.map((n, i) => ({ layer: `l${i}`, quick: true, exit: 0, failures: [], passed: n })), commit: 'abc1234', dirty: false, ...over },
+  }).detail;
+  assert.deepEqual(proof({}), { layers: 'l0 --quick, l1 --quick', failures: 0, commit: 'abc1234', args: ['test/a.test.js'], passed: 5 });
+  assert.equal(proof({ dirty: true }).dirty, true);
+  assert.equal('passed' in proof({}, [null]), false, 'no JUnit, no count');
   const cost = describeEvent('cost', { _: ['add', 'ENT-002'], flags: { agent: 'task-reviewer', model: 'm', effort: 'alto', note: 'T-004 round 2' } }, { branch: 'main' }, { code: 0, data: {} });
   assert.equal(cost.ent, 'ENT-002');
   assert.equal(cost.kind, 'cost');

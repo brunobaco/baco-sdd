@@ -576,6 +576,8 @@ export async function run(args, ctx) {
     if (extension?.refused) return extension.refused;
     if (extension?.nothing) return extension.nothing;
     if (extension) planned = { steps: extension.steps };
+    // The code this run proves, for the event log (lib/events.mjs).
+    const tested = { commit: gitText(['rev-parse', '--short', 'HEAD'], ctx.root), dirty: treeDirty(ctx.root, ctx.config) };
     const runs = [];
     const messages = [];
     let code = 0;
@@ -674,6 +676,7 @@ export async function run(args, ctx) {
       const result = {
         layer, quick: false, command, exit, junitWritten: written.length > 0, junitReports: written.map((f) => relative(ctx.root, join(stage, f))),
         seconds, waitedSeconds: round1(lock.waitedMs), output: capture ? r.output : null, log: logRel, failures,
+        passed: written.length ? passing.length : null,
       };
       if (proven) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
       else {
@@ -697,7 +700,7 @@ export async function run(args, ctx) {
     async function retryFailures() {
       const { stamp } = extension;
       const flaky = () => classifyFailures(stamp).failures.filter((f) => f.status === 'flaky');
-      const stop = (stopCode, key, params) => ({ code: stopCode, data: { runs }, messages: key ? [...messages, { key, params }] : messages });
+      const stop = (stopCode, key, params) => ({ code: stopCode, data: { runs, ...tested }, messages: key ? [...messages, { key, params }] : messages });
       const openIn = (layer) => classifyFailures(stamp).failures.filter((f) => f.layer === layer && f.status === 'unproven');
       say('runtests.affected.retry', { tests: failureLabels(extension.retry), count: FLAKY_PASSES });
       for (const layer of [...new Set(extension.retry.map((f) => f.layer))]) {
@@ -782,7 +785,7 @@ export async function run(args, ctx) {
       if (r.error) return { code: 65, messages: [{ key: 'runtests.spawn_error', params: { layer, message: r.error.message } }] };
       if (stage && r.exit === 0 && !junitWritten) return { code: 65, messages: [{ key: 'runtests.parallel_no_junit', params: { layer } }] };
       const logRel = logFd !== null ? log.rel : null;
-      const result = { layer, quick, command, exit, junitWritten, junitReports: paths.map((file) => relative(ctx.root, file)), seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures };
+      const result = { layer, quick, command, exit, junitWritten, junitReports: paths.map((file) => relative(ctx.root, file)), seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures, passed: junitWritten ? cases.filter((c) => c.status === 'passed').length : null };
       if (exit === 0) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
       else {
         layerMessages.push({ key: 'runtests.failed', params: { layer, exit: exit ?? r.signal, seconds } });
@@ -813,7 +816,7 @@ export async function run(args, ctx) {
     }
     if (extension) {
       recordExtension({ ctx, extension, runs, proofs, code, junitDir, started: batteryStart, messages, say });
-      return { code, data: { runs }, messages };
+      return { code, data: { runs, ...tested }, messages };
     }
     if (stampBase?.head) {
       try {
@@ -856,7 +859,7 @@ export async function run(args, ctx) {
         say('runtests.stamp_failed', { path: STAMP_FILE, message: error.message });
       }
     }
-    return { code, data: { runs }, messages };
+    return { code, data: { runs, ...tested }, messages };
   } finally {
     state.layerLock?.release();
     state.reportLock?.release();
