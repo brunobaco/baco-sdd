@@ -1,0 +1,345 @@
+// A review is not refused for its form alone: earlier findings have their own section, lines without a
+// severity are observations, and everything that looks like a real finding is still refused or counted.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { main } from '../skills/baco-sdd/scripts/baco.mjs';
+import { git } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { parseVerdict, leanOutcome, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { makeRepo, commit } from './helpers/tmprepo.mjs';
+
+const CASE_1 = [
+  'Veredito: aprovado', '',
+  '## Achados', '',
+  'Nenhum achado crítico, importante ou sugestão.', '',
+  '- **Carrinho.** `src/a.js:12` soma os itens. Segue a [tabela de preços](https://example.com/doc).',
+  '- **Testes novos.** O caso [CT-070] confere a recusa.', '',
+].join('\n');
+const CASE_2 = [
+  'Veredito: aprovado', '',
+  '## Achados anteriores', '',
+  '- [fechado] Revisão 01, CA-001. `src/a.js:10-14` - O total passou a incluir o frete.',
+  '- [aberto] Revisão 02, sugestão. `src/a.js:20` - O nome segue longo.', '',
+  '## Achados', '',
+  '- [sugestão] [impacto: fora] `src/a.js:30` - Caso raro.', '',
+].join('\n');
+
+const MODES = [['full', {}], ['lean', { lean: true }]];
+const doc = (verdict, section, ...lines) => [`Veredito: ${verdict}`, `## ${section}`, ...lines, ''].join('\n');
+const refused = (md, options, key) => assert.throws(() => parseVerdict(md, options),
+  (e) => e instanceof VerdictError && (!key || e.reason.key === `verdict.reason.${key}`), md);
+
+test('positive notes listed under Achados are observations, not malformed findings', () => {
+  for (const [, options] of MODES) {
+    const v = parseVerdict(CASE_1, options);
+    assert.equal(v.verdict, 'aprovado');
+    assert.deepEqual(v.findings, []);
+    assert.equal(v.observations.length, 2);
+    assert.match(v.observations[1], /\[CT-070\]/);
+  }
+});
+
+test('lines that start with an identifier or a link are observations', () => {
+  const v = parseVerdict(doc('aprovado', 'Achados',
+    '- [CT-070] confere a recusa.', '- **[CA-235]** coberto.', '- [ADR-012], [RF-EMP-001] respeitados.',
+    '- [texto](https://example.com) foi seguido.', '1. o caso usa [alto] no meio.'));
+  assert.deepEqual(v.findings, []);
+  assert.equal(v.observations.length, 5);
+});
+
+test('a finding that is only badly written is still refused', () => {
+  const lines = [
+    '- src/a.js:1 [crítico] falha', '- O caso [CA-001] quebra [importante] aqui', '- crítico: falha', '- **Crítico** falha',
+    '- [alto] src/a.js:1 - falha', '- [bloqueante] falha', '- src/a.js:1 [bloqueante] falha', '- [x] falha',
+    '- [impacto: risco] src/a.js:1 - falha', '- src/a.js:1 [impacto: risco] falha', '- [cita: CA-001] falha',
+    '- [CA-001] [crítico] falha', '- [CA-001] crítico: falha', '- [CA-001] [impacto: risco] falha',
+    '- [texto](https://example.com) [crítico] falha', '- [crítico]',
+  ];
+  for (const [, options] of MODES) {
+    for (const line of lines) refused(doc('aprovado', 'Achados', line), options, 'malformed_finding');
+  }
+});
+
+test('earlier findings have their own section, with or without brackets or bold', () => {
+  for (const [, options] of MODES) {
+    const v = parseVerdict(CASE_2, options);
+    assert.deepEqual(v.findings.map((f) => f.severity), ['sugestão']);
+    assert.deepEqual(v.previous.map((p) => [p.resolved, p.severity, p.location]),
+      [[true, null, 'src/a.js:10-14'], [false, 'sugestão', 'src/a.js:20']]);
+    assert.equal(v.observations, undefined);
+  }
+  const v = parseVerdict(doc('aprovado', 'Achados da revisão anterior',
+    '- fechado: `src/a.js` - ok', '- **Fechado** FIX-01 sem sobra', '- INT-02 (importante): resolvido',
+    '- [corrigido] T-003 src/b.js:2 - ok', '- Revisão 01 sem estado'));
+  assert.deepEqual(v.previous.map((p) => [p.id, p.resolved]),
+    [[null, true], ['FIX-01', true], ['INT-02', true], ['T-003', true], [null, null]]);
+  assert.equal(v.previous[2].severity, 'importante');
+  assert.equal(v.observations.length, 1);
+  const open = parseVerdict(doc('ajustes', 'Achados anteriores (revisão 02)',
+    '- [aberto] a', '- não resolvido: b', '- [não fechado] c', '- **Reaberto** d', '- parcialmente fechado: e',
+    '- [fechado parcialmente] f'));
+  assert.deepEqual(open.previous.map((p) => p.resolved), [false, false, false, false, false, false]);
+});
+
+test('an open earlier finding is a reason for ajustes; an approval over an open crítico or importante is refused', () => {
+  for (const [, options] of MODES) {
+    assert.equal(parseVerdict(doc('ajustes', 'Achados anteriores', '- [aberto] FIX-01 src/a.js:1 - falta'), options).verdict, 'ajustes');
+    refused(doc('ajustes', 'Achados anteriores', '- [fechado] FIX-01 ok'), options, 'no_findings');
+    for (const line of ['- [aberto] revisão 01, crítico: falta', '- **Aberto** [importante] src/a.js:1 - falta',
+      '- [aberto] [importante] [impacto: risco] src/a.js:1 - falta', '- [aberto] bloqueante, src/a.js']) {
+      refused(doc('aprovado', 'Achados anteriores', line), options, 'contradictory');
+      refused(doc('aprovado', 'Achados', line.replace('**Aberto**', '[aberto]').replace(/\[aberto\] (.*)/, '[aberto] $1')), options);
+    }
+    assert.equal(parseVerdict(doc('aprovado', 'Achados anteriores',
+      '- [aberto] [importante] [impacto: fora] src/a.js:1 - pode esperar'), options).verdict, 'aprovado');
+  }
+});
+
+test('a new finding written in the earlier findings section still counts', () => {
+  for (const [, options] of MODES) {
+    refused(doc('aprovado', 'Achados anteriores', '- [crítico] src/a.js:1 - novo'), options, 'contradictory');
+    refused(doc('aprovado', 'Achados anteriores', '[crítico] src/a.js:1 - novo'), options, 'contradictory');
+    refused(doc('aprovado', 'Achados anteriores', '- [crítico]'), options, 'malformed_finding');
+    const v = parseVerdict(doc('ajustes', 'Achados anteriores', '- [crítico] src/a.js:1 - novo'), options);
+    assert.equal(v.findings.length, 1);
+    assert.equal(v.previous, undefined);
+  }
+});
+
+test('a finding without its form is refused wherever it is written', () => {
+  for (const [, options] of MODES) {
+    for (const line of ['- [aberto] [impacto: risco] src/a.js:1 - falha', '- src/a.js:1 [Crítico - segurança] falha',
+      '- src/a.js:1 [severidade: crítico] falha']) {
+      refused(doc('aprovado', 'Achados', line), options, 'malformed_finding');
+    }
+    for (const line of ['- crítico: falha nova', '- **Importante** falha nova', '- [bloqueante] falha nova']) {
+      refused(doc('aprovado', 'Achados anteriores', line), options, 'malformed_finding');
+    }
+  }
+});
+
+test('the conferência accepts fechado and aberto and ignores plain observations', () => {
+  const v = parseVerdict(doc('ajustes', 'Conferência',
+    '- [fechado] FIX-01 src/a.js:1 - ok', '- [aberto] INT-02 - falta', '- A ordem foi preservada [matriz](https://example.com).'), { lean: true });
+  assert.deepEqual(v.checks.map((c) => [c.id, c.resolved]), [['FIX-01', true], ['INT-02', false]]);
+  assert.equal(v.observations.length, 1);
+  for (const line of ['- FIX-01: resolvido', '- [fechado] sem código', '- resolvido, sem código', '- [ok] tudo certo',
+    '- [crítico] quebra nova', '- crítico: quebra nova', '- src/a.js:1 [crítico] quebra', '- [resolvido] FIX-01']) {
+    refused(doc('aprovado', 'Conferência', line), { lean: true }, 'malformed_check');
+  }
+});
+
+test('a PR conference without the Conferência section reads the earlier findings that carry the expected IDs', () => {
+  const context = { criteria: new Set(), focus: [], conference: [{ id: 'FIX-01', severity: 'crítico' }, { id: 'FIX-02', severity: 'importante' }] };
+  const run = (...lines) => leanOutcome(parseVerdict(doc('ajustes', 'Achados anteriores', ...lines), { lean: true }), context);
+  const out = run('- [aberto] FIX-01 src/a.js:1 - falta', '- [fechado] FIX-02 ok', '- [aberto] revisão 01, sem código');
+  assert.deepEqual(out.fixes.map((x) => x.check.id), ['FIX-01']);
+  for (const lines of [['- [aberto] FIX-01 falta'], ['- [aberto] FIX-01 falta', '- FIX-02 sem estado']]) {
+    assert.throws(() => run(...lines), (e) => e.reason.key === 'verdict.reason.check_missing');
+  }
+  // With the section present, it alone answers the findings under check.
+  assert.throws(() => leanOutcome(parseVerdict('Veredito: ajustes\n## Conferência\n- [aberto] FIX-01 falta\n## Achados anteriores\n- [fechado] FIX-02 ok\n',
+    { lean: true }), context), (e) => e.reason.key === 'verdict.reason.check_missing');
+});
+
+const earlier = (verdict, ...lines) => doc(verdict, 'Achados anteriores', ...lines);
+const states = (md, options) => parseVerdict(md, options).previous.map((p) => p.resolved);
+
+test('the state of an earlier finding may come after a separator, anywhere in the line', () => {
+  const closed = [
+    '- [importante] src/app.js:99 — fechado: o valor passou a vir da configuração.',
+    '- [crítico] `src/frete.js:10-12` (formato do código postal) — fechado: aceita os dois formatos.',
+    '- [importante] src/estoque.js:20 — contagem em dobro no teste: fechado, porque o relógio é simulado.',
+    '- [importante, revisão 01] imagem do produto removida: fechado. O arquivo voltou.',
+    '- Crítico em `src/pedido.js:30-35` (total errado no carrinho): fechado. A soma usa o preço certo.',
+    '- Importante em `src/pedido.js:50` (cupom ignorado): fechado.',
+    '- 1. fechado. O teste confere a ordem.',
+    '- Carrinho vazio: fechado — o teste confere o alerta.',
+    '- Alertas: fechados.',
+    '- Caso do prazo: resolvido para o caso apontado.',
+    '- [importante] menu aberto cobre o botão: fechado.',
+    '- [importante] [tests/a.test.js:225](file:///tmp/a.test.js#L225) - fechado: a chave mudou.',
+  ];
+  for (const [, options] of MODES) {
+    for (const md of [earlier('aprovado', ...closed), `Veredito: aprovado\n\nAchados anteriores:\n\n${closed.join('\n')}\n`]) {
+      const v = parseVerdict(md, options);
+      assert.deepEqual(v.findings, []);
+      assert.deepEqual(v.previous.map((p) => p.resolved), closed.map(() => true));
+      assert.equal(v.observations, undefined);
+    }
+    assert.deepEqual(states(earlier('ajustes', '- Cálculo do frete grátis: não resolvido por completo. Falta o caso X.'), options), [false]);
+    // A closed one followed by an open state: for a crítico or an importante, it is open.
+    for (const line of ['- [crítico] `a.js:1` — fechado: a leitura; aberto: a gravação.',
+      '- [importante] a.js:1 - fechado na tela, mas no servidor: não resolvido.', '- Crítico no envio: fechado (aberto no reenvio).',
+      '- [importante] a.js:1: fechado, parcialmente.', '- [crítico] a.js:1 — aberto (fora da promessa).']) {
+      refused(earlier('aprovado', line), options, 'contradictory');
+    }
+    // No state at all: still a new finding written in the wrong place.
+    refused(earlier('aprovado', '- [crítico] a.js:1 - o menu aberto cobre o botão'), options, 'contradictory');
+    refused(earlier('aprovado', '- [importante, revisão 01] sem estado'), options, 'malformed_finding');
+    refused(earlier('aprovado', '- Crítico em a.js:1 sem estado'), options, 'malformed_finding');
+  }
+});
+
+test('outside the promise said in words counts as impacto fora on an earlier importante', () => {
+  for (const [, options] of MODES) {
+    for (const line of ['- [importante] src/cupom.js:40 — aberto (fora da promessa). Fica para depois.',
+      '- [importante] a.js:1 - aberto, fora da rodada.', '- [importante] a.js:1 - aberto; fora do escopo desta correção.',
+      '- [importante] a.js:1 - aberto. Promessa: fora.']) {
+      assert.equal(parseVerdict(earlier('aprovado', line), options).previous[0].impact, 'fora', line);
+    }
+    refused(earlier('aprovado', '- [importante] a.js:1 — aberto: a rota aceita pedidos fora da promessa de prazo'), options, 'contradictory');
+    refused(earlier('aprovado', '- [crítico] a.js:1 — aberto (fora da promessa).'), options, 'contradictory');
+  }
+});
+
+test('a loose label closes the section, and labelled lines after it still count', () => {
+  const tail = ['Testes rodados:', '- `npm test`: saída 0.', 'CAs verificados:', '- CA-001: prova em a.test.js', 'Não verificado: nada.',
+    '- coisa solta', 'Julgamento sobre o título (`a.js:240`):', '- Escopo: já existia.', 'Conferência da correção 2 (`git diff a..b`):',
+    '- Só o teste mudou.', 'Contagem por severidade', '- crítico: 0'];
+  for (const [, options] of MODES) {
+    for (const head of ['## Achados\n', '## Achados anteriores\n', 'Achados anteriores:\n', '## Conferência\n', 'Achados: nenhum\n']) {
+      const v = parseVerdict(`Veredito: aprovado\n${head}${tail.join('\n')}\n`, options);
+      assert.deepEqual([v.findings, v.observations, v.previous, v.checks ?? []], [[], undefined, undefined, []], head);
+      refused(`Veredito: aprovado\n${head}Correção 1:\n- [crítico] a.js:1 - falha\n`, options,
+        head.startsWith('## Conf') ? 'malformed_check' : 'contradictory');
+    }
+    for (const line of ['- src/a.js:1 [crítico] falha', '- crítico: falha', '- [alto] falha']) {
+      refused(`Veredito: aprovado\n## Achados\nOutra parte:\n${line}\n`, options, 'malformed_finding');
+    }
+    refused('Veredito: aprovado\n## Achados\nCorreção 1:\n- [aberto] crítico em a.js:1\n', options, 'contradictory');
+    refused('Veredito: aprovado\n## Achados anteriores\nCorreção 1:\n- Envio duplicado (crítico): não resolvido\n', options, 'contradictory');
+    refused('Veredito: aprovado\n## Conferência\nCorreção 1:\n- FIX-01: não resolvido\n', options, 'malformed_check');
+    // `Achados:` and `Achados anteriores:` open their section, whatever follows the colon.
+    const v = parseVerdict('Veredito: aprovado\nAchados anteriores: seguem.\n- [fechado] a\nAchados: 1\n- [sugestão] a.js:1 - x\n', options);
+    assert.equal(v.previous.length, 1);
+    assert.equal(v.findings.length, 1);
+    refused('Veredito: aprovado\n## Achados anteriores\nAchados: [crítico] a.js:1 - x\n', options, 'malformed_finding');
+  }
+});
+
+test('lines that only count findings, or say there is none, are not findings', () => {
+  const lines = ['- crítico: 0', '- Crítico: 0.', '- importantes: nenhum', '0 críticos, 0 importantes, 0 sugestões',
+    '- 0 críticos, 0 importantes e 0 sugestões.', '- **crítico:** 0, **importante:** 0', '- nenhum', '- Nenhum achado novo.'];
+  for (const [, options] of MODES) {
+    for (const section of ['Achados', 'Achados anteriores']) {
+      const v = parseVerdict(doc('aprovado', section, ...lines), options);
+      assert.deepEqual([v.findings, v.previous, v.observations], [[], undefined, undefined]);
+    }
+    refused(doc('aprovado', 'Achados', '- crítico: 1'), options, 'malformed_finding');
+    refused(doc('aprovado', 'Achados', '- crítico: nenhum teste cobre a rota'), options, 'malformed_finding');
+  }
+});
+
+test('a count of sugestões followed by its description is a sugestão', () => {
+  for (const [, options] of MODES) {
+    const v = parseVerdict(doc('aprovado', 'Achados', '- Crítico: 0.', '- Importante: 0.', '- Sugestão: 1. O nome do cupom pode ser mais curto.'), options);
+    assert.deepEqual(v.findings, [{ severity: 'sugestão', location: null, text: 'O nome do cupom pode ser mais curto.' }]);
+    for (const line of ['- Importante: 1. A rota não confere o dono.', '- Crítico: 1. Falha.', '- Sugestão: trocar o nome']) {
+      refused(doc('aprovado', 'Achados', line), options, 'malformed_finding');
+    }
+  }
+});
+
+test('an unknown impact name keeps the finding, with no impact and a note of the label', () => {
+  const body = doc('ajustes', 'Achados', '- [importante] [impacto: prazo] [cita: CA-001] a.md:4 - falta a data');
+  for (const options of [{}, { requireImpact: true }, { lean: true }]) {
+    assert.deepEqual(parseVerdict(body, options).findings, [{ severity: 'importante', unknownImpact: 'prazo',
+      cite: { criterion: 'CA-001' }, location: 'a.md:4', text: 'falta a data' }]);
+    refused(doc('aprovado', 'Achados', '- [importante] [impacto: prazo] a.md:4 - x'), { requireImpact: options.requireImpact }, 'contradictory');
+    assert.equal(parseVerdict(doc('aprovado', 'Achados', '- [sugestão] [impacto: outro] a.js:5 - y'), options).findings[0].impact, 'fora');
+  }
+  refused(doc('ajustes', 'Achados', '- [alto] [impacto: risco] a.js:1 - x'), {}, 'malformed_finding');
+});
+
+test('import-verdict warns about an unknown impact name', async (t) => {
+  const root = await project(t, 'completo');
+  write(root, '.baco/logs/r.md', doc('ajustes', 'Achados', '- [importante] [impacto: prazo] a.js:1 - x'));
+  const r = await cli(root, 'import-verdict', 'ENT-001', '.baco/logs/r.md');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /impacto "prazo"/);
+  assert.match(r.out, /FIX-01/);
+});
+
+const dir = 'docs/entregas/ENT-001-x';
+const report = `${dir}/revisao/T-001-revisao-01.md`;
+const write = (root, file, body) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), body); };
+async function cli(root, ...args) {
+  let out = '', err = '';
+  const code = await main([...args, '--cwd', root], {
+    stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+  });
+  return { code, out, err };
+}
+async function project(t, mode) {
+  const root = await makeRepo({ '.gitignore': '.worktrees/\n.baco/logs/\n.baco/junit/\n', '.baco/config.yaml': `review:\n  mode: ${mode}\n`, 'a.js': 'initial' }, t);
+  git(['switch', '-q', '-c', 'baco/ENT-001'], root);
+  commit(root, { [`${dir}/plano.md`]: '**Specs:** docs/specs/spec-a.md@1\n', 'docs/specs/spec-a.md': '- **CA-001 | A:** a\n' }, 'plan');
+  return root;
+}
+async function close(t, mode, body) {
+  const root = await project(t, mode);
+  const wt = join(root, '.worktrees', 'task');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wt], root);
+  commit(wt, { 'a.js': 'task' }, 'code');
+  write(wt, report, body);
+  const time = Number(git(['log', '-1', '--format=%ct'], wt)) + 1;
+  utimesSync(join(wt, report), time, time);
+  return cli(root, 'task-close', 'T-001', '--ent', 'ENT-001');
+}
+
+test('task-close accepts both forms that were refused', async (t) => {
+  for (const mode of ['completo', 'enxuto']) {
+    for (const body of [CASE_1, CASE_2]) {
+      const r = await close(t, mode, body);
+      assert.equal(r.code, 0, `${mode}: ${r.out}${r.err}`);
+    }
+  }
+});
+
+test('task-close still refuses an approval over an open crítico', async (t) => {
+  for (const mode of ['completo', 'enxuto']) {
+    const r = await close(t, mode, doc('aprovado', 'Achados anteriores', '- [aberto] crítico, `src/a.js:1` - falta'));
+    assert.notEqual(r.code, 0, r.out);
+  }
+});
+
+test('import-verdict warns about observations and about earlier findings still open', async (t) => {
+  for (const mode of ['completo', 'enxuto']) {
+    const root = await project(t, mode);
+    write(root, '.baco/logs/r.md', CASE_1);
+    const r = await cli(root, 'import-verdict', 'ENT-001', '.baco/logs/r.md', '--json');
+    assert.equal(r.code, 0, r.err);
+    assert.equal(JSON.parse(r.out).observations.length, 2);
+    const text = await cli(root, 'import-verdict', 'ENT-001', '.baco/logs/r.md');
+    assert.match(text.out, /2 linha\(s\) sem gravidade/);
+    write(root, '.baco/logs/o.md', doc('ajustes', 'Achados anteriores', '- [aberto] FIX-01 `src/a.js:1` - falta'));
+    const open = await cli(root, 'import-verdict', 'ENT-001', '.baco/logs/o.md');
+    // Third round: past the limit of mode enxuto it asks the person (exit 3).
+    assert.equal(open.code, mode === 'enxuto' ? 3 : 0, open.out + open.err);
+    assert.match(open.out + open.err, /segue aberto.*FIX-01/);
+    assert.equal(JSON.parse(/<!-- baco:parsed (.*) -->/.exec(readFileSync(join(root, dir, 'revisao', 'veredito-03.md'), 'utf8'))[1]).verdict, 'ajustes');
+  }
+});
+
+test('an agent reviewer in mode enxuto is never recorded as approved over an earlier finding still open', async (t) => {
+  const root = await project(t, 'enxuto');
+  const base = git(['rev-parse', 'HEAD'], root);
+  commit(root, { [`${dir}/plano.md`]: `**Specs:** docs/specs/spec-a.md@1\n**Base:** ${base}\n` }, 'base');
+  const h = await cli(root, 'build-handoff', 'ENT-001', '--mode', 'pr', '--json');
+  assert.equal(h.code, 0, h.out + h.err);
+  commit(root, {}, 'handoff');
+  writeFileSync(JSON.parse(h.out).answer, `${doc('ajustes', 'Achados anteriores', '- [aberto] revisão 01, `src/a.js:1` - falta')}## O que foi conferido\nA\n`);
+  const r = await cli(root, 'import-pr-verdict', 'ENT-001', '--json');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(JSON.parse(r.out).verdict, 'ajustes');
+});
+
+test('fix-wave reports an earlier finding left open by the final review', async (t) => {
+  const root = await project(t, 'enxuto');
+  write(root, `${dir}/revisao/revisao-final-01.md`, doc('ajustes', 'Achados anteriores', '- [aberto] crítico `src/a.js:1` - falta'));
+  const r = await cli(root, 'fix-wave', 'ENT-001', '--final', `${dir}/revisao/revisao-final-01.md`, '--json');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(JSON.parse(r.out).pending.map((p) => p.reason), ['previous_open']);
+});

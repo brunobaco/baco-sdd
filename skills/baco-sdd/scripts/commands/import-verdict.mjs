@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { computeDeliveryScope, deliveryDir, nextNumber, nextFindingNumber, latestHandoff, numberedFiles, ENT_ID } from '../lib/delivery.mjs';
 import { fold, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
-import { parseVerdict, hasScopeSection, requiresFix, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
+import { parseVerdict, hasScopeSection, requiresFix, stillOpen, VerdictError, readReviewMarker, leanOutcome, citeText, alwaysFocus } from '../lib/verdict.mjs';
 
 export { parseVerdict, VerdictError };
 export const usage = 'baco import-verdict <ENT-NNN> <file|-> [--json] [--cwd <dir>]';
@@ -105,7 +105,7 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
       outcome = leanOutcome(parsed, { ...leanContext(ctx, dir), conference });
       if (source !== 'agent') {
         if (parsed.verdict === 'aprovado' && outcome.fixes.length) throw new VerdictError({ key: 'verdict.reason.contradictory' });
-        if (parsed.verdict !== 'aprovado' && !outcome.fixes.length) throw new VerdictError({ key: 'verdict.reason.no_required_fix', params: { verdict: parsed.verdict } });
+        if (parsed.verdict !== 'aprovado' && !outcome.fixes.length && !outcome.open) throw new VerdictError({ key: 'verdict.reason.no_required_fix', params: { verdict: parsed.verdict } });
       }
     }
   } catch (e) {
@@ -114,7 +114,13 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   }
 
   let verdict = parsed.verdict;
-  if (outcome && source === 'agent' && verdict !== 'bloqueio') verdict = outcome.fixes.length ? 'ajustes' : 'aprovado';
+  // An earlier finding the reviewer left open keeps its `ajustes`, even with no new task to create.
+  if (outcome && source === 'agent' && verdict !== 'bloqueio') {
+    verdict = outcome.fixes.length || (outcome.open && parsed.verdict !== 'aprovado') ? 'ajustes' : 'aprovado';
+  }
+  // Earlier findings still open get no new task (under check, the conferência decides): say so.
+  const checked = new Set(marker?.checks ?? []);
+  const leftOpen = (parsed.previous ?? []).filter((p) => stillOpen(p) && !checked.has(p.id));
   const lean = outcome ? {
     mode: 'enxuto',
     ...(verdict !== parsed.verdict ? { reviewerVerdict: parsed.verdict } : {}),
@@ -145,8 +151,14 @@ export function importVerdictText(text, entId, ctx, { requireScope = false, requ
   }
 
   const max = ctx.config.review?.external_rounds_max ?? 3;
-  const data = { verdict, round, fixes, ...(lean ? { mode: lean.mode, ...(lean.reviewerVerdict ? { reviewerVerdict: lean.reviewerVerdict } : {}), pending: lean.pending, residuals: lean.residuals, outOfScope: lean.outOfScope } : {}) };
+  const observations = parsed.observations ?? [];
+  const data = { verdict, round, fixes, ...(observations.length ? { observations } : {}), ...(lean ? { mode: lean.mode, ...(lean.reviewerVerdict ? { reviewerVerdict: lean.reviewerVerdict } : {}), pending: lean.pending, residuals: lean.residuals, outOfScope: lean.outOfScope } : {}) };
   messages.unshift({ key: 'verdict.imported', params: { verdict, round, fixes: fixes.length } });
+  for (const p of leftOpen) messages.push({ key: 'verdict.previous_open', params: { text: p.text } });
+  parsed.findings.forEach((f, i) => {
+    if (f.unknownImpact) messages.push({ key: 'verdict.unknown_impact', params: { n: i + 1, label: f.unknownImpact } });
+  });
+  if (observations.length) messages.push({ key: 'verdict.observations', params: { n: observations.length } });
   if (lean) {
     if (lean.reviewerVerdict) messages.push({ key: 'verdict.lean.derived', params: { reviewer: lean.reviewerVerdict, verdict } });
     for (const p of lean.pending) messages.push({ key: 'verdict.lean.pending', params: { n: p.finding, severity: p.severity, reason: reasonText(ctx.lang, p.reason) } });

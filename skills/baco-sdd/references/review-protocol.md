@@ -99,7 +99,7 @@ Every finding also names its **class**: the kind of problem in a few words, the 
 
 **Conferência (mode `enxuto`).** In mode `enxuto` every review of a fix is a conferência, a scoped re-review:
 - Input: the fix diff (since the commit the last review saw), the list of findings under check (ID, severity, location, description) and the evidence of the tests the fixer ran for the changed code (command, exit code, counts; for the PR, the trace in the request).
-- For each finding under check, one line, `resolvido` or `não resolvido`, with `file:line` evidence (`- [resolvido] FIX-01 src/a.ts:42 - <evidência>`, under `## Conferência` in a PR answer; `fechado`/`aberto` lines under `Achados anteriores` in a task review report).
+- For each finding under check, one line, `resolvido` or `não resolvido`, with `file:line` evidence (`- [resolvido] FIX-01 src/a.ts:42 - <evidência>`, under `## Conferência` in a PR answer; `fechado`/`aberto` lines under `Achados anteriores` in a task review report). The engine takes `[fechado]`/`[aberto]` under `## Conferência` too, and reads `Achados anteriores` lines that carry the finding ID when a PR answer has no `## Conferência`.
 - New breakage only inside the fix diff, as ordinary findings with severity and citation. What the reviewer notices outside the fix diff goes under `## Fora do escopo`, becomes a row of `## Pendências` and never opens a round.
 - The reviewer runs no test suite: it checks that the fixer's test evidence covers the changed code and proves the behavior; missing or weak evidence is a finding.
 - Level `medio` of the reviewer's harness, effort as planned; `forte` when a finding under check cites a `sempre olhar` item or the fix touches its code.

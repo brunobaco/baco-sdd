@@ -152,6 +152,7 @@ export async function run(args, ctx) {
     const outcome = leanOutcome(parsed, context);
     pending.push(...outcome.pending.map(p => ({ ...p, report: path })));
     for (const text of parsed.outOfScope ?? []) pending.push({ report: path, text, reason: 'fora' });
+    for (const p of outcome.open ?? []) pending.push({ report: path, text: p.text, reason: 'previous_open' });
     for (const { finding, index } of outcome.fixes) {
       const origin = source + ', achado ' + index + (match?.[2] ? ' (' + match[2].slice(1) + ')' : '');
       const criterion = finding.cite?.criterion;
