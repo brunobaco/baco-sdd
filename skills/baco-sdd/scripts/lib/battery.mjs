@@ -143,13 +143,19 @@ const textList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string
 const sameFile = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 
 // Whether a re-run entry shows a battery failure passing, in at least `times` cases (the test may run in
-// several browsers). By name and file; an entry recorded before `passedIn` names no file per
-// test, so the file must be among its arguments. An entry that failed, was invalidated, lists the name
-// as failed too, or has no name lists proves nothing.
-function showsPassing(rerun, failure, times) {
+// several browsers, which the report does not name: an entry with options, which may have chosen some of
+// them, does not tell). By name and file. An entry recorded before `passedIn` names no file per test: its
+// arguments must point to this file and to none of the `others`, the failures of the same name elsewhere.
+// An entry that failed, was invalidated, lists the name as failed too, or has no name lists proves nothing.
+function showsPassing(rerun, failure, times, others) {
   if (rerun.exit !== 0 || rerun.invalidated === true || textList(rerun.failed).includes(failure.name)) return false;
   if (!textList(rerun.passed).includes(failure.name)) return false;
-  if (rerun.passedIn === undefined) return !failure.file || textList(rerun.args).some((a) => sameFile(normFile(a), normFile(failure.file)));
+  const args = textList(rerun.args);
+  if (times > 1 && args.some((a) => a.startsWith('-'))) return false;
+  if (rerun.passedIn === undefined) {
+    const given = (f) => !f.file || args.some((a) => sameFile(normFile(a), normFile(f.file)));
+    return times === 1 && given(failure) && !others.some(given);
+  }
   if (!Array.isArray(rerun.passedIn)) return false;
   const key = caseKey(failure);
   return rerun.passedIn.filter((p) => p && p.name === failure.name && (!failure.file || (typeof p.file === 'string' && caseKey(p) === key))).length >= times;
@@ -183,7 +189,8 @@ export function classifyFailures(stamp, extensions = []) {
       // Every run of the test must show again: the report does not say in which browser it failed.
       const same = failures.filter((x) => named(x) && caseKey(x) === caseKey(f));
       const times = Math.max(same.length, ...same.map((x) => (Number.isInteger(x.cases) ? x.cases : 1)));
-      return own.filter((r) => showsPassing(r, f, times)).length >= FLAKY_PASSES ? 'flaky' : 'unproven';
+      const others = failures.filter((x) => named(x) && x.name === f.name && !same.includes(x));
+      return own.filter((r) => showsPassing(r, f, times, others)).length >= FLAKY_PASSES ? 'flaky' : 'unproven';
     };
     for (const f of failures) out.failures.push({ layer: l.layer, name: f.name, file: f.file, status: statusOf(f) });
   }

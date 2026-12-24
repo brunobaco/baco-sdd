@@ -30,22 +30,23 @@ function cli(dir, args, env = {}) {
     const child = spawn(process.execPath, [BACO, 'run-tests', '--cwd', dir, ...args], {
       env: { ...process.env, TMPDIR: tmp, BACO_QUEUE_DIR: tmp, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
+    let out = '', stdout = '';
+    child.stdout.on('data', (d) => { out += d; stdout += d; });
     child.stderr.on('data', (d) => { out += d; });
-    child.on('close', (code) => resolve({ code, out }));
+    child.on('close', (code) => resolve({ code, out, stdout }));
   });
 }
 
 const SOMA = '[CA-APP-001][CA-APP-002] soma';
 // Without files: the whole layer, `SOMA` failing when FAIL_FULL names the layer. With files: one passing
 // case per file; FAIL_ON=<n> fails the n-th of these runs, OTHER_FAILS=1 fails a test that had passed,
-// SILENT=1 writes no report, DIRTY=1 changes the code meanwhile, NOFILE=1 leaves the file out of the XML.
+// SILENT=1 writes no report, DIRTY=1 changes the code meanwhile, NOFILE=1 leaves the file out of the XML,
+// SHORT=1 names it from the test folder.
 const SCRIPT = `layer=$1; mode=$2; shift 2
 out="\${BACO_JUNIT_DIR:-.baco/junit}"
 mkdir -p "$out" .baco/logs
 echo "$layer $mode $*" >> .baco/logs/calls.txt
-where() { [ "\${NOFILE:-}" = 1 ] || printf ' file="%s"' "$1"; }
+where() { p=$1; [ "\${SHORT:-}" = 1 ] && p=\${1##*/}; [ "\${NOFILE:-}" = 1 ] || printf ' file="%s"' "$p"; }
 bad='<failure message="x"/>'
 if [ "$#" = 0 ]; then
   f=''; code=0
@@ -163,12 +164,46 @@ test('layers in parallel, and commands that write straight into tests.junit_dir,
 });
 
 test('a file named from the test folder is re-run by its path in the repository', async () => {
-  const dir = await failedBattery('api');
-  const s = stampOf(dir);
-  s.layers[1].failures[0].file = 'soma.test.js';
-  saveStamp(dir, s);
-  await cli(dir, ['--affected']);
-  assert.equal(calls(dir)[0], 'api affected tests/soma.test.js');
+  const dir = await failedBattery('api', AFFECTED, {}, { SHORT: '1' });
+  assert.equal(stampOf(dir).layers[1].failures[0].file, 'soma.test.js');
+  const r = await cli(dir, ['--affected'], { SHORT: '1' });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(calls(dir), Array(2).fill('api affected tests/soma.test.js'));
+  assert.deepEqual((await trace(dir)).data.flaky, [{ layer: 'api', name: SOMA, file: 'soma.test.js' }]);
+});
+
+test('--affected --json names the flaky failures, when it re-runs them and when nothing is left to repeat', async () => {
+  const dir = await failedBattery();
+  for (const runs of [2, 0]) {
+    const r = await cli(dir, ['--affected', '--json']);
+    assert.equal(r.code, 0, r.out);
+    const data = JSON.parse(r.stdout);
+    assert.equal(data.runs.length, runs);
+    assert.deepEqual(data.flaky, [{ layer: 'api', name: SOMA, file: 'tests/soma.test.js' }]);
+  }
+});
+
+test('a failure that failed again and was then fixed is proven by the extension, in merge-check and in trace', async () => {
+  const again = {
+    '--affected': (dir) => cli(dir, ['--affected'], { FAIL_ON: '1' }),
+    'the person\'s filter': (dir) => cli(dir, ['--layer', 'api', '--', 'tests/soma.test.js'], { FAIL_ON: '1' }),
+  };
+  for (const [how, repeat] of Object.entries(again)) {
+    const dir = await failedBattery();
+    assert.equal((await repeat(dir)).code, 1, how);
+    await refusedTrace(dir, how);
+    commit(dir, { 'src/app.js': 'corrigido\n' }, 'fix');
+    const r = await cli(dir, ['--affected']);
+    assert.equal(r.code, 0, `${how}: ${r.out}`);
+    const s = stampOf(dir);
+    assert.deepEqual(classifyFailures(s, s.extensions).failures.map((f) => f.status), ['resolved'], how);
+    const t = await trace(dir);
+    assert.equal(t.status['CA-APP-001'], 'proven', `${how}: ${t.text}`);
+    assert.equal(t.data.flaky, undefined, how);
+    // Failing after that, on the fixed code, is seen again.
+    await cli(dir, ['--layer', 'api', '--', 'tests/soma.test.js'], { FAIL_ON: '3' });
+    await refusedTrace(dir, `${how}: failed after the fix`);
+  }
 });
 
 test('a failing re-run stops there with exit 1, says it is a real failure, and is then refused', async () => {
@@ -329,9 +364,13 @@ test('classifyFailures: the same name in two files needs each file shown passing
   const both = [failure('x', 'a.js'), failure('x', 'b.js')];
   const only = rerun({ passed: ['x'], passedIn: [{ name: 'x', file: 'a.js' }] });
   assert.deepEqual(statuses(stampWith(both, [only, only])), ['flaky', 'unproven']);
-  // Older records name no file per test: the file must be among the arguments.
-  const older = rerun({ passed: ['x'], args: ['tests/a.js'] });
-  assert.deepEqual(statuses(stampWith([failure('x', 'a.js'), failure('x', 'b.js')], [older, older])), ['flaky', 'unproven']);
+  // Older records name no file per test: the arguments must point to that file and to no other `x` that failed.
+  const older = (args, passed = ['x']) => rerun({ passed, args });
+  const twice = (failures, record) => statuses(stampWith(failures, [record, record]));
+  assert.deepEqual(twice(both, older(['tests/a.js'])), ['flaky', 'unproven']);
+  assert.deepEqual(twice(both, older(['a.js', 'b.js'])), ['unproven', 'unproven']);
+  assert.deepEqual(twice([failure('x', 'a.js'), failure('y', 'b.js')], older(['a.js', 'b.js'], ['x', 'y'])), ['flaky', 'flaky']);
+  assert.deepEqual(twice([failure('x', 'a.js'), failure('x', 'a.js')], older(['a.js'], ['x', 'x'])), ['unproven', 'unproven']);
 });
 
 test('classifyFailures: a test that failed twice in the layer (two browsers) must pass twice in each re-run', () => {
@@ -341,6 +380,13 @@ test('classifyFailures: a test that failed twice in the layer (two browsers) mus
   assert.deepEqual(statuses(stampWith(twice, [once, once])), ['unproven', 'unproven']);
   assert.deepEqual(statuses(stampWith(twice, [full, full])), ['flaky', 'flaky']);
   assert.deepEqual(statuses(stampWith(twice, [full, full, rerun({ exit: 1, failed: ['x'] })])), ['failed_again', 'failed_again']);
+  // The report does not name the browser: one browser run twice passes as many times as two.
+  for (const option of ['--project=chromium', '-g']) {
+    const chosen = { ...full, args: ['a.js', option] };
+    assert.deepEqual(statuses(stampWith(twice, [chosen, chosen])), ['unproven', 'unproven'], option);
+  }
+  const single = { ...once, args: ['a.js', '--reporter=dot'] };
+  assert.deepEqual(statuses(stampWith([failure('x', 'a.js')], [single, single])), ['flaky']);
 });
 
 test('a test that runs in two browsers and failed in one needs both in each re-run; the browser is not in the report', async () => {
