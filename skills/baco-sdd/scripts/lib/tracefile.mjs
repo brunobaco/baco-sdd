@@ -16,6 +16,10 @@ export function loadTrace(path) {
   if (others !== undefined && !(Array.isArray(others) && others.every((s) => isObj(s) && typeof s.id === 'string' && s.id))) {
     return { error: 'shape', detail: 'otherScenarios' };
   }
+  // Optional: the battery failures that count as passed only because re-runs passed.
+  if (trace.flaky !== undefined && !(Array.isArray(trace.flaky) && trace.flaky.every((f) => isObj(f) && typeof f.name === 'string' && f.name))) {
+    return { error: 'shape', detail: 'flaky' };
+  }
   // A trace restricted with `trace --ca` proves only some criteria: never input for a whole delivery.
   if (Array.isArray(trace.filter) && trace.filter.length) return { error: 'filtered', detail: trace.filter.join(',') };
   return { trace };
