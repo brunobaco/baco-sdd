@@ -5,10 +5,12 @@
 // Planners write these cells as prose: notes in parentheses, reserves by `;` or `,`, a model per class or
 // per task. Only names of harnesses, models and efforts are read; what cannot be told is null, never a
 // guess, and plan-freshness and approve-plan say so before the approval (`unreadReviewers`).
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { accountTool, family } from './accounts.mjs';
 import { harnessTool } from './config.mjs';
-import { fold, tables } from './markdown.mjs';
-import { modelEffort, normalizeEffort } from './plannedeffort.mjs';
+import { fold, readText, tables } from './markdown.mjs';
+import { modelEffort, normalizeEffort, planCell } from './plannedeffort.mjs';
 
 // From the lightest class to the heaviest.
 const CLASS_WORDS = { mechanical: /\b(?:mecanic[ao]s?|mechanical)\b/, standard: /\b(?:padrao|standard)\b/, risky: /\b(?:arriscad[ao]s?|risky)\b/ };
@@ -84,10 +86,35 @@ export function makerOf(config, harness, model) {
   return { codex: 'openai', 'claude-code': 'claude' }[accountTool(harnessTool(config, harness))] ?? null;
 }
 
-// The maker of who builds a task, from its row `Harness e modelo`.
-export function builderMaker(config, cell) {
+// The implementer rows for a class: the ones that name it, else the ones that name none.
+function buildersOf(rows, cls) {
+  const all = rows.filter((r) => r.role === 'implementer');
+  const named = all.filter((r) => CLASS_WORDS[cls].test(r.text));
+  return named.length ? named : all.filter((r) => classOf(r.text) === null);
+}
+
+// The maker of who builds a task, from its row `Harness e modelo`. A finding task the engine wrote says only
+// "the implementers of the class": the maker is then the one of those rows, null when they have more than one.
+export function builderMaker(rows, config, cell, cls) {
   const [, harness, model] = /^\s*([\w.-]+)\s*:\s*([^,;\s]+)/.exec(cell ?? '') ?? [];
-  return harness ? makerOf(config, harness, model) : null;
+  if (harness) return makerOf(config, harness, model);
+  if (!/\bimplementador(?:es)? da classe\b/.test(fold(cell ?? ''))) return null;
+  const makers = new Set(buildersOf(rows, cls).map((r) => r.optionsFor({ cls })[0]).map((o) => (o ? makerOf(config, o.harness, o.model) : null)));
+  return makers.size === 1 ? [...makers][0] : null;
+}
+
+const TASK_FILE = /^((?:T|INT|FIX|CI)-\d+)\.md$/;
+export const taskRow = (md, field) => new RegExp(`^\\|\\s*${field}\\s*\\|(.*)\\|\\s*$`, 'im').exec(md)?.[1].replace(/`/g, '').trim() ?? '';
+
+// What the choice of a reviewer asks of a task, from the files of `dir`: the tasks reviewed with it (a group
+// of findings shares the `branch` of its first one), their heaviest class and who builds it.
+export function reviewedTask(dir, task, branch) {
+  const read = (id) => readText(join(dir, `${id}.md`));
+  const others = readdirSync(dir).map((n) => TASK_FILE.exec(n)?.[1]).filter((id) => id && id !== task && branch && taskRow(read(id), 'Branch') === branch);
+  const ids = [task, ...others.sort()];
+  const texts = ids.map(read);
+  const classes = texts.map((md) => classOf(taskRow(md, 'Classe')));
+  return { ids, texts, cls: ['risky', 'standard', 'mechanical'].find((c) => classes.includes(c)) ?? 'standard', builder: planCell(texts[0]) };
 }
 
 // Whether the tool of a harness can run a model of this maker, so a misplaced name is never called.
@@ -130,7 +157,7 @@ function harnessEntries(cell, vocab) {
     let entry = null;
     for (let m; !entry && (m = LABEL.exec(text));) {
       entry = entryOf(m[1], vocab);
-      if (entry) out.push({ ...entry, spec: m[3] });
+      if (entry) out.push({ ...entry, part: part || entry.part, spec: m[3] });
       part ||= /^parte\b|\b(?:back|front)-?end\b/.test(fold(m[1]));
       text = m[3].replace(RESERVE, '');
     }
@@ -237,30 +264,33 @@ export const carries = (model, name) => fold(model) === fold(name) || fold(model
 // then in order. A group left over (a reserve only the model cell names) stays with the harness that runs it.
 function assign(entries, groups, config, vocab) {
   const free = new Set(groups);
+  const mine = (entry) => (c) => c.model === null || canRun(config, entry.harness, c.model);
   const take = (entry, harness) => {
-    const mine = (c) => c.model === null || canRun(config, entry.harness, c.model);
-    const group = [...free].find((g) => g.harness === harness && g.choices.some((c) => mine(c) && (!entry.pin || (c.model && carries(c.model, entry.pin)))));
+    const group = [...free].find((g) => g.harness === harness && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin)))));
     if (!group) return null;
     free.delete(group);
-    return group.choices.filter(mine);
+    return group.choices.filter(mine(entry));
   };
   const own = entries.map((e) => {
-    const listed = e.spec ? choicesOf(e.spec, vocab) : [];
+    const listed = e.spec ? choicesOf(e.spec, vocab).filter(mine(e)) : [];
     return { entry: e, choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [] };
   });
   const spare = [...free].flatMap((g) => g.choices.map((c) => ({ entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && c.model && canRun(config, e.harness, c.model)), choices: [c] })));
   return { own, spare: spare.filter((s) => s.entry) };
 }
 
-// The choice for one task: the one that names it, then the one of its class, then the nearest heavier class.
-function choiceFor(choices, { ids = [], cls = null }) {
+// The choices for one task, the one to call first: those that name it, then those of its class, then of the
+// nearest heavier class. None when a list by task leaves a planned task out: the model of another task is
+// not its own. A task born later (`INT`, `FIX`, `CI`), which no plan could list, takes the list as it is.
+function choicesFor(choices, { ids = [], cls = null }) {
   const named = choices.filter((c) => c.tasks && ids.some((id) => c.tasks.has(id)));
   const open = choices.filter((c) => !c.tasks);
-  const list = [named, open, choices].find((l) => l.length) ?? [];
-  if (cls === null || !list.some((c) => c.classes)) return list[0] ?? null;
-  const of = (k) => list.find((c) => c.classes?.includes(k));
+  const list = [named, open, ids.some((id) => id.startsWith('T-')) ? [] : choices].find((l) => l.length) ?? [];
+  if (cls === null || !list.some((c) => c.classes)) return list;
+  const of = (k) => list.filter((c) => c.classes?.includes(k));
   const at = CLASSES.indexOf(cls);
-  return of(cls) ?? of(OTHERS) ?? list.find((c) => !c.classes) ?? [...CLASSES.slice(at + 1), ...CLASSES.slice(0, at).reverse()].map(of).find(Boolean) ?? list[0];
+  const near = [...CLASSES.slice(at + 1), ...CLASSES.slice(0, at).reverse()].map(of);
+  return [of(cls), of(OTHERS), list.filter((c) => !c.classes), ...near].find((l) => l.length);
 }
 
 // The exact name a tool takes for `name`. A family (`astra`) is only worth the exact name the plan uses for
@@ -276,8 +306,8 @@ function exactName(name, { config, harness, effort, used }) {
 const usedModels = (rows) => [...new Set(rows.flatMap((r) => r.models))];
 
 // Every row of the plan's agents tables, once per role it names: { role, title, text, ids, max, models,
-// options, all, optionsFor }. `options` follow the order of the plan, and `optionsFor({ ids, cls })` picks
-// those of one task; `all` also has the alternatives of each entry.
+// options, optionsFor, allFor }. `options` follow the order of the plan, and `optionsFor({ ids, cls })` picks
+// those of one task; `allFor` also has the alternatives of each entry (of every task when none is given).
 export function agentRows(plan, config) {
   const rows = [];
   const vocab = vocabulary(config);
@@ -302,9 +332,12 @@ export function agentRows(plan, config) {
       const row = {
         title: fold(cells[role] ?? ''), text: fold(text), ids: taskIds(text), max: cell('maximo de'),
         models: [...own, ...spare].flatMap((o) => o.choices).map((c) => c.model).filter((m) => m && !/^\p{L}+$/u.test(m)),
-        optionsFor: (task) => own.map(({ entry, choices }) => resolve(entry, choiceFor(choices, task))),
+        optionsFor: (task) => own.map(({ entry, choices }) => {
+          const [choice] = choicesFor(choices, task);
+          return choices.length && !choice ? { harness: entry.harness, model: null, effort: null } : resolve(entry, choice);
+        }),
         get options() { return this.optionsFor({}); },
-        get all() { return [...own, ...spare].flatMap(({ entry, choices }) => (choices.length ? choices : [null]).map((c) => resolve(entry, c))); },
+        allFor: (task) => [...own, ...spare].flatMap(({ entry, choices }) => (choices.length ? (task ? choicesFor(choices, task) : choices) : [null]).map((c) => resolve(entry, c))),
       };
       const roles = rolesOf(cells[role] ?? '');
       for (const name of roles.length ? roles : [null]) rows.push(Object.defineProperties({ role: name }, Object.getOwnPropertyDescriptors(row)));
@@ -315,22 +348,24 @@ export function agentRows(plan, config) {
 
 export const runnable = (option) => Boolean(option?.model && option?.effort && !option.part);
 
-// The options of the reviewer of one task, in the order of the plan: from the row that names the task, then
-// the one of its class, then the general one. A task no row covers (`INT`, `FIX`) goes to the first reviewer
-// of another maker than the builder's (`builder` is the task's `Harness e modelo`), then to the first row.
-// `last`: the last review the task may have, which has its own row in some plans.
-export function reviewerFor(rows, config, { ids, cls, last = false, builder = null }) {
+// The row of the reviewer of one task: the one that names the task, then the one of its class, then the
+// general one. A task no row covers (`INT`, `FIX`) goes to the first reviewer of another maker than the
+// builder's (`builder` is the task's `Harness e modelo`), then to the first row. `last`: the last review the
+// task may have, which has its own row in some plans.
+export function reviewerRow(rows, config, { ids, cls, last = false, builder = null }) {
   const covering = (role) => {
     const own = rows.filter((r) => r.role === role);
     return own.find((r) => ids.some((id) => r.ids.has(id))) ?? own.find((r) => CLASS_WORDS[cls].test(r.title))
       ?? own.find((r) => classOf(r.title) === null && !r.ids.size);
   };
   const others = rows.filter((r) => r.role === 'task-reviewer');
-  const maker = builderMaker(config, builder);
+  const maker = builderMaker(rows, config, builder, cls);
   const independent = (r) => maker !== null && runnable(r.options[0]) && makerOf(config, r.options[0].harness, r.options[0].model) !== maker;
-  const row = (last ? covering('task-reviewer-last') : null) ?? covering('task-reviewer') ?? others.find(independent) ?? others[0];
-  return row?.optionsFor({ ids, cls }) ?? [];
+  return (last ? covering('task-reviewer-last') : null) ?? covering('task-reviewer') ?? others.find(independent) ?? others[0] ?? null;
 }
+
+// The options of that row for the task, in the order of the plan.
+export const reviewerFor = (rows, config, task) => reviewerRow(rows, config, task)?.optionsFor(task) ?? [];
 
 // The options of a review of the whole delivery (`final-reviewer`, `pr-reviewer`), from its only row. Two
 // rows split the review by part, which no single call can stand for.
@@ -366,7 +401,7 @@ function maxIn(cell, cls) {
 // reviewer's row, then `review.task_rounds` of the config.
 export function maxReviews(rows, config, cls) {
   const builders = rows.filter((r) => r.role === 'implementer');
-  const ordered = [...builders.filter((r) => CLASS_WORDS[cls].test(r.text)), ...builders.filter((r) => classOf(r.text) === null),
+  const ordered = [...buildersOf(rows, cls), ...builders.filter((r) => classOf(r.text) === null),
     ...rows.filter((r) => r.role === 'task-reviewer')];
   for (const r of ordered) {
     const n = maxIn(r.max, cls);
@@ -377,15 +412,33 @@ export function maxReviews(rows, config, cls) {
 
 // What the plan approved for a reviewer on this harness, to compare with a call: the entry with the
 // same model and effort when there is one, else the first of the role. null when the plan lists none.
-export function plannedReviewer(plan, config, agent, { names, model, effort }) {
+// `task` (`reviewedTask`) keeps only what the plan gives to that task, in its usual and its last review; a
+// harness the plan does not give to it is compared with the whole role.
+export function plannedReviewer(plan, config, agent, { names, model, effort, task = null }) {
   const role = roleOf(agent);
-  const options = agentRows(plan, config).filter((r) => r.role === role || (role === 'task-reviewer' && r.role === 'task-reviewer-last'))
-    .flatMap((r) => r.all).filter((o) => names.includes(o.harness) && o.effort).map(({ part, ...o }) => o);
+  const rows = agentRows(plan, config);
+  const listed = (from, of) => from.flatMap((r) => r.allFor(of)).filter((o) => names.includes(o.harness) && o.effort).map(({ part, ...o }) => o);
+  const own = task && role === 'task-reviewer' ? [false, true].map((last) => reviewerRow(rows, config, { ...task, last })).filter(Boolean) : [];
+  const forTask = listed([...new Set(own)], task);
+  const options = forTask.length ? forTask : listed(rows.filter((r) => r.role === role || (role === 'task-reviewer' && r.role === 'task-reviewer-last')));
   return options.find((o) => o.effort === effort && o.model === model) ?? options.find((o) => o.effort === effort) ?? options[0] ?? null;
 }
 
+const externalReview = (plan) => /^\s*(?:revisao externa|modo de revisao|handoff)\s*:\s*(.*)$/m.exec(fold(plan).replace(/[*`]/g, ''))?.[1] ?? '';
+
+// The mode of the external review the plan records in `**Revisão externa:**`.
+export const planMode = (plan) => /\b(pr|repositorio|pacote)\b/.exec(externalReview(plan))?.[1] ?? 'pr';
+
+// Whether an agent reviews the delivery's PR: the config says so and the plan records no other way.
+function agentReviewsPr(plan, config) {
+  const line = externalReview(plan);
+  const otherWay = /\bdispensad[ao]\b/.test(line) || (/\bpessoa\b/.test(line) && !/\b(?:agente|ambos)\b/.test(line));
+  return ['agente', 'ambos'].includes(config.review?.pr?.reviewer) && planMode(plan) === 'pr' && !otherWay;
+}
+
 // What a plan would leave without a ready call: the tasks and the reviewer roles whose first choice the
-// engine cannot read, and the reserves it would skip. `tasks` come from the plan ({ id, classe, harness }).
+// engine cannot read (or, for a review every delivery has, with no row), and the reserves it would skip.
+// `tasks` come from the plan ({ id, classe, harness }).
 export function unreadReviewers(plan, config, tasks) {
   const rows = agentRows(plan, config);
   const reserves = new Set();
@@ -394,10 +447,18 @@ export function unreadReviewers(plan, config, tasks) {
     for (const o of options) if (!runnable(o)) reserves.add(o.harness);
     return false;
   };
-  const reviewer = ({ id, classe, harness }) => reviewerFor(rows, config, { ids: [id], cls: classOf(classe) ?? 'standard', builder: harness });
+  const asked = ({ id, classe, harness }) => ({ ids: [id], cls: classOf(classe) ?? 'standard', builder: harness });
+  const lastUnread = (task) => {
+    const row = reviewerRow(rows, config, { ...asked(task), last: true });
+    return row?.role === 'task-reviewer-last' && unread(row.optionsFor(asked(task)));
+  };
+  const required = { 'final-reviewer': tasks.length > 0, 'pr-reviewer': tasks.length > 0 && agentReviewsPr(plan, config) };
   return {
-    tasks: tasks.filter((task) => unread(reviewer(task))).map(({ id }) => id),
-    roles: ['final-reviewer', 'pr-reviewer'].filter((role) => rows.some((r) => r.role === role) && unread(wholeReviewer(rows, role))),
+    tasks: tasks.filter((task) => unread(reviewerFor(rows, config, asked(task)))).map(({ id }) => id),
+    roles: [
+      ...(tasks.filter(lastUnread).length ? ['task-reviewer-last'] : []),
+      ...Object.keys(required).filter((role) => (required[role] || rows.some((r) => r.role === role)) && unread(wholeReviewer(rows, role))),
+    ],
     reserves: [...reserves],
   };
 }

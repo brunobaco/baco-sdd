@@ -13,8 +13,7 @@ import { expandRefs } from '../lib/ids.mjs';
 import { normFile } from '../lib/junit.mjs';
 import { fold, headings, readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
-import { agentRows, builderMaker, carries, classOf, makerOf, maxReviews, modelAt, reviewerFor, runnable } from '../lib/planagents.mjs';
-import { planCell } from '../lib/plannedeffort.mjs';
+import { agentRows, builderMaker, carries, makerOf, maxReviews, modelAt, reviewedTask, reviewerFor, reviewerRow, runnable, taskRow } from '../lib/planagents.mjs';
 import { qaPathFor, readQa } from '../lib/qa.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { alwaysFocus, focusItem, leanOutcome, parseVerdict, VerdictError } from '../lib/verdict.mjs';
@@ -51,8 +50,6 @@ function render(template, vars) {
   }
   return out.replace(/\{\{(\w+)\}\}/g, (_, name) => vars[name]).replace(/\n{3,}/g, '\n\n').trim();
 }
-
-const rowOf = (md, field) => new RegExp(`^\\|\\s*${field}\\s*\\|(.*)\\|\\s*$`, 'im').exec(md)?.[1].replace(/`/g, '').trim() ?? '';
 
 // What the engine's reader refuses in a report (the reason in Portuguese, as the request is), or null.
 function reportProblem(ctx, dir, file) {
@@ -200,7 +197,7 @@ function chooseReviewer(rows, config, { ids, cls, last, harness, builder, level 
   if (harness !== undefined && !option) return { error: failure(7, 'rtask.harness_not_planned', { harness, planned: options.map((o) => o.harness).join(', ') || '-' }) };
   if (!runnable(option)) return { reviewer: null };
   const model = level && !pin ? modelAt(rows, config, option, level) : option.model;
-  const maker = builderMaker(config, builder);
+  const maker = builderMaker(rows, config, builder, cls);
   return { reviewer: { agent: 'task-reviewer', ...option, model }, planned: option.model, sameMaker: maker !== null && maker === makerOf(config, option.harness, model) };
 }
 
@@ -210,7 +207,7 @@ function findTask(main, config, ent, id, rel) {
   const linked = worktrees(main).filter((w) => w.path !== main);
   const file = join(main, rel, 'tarefas', `${id}.md`);
   const own = `baco/${ent}-${id}`;
-  const listed = existsSync(file) ? rowOf(readText(file), 'Branch') : '';
+  const listed = existsSync(file) ? taskRow(readText(file), 'Branch') : '';
   const branch = [own, listed].find((b) => b && !protectedBranches(config).includes(b) && linked.some((w) => w.branch === b));
   const folder = linked.find((w) => branch && w.branch === branch)?.path;
   if (!folder || !existsSync(folder)) return { error: failure(65, 'rtask.worktree', { task: id, branch: listed || own }) };
@@ -219,9 +216,7 @@ function findTask(main, config, ent, id, rel) {
   const dir = join(folder, rel);
   const missing = [join(dir, 'plano.md'), join(dir, 'tarefas', `${id}.md`), join(dir, 'tarefas', `${task}.md`)].find((p) => !safePath(folder, p) || !existsSync(p));
   if (missing) return { error: failure(65, 'rtask.missing_file', { path: posix(folder, missing), task: id }) };
-  const members = readdirSync(join(dir, 'tarefas')).filter((n) => TASK.test(basename(n, '.md')) && n.endsWith('.md'))
-    .map((n) => basename(n, '.md')).filter((n) => n === task || n === id || rowOf(readText(join(dir, 'tarefas', `${n}.md`)), 'Branch') === branch);
-  return { folder, task, dir, ids: [task, ...members.filter((n) => n !== task).sort()] };
+  return { folder, task, dir, ...reviewedTask(join(dir, 'tarefas'), task, branch) };
 }
 
 function validFlags(f) {
@@ -244,7 +239,7 @@ export async function run(args, ctx) {
   const rel = posix(main, mainDir);
   const found = findTask(main, config, ent, id, rel);
   if (found.error) return found.error;
-  const { folder, task, dir, ids } = found;
+  const { folder, task, dir, ids, texts: taskTexts, cls, builder } = found;
 
   // Nothing may be left out of the review: only the task's own last report can wait for its commit.
   const revDir = join(dir, 'revisao');
@@ -277,10 +272,7 @@ export async function run(args, ctx) {
   if (problem) cmp = earlier.length ? since(earlier.at(-1), false) : null;
 
   const plan = readText(join(dir, 'plano.md'));
-  const taskTexts = ids.map((n) => readText(join(dir, 'tarefas', `${n}.md`)));
   const rows = agentRows(readText(join(mainDir, 'plano.md')), config);
-  const classes = taskTexts.map((md) => classOf(rowOf(md, 'Classe')));
-  const cls = ['risky', 'standard', 'mechanical'].find((c) => classes.includes(c)) ?? 'standard';
   const max = maxReviews(rows, config, cls);
   const round = problem ? last.num : (last?.num ?? 0) + 1;
   if (!problem && round > max) return failure(3, 'rtask.limit', { task, max });
@@ -310,16 +302,16 @@ export async function run(args, ctx) {
   }
 
   // The review of a fix, except the last one when the plan gives it a reviewer of its own.
-  const ownLast = round === max && rows.some((r) => r.role === 'task-reviewer-last');
+  const ownLast = round === max && reviewerRow(rows, config, { ids, cls, last: true, builder })?.role === 'task-reviewer-last';
   const check = reviewMode(config) === 'enxuto' && earlier.length && !ownLast ? fixLevel(join(revDir, earlier.at(-1).name), config) : null;
-  const choice = chooseReviewer(rows, config, { ids, cls, last: round === max, harness: f.harness, builder: planCell(taskTexts[0]), level: check?.level });
+  const choice = chooseReviewer(rows, config, { ids, cls, last: round === max, harness: f.harness, builder, level: check?.level });
   if (choice.error) return choice.error;
   const { reviewer } = choice;
   const other = reviewer && reviewer.model !== choice.planned;
   if (f.start && !reviewer) return failure(7, 'rtask.no_reviewer', { task });
 
   const pointers = planPointers(plan, ids);
-  const cas = [...new Set(taskTexts.flatMap((md) => expandRefs(rowOf(md, 'CAs')).filter((c) => c.startsWith('CA-'))))];
+  const cas = [...new Set(taskTexts.flatMap((md) => expandRefs(taskRow(md, 'CAs')).filter((c) => c.startsWith('CA-'))))];
   const conflicts = (cmp?.conflicts ?? []).filter((p) => !p.startsWith(`${rel}/`));
   const always = alwaysFocus(config);
   const automatic = f.base === undefined;

@@ -2,10 +2,10 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveryDir, ENT_ID, nextNumber, readPlanHeader } from '../lib/delivery.mjs';
 import { commitFiles, failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
-import { fold, readText } from '../lib/markdown.mjs';
+import { readText } from '../lib/markdown.mjs';
 import { qaPathFor } from '../lib/qa.mjs';
 import { t } from '../lib/messages.mjs';
-import { agentRows, modelAt, runnable, wholeReviewer } from '../lib/planagents.mjs';
+import { agentRows, modelAt, planMode, runnable, wholeReviewer } from '../lib/planagents.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
 import { alwaysFocus, focusItem } from '../lib/verdict.mjs';
 import { readFindingTask } from './import-verdict.mjs';
@@ -15,12 +15,6 @@ import { shellQuote } from './run-tests.mjs';
 
 export const usage = 'baco review-round ENT-NNN [--mode pacote|repositorio|pr] [--check <ID>]... [--json] [--cwd <dir>]';
 const cli = fileURLToPath(new URL('../baco.mjs', import.meta.url));
-
-function planMode(plan) {
-  const header = fold(plan).replace(/[*`]/g, '');
-  const value = /^\s*(?:revisao externa|modo de revisao|handoff)\s*:\s*(.*)$/m.exec(header)?.[1];
-  return /\b(pr|repositorio|pacote)\b/.exec(value ?? '')?.[1] ?? 'pr';
-}
 
 // The calls of this round, from the primary entry of each row of the approved agents table, and the reviews
 // with none (`uncalled`): no row, a review split by part or a row the engine cannot read. Never picks a

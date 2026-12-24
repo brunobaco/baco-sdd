@@ -50,6 +50,7 @@ test('plan-freshness and approve-plan warn, without failing, about reviews the a
 | revisor de tarefa (\`T-001\`) | revisa | medio | codex; reserva: antigravity | gpt-9-sol, alto; gemini-8-neon-high | 3 |
 | revisor de tarefa (\`T-002\`) | revisa | medio | ${reviewer} | 3 |
 | revisor do PR | revisa o PR | forte | ${pr} | 2 |
+| revisor final | revisa a entrega | forte | codex | gpt-9-astra, alto | 2 |
 `;
   const files = (body) => ({ 'docs/specs/spec-x.md': spec('1.0'), 'docs/entregas/ENT-003-a/plano.md': body });
   const run = async (dir, ...args) => {
@@ -67,6 +68,10 @@ test('plan-freshness and approve-plan warn, without failing, about reviews the a
   assert.match(text, /quem revisa T-002:/);
   assert.doesNotMatch(text, /T-001|pr-reviewer|Reserva/);
   assert.match(await run(none, 'approve-plan', 'ENT-003', '--by', 'Ana'), /quem revisa T-002:/);
+
+  // The config's default has an agent review the PR, and the internal review is of every delivery.
+  const noRow = await makeRepo(files(withTable('claude-code | opus, alto', 'codex | gpt-9-astra, alto').replace(/\| revisor (?:do PR|final) .*\n/g, '')));
+  assert.match(await run(noRow, 'plan-freshness', 'ENT-003'), /chamada de final-reviewer, pr-reviewer não vai sair pronta: a tabela de agentes não tem linha/);
 
   const good = await makeRepo(files(withTable('claude-code | opus, alto', 'codex; reserva: antigravity | gpt-9-astra, alto; gemini-8-neon-high')));
   assert.deepEqual(JSON.parse(await run(good, 'plan-freshness', 'ENT-003', '--json')), { stale: [] });
