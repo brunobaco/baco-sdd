@@ -403,7 +403,7 @@ test('review-task: a run that left out a test file of the task is not enough for
     assert.equal((await q.review()).data.error?.params.files, 'test/soma.test.js', args.join(' '));
   }
   // A folder next to a file, with or without the slash; a word that is only part of a name tells nothing.
-  for (const [args, files] of [[['test'], undefined], [['test/'], undefined], [['--reporter=dot', 'test'], undefined], [['tes'], 'test/soma.test.js']]) {
+  for (const [args, files] of [[['test'], undefined], [['test/'], undefined], [['--reporter=dot', 'test'], undefined], [['--headed', './test'], undefined], [['tes'], 'test/soma.test.js']]) {
     const q = await project(t, { tested: false });
     await q.runTests(...args, 'test/conta.test.js');
     assert.equal((await q.review()).data.error?.params.files, files, args.join(' '));
