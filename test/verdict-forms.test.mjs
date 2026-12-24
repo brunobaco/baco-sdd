@@ -162,7 +162,8 @@ test('a conferência line takes the state before or after the finding, and any o
     assert.deepEqual([resolved, said], [true, text], line);
   }
   // With no state in the line, the finding is still open.
-  for (const line of ['- FIX-01 a.js:10 - pendentes e concluídos na mesma aba', '- FIX-01 a.js:10 - fechados e abertos na mesma aba', '- FIX-01 a.js:10 - corrigidos e pendentes de teste os dois casos']) {
+  for (const line of ['- FIX-01 a.js:10 - pendentes e concluídos na mesma aba', '- FIX-01 a.js:10 - fechados e abertos na mesma aba',
+    '- FIX-01 - Concluídos e pendentes continuam na mesma aba', '- FIX-01 a.js:10 - corrigidos e pendentes de teste os dois casos']) {
     assert.equal(check(line).resolved, false, line);
   }
   assert.equal(check('- [fechado] FIX-01 a.js:10 - fechado na tela, aberto no servidor').text, 'fechado na tela, aberto no servidor');
@@ -351,7 +352,7 @@ test('a finding may cite a criterion and an item to always look at, in one marke
   assert.deepEqual(citesOf(answer('[cita: foco: login, sessão e senha]').findings[0]), [{ focus: 'login, sessão e senha' }]);
   assert.deepEqual(citesOf({ cite: 'foco: login, e-mail e senha' }), [{ focus: 'login, e-mail e senha' }]);
   // The line of a task written by hand, with code marks and an ID that is not a criterion.
-  assert.deepEqual(citesOf({ cite: 'foco: login e sessão`, `CA-232`, `INT-04' }), [{ focus: 'login e sessão' }, { criterion: 'CA-232' }, { invalid: 'INT-04' }]);
+  assert.deepEqual(citesOf({ cite: 'foco: valores em dinheiro`, `CA-012`, `INT-03' }), [{ focus: 'valores em dinheiro' }, { criterion: 'CA-012' }, { invalid: 'INT-03' }]);
   // One valid citation is enough for a fix; with none, the finding stays on record with the reason of the first.
   assert.equal(leanOutcome(answer('[cita: CA-009] [cita: foco: valores em dinheiro]'), lists).fixes.length, 1);
   assert.equal(leanOutcome(answer('[cita: CA-001, CA-009]'), lists).fixes.length, 1);

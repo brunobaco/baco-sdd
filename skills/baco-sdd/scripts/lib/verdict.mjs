@@ -73,6 +73,14 @@ function bareSeverity(line) {
   return unbracketedSeverity(`- ${rest}`);
 }
 
+// An open and a closed word together, which name two groups of things (`Pendentes e concluídos agora aparecem
+// em abas separadas`) and never the state of one finding. The only reading of a state word as part of a
+// sentence: any other shape is in doubt, and counts.
+const OPEN_ONES = '(?:(?:re)?abert[oa]s|pendentes)';
+const DONE_ONES = '(?:fechad|resolvid|corrigid|concluid|finalizad|encerrad|aprovad|arquivad|cancelad|feit|pag)[oa]s';
+const TWO_GROUPS = new RegExp(`^(?:${OPEN_ONES}\\s+(?:e|ou)\\s+${DONE_ONES}|${DONE_ONES}\\s+(?:e|ou)\\s+${OPEN_ONES})\\b`);
+const speaksOfState = (text) => stateOf(text) !== null || TWO_GROUPS.test(text);
+
 // Where the line about an earlier finding opens with a state word, possibly after its severity, its
 // identifiers or the number of the review it came from: the text from that word on, or null.
 function openingState(body) {
@@ -85,7 +93,7 @@ function openingState(body) {
       text = text.slice(bracket[0].length);
       continue;
     }
-    if (stateOf(text) !== null) return text;
+    if (speaksOfState(text)) return text;
     const skip = /^(?:\d+[.)]|(?:[a-z]+-)+\d+|(?:revisao|rodada|achado)\s*#?\d+|critico|bloqueante|importante|sugestao|e(?=\s))/.exec(text);
     if (!skip) return null;
     text = text.slice(skip[0].length);
@@ -102,20 +110,13 @@ function citedSeverity(body) {
   return /\bsugest(?:ao|oes)\b/.test(text) ? SEVERITIES.sugestao : null;
 }
 
-// An open and a closed word together, which name two groups of things (`Pendentes e concluídos agora aparecem
-// em abas separadas`) and never the state of one finding. The only reading of a state word as part of a
-// sentence: any other shape is in doubt, and counts.
-const OPEN_ONES = '(?:(?:re)?abert[oa]s|pendentes)';
-const DONE_ONES = '(?:fechad|resolvid|corrigid|concluid|finalizad|encerrad|aprovad|arquivad|cancelad|feit|pag)[oa]s';
-const TWO_GROUPS = new RegExp(`^(?:${OPEN_ONES}\\s+(?:e|ou)\\s+${DONE_ONES}|${DONE_ONES}\\s+(?:e|ou)\\s+${OPEN_ONES})\\b`);
-
 // Every state the line says: the one that opens it and the ones that follow a separator (dash, hyphen
 // between spaces, colon, comma, semicolon, opening parenthesis or bracket, end of a sentence does not
 // count), or a `mas` that corrects one of those. A state word in the middle of a sentence is just a word.
 // A line that only names two groups says none, and its finding is still open.
 function statesOf(body) {
   const text = plain(body.replace(/`[^`]*`/g, ' x '));
-  const after = (separator) => [...text.matchAll(separator)].map((m) => text.slice(m.index + m[0].length)).filter((s) => stateOf(s) !== null);
+  const after = (separator) => [...text.matchAll(separator)].map((m) => text.slice(m.index + m[0].length)).filter(speaksOfState);
   const states = (list) => list.filter((s) => !TWO_GROUPS.test(s)).map(stateOf);
   const found = [openingState(body), ...after(/(?:[—–:;,([]|\s-(?=\s))\s*/g)].filter((s) => s !== null);
   const said = states(found);
