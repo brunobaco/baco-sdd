@@ -139,8 +139,10 @@ function argvOf(st) {
     const allowed = st.sandbox === 'protegida' ? CLAUDE_BUILD : `${CLAUDE_BUILD},${CLAUDE_INSTALL}`;
     return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'acceptEdits', '--allowedTools', allowed, '--session-id', st.sessionId];
   }
+  // --strict-mcp-config: a closed --tools list drops tool search, and then every MCP server of the machine
+  // puts all its tool descriptions into the reader's first request.
   return ['-p', st.prompt, '--model', st.model, '--effort', EFFORT[st.effort], '--permission-mode', 'dontAsk', '--tools', CLAUDE_TOOLS,
-    '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId];
+    '--allowedTools', CLAUDE_ALLOWED, '--session-id', st.sessionId, '--strict-mcp-config'];
 }
 
 // Starts one attempt of the run in a detached runner and returns at once.

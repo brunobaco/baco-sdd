@@ -574,6 +574,9 @@ test('harness-run: a Claude Code reviewer runs with the read-only tools, its own
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.match(sid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.deepEqual(call.args.slice(0, 11), ['-p', 'Leia o pedido', '--model', 'sonnet', '--effort', 'medium', '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep,Bash', '--allowedTools']);
+    // A closed --tools list drops tool search, so without this every MCP server of the machine is loaded.
+    assert.ok(call.args.includes('--strict-mcp-config'), 'a reader loads no MCP server of the machine');
+    assert.ok(!call.args.includes('--mcp-config'));
     assert.ok(!call.args.includes('--no-session-persistence'));
     assert.equal(readFileSync(join(dir, '.baco', 'logs', 'rev.md'), 'utf8'), 'RESPOSTA CLAUDE Leia o pedido');
     assert.deepEqual(w.data.conclude, [`/portal/?chat=claude%3A${sid}&de=`]);
@@ -610,6 +613,7 @@ test('harness-run: a Claude Code implementer (another tool conducting) runs in i
     assert.equal(call.entry, 'baco-sdd');
     const sid = call.args[call.args.indexOf('--session-id') + 1];
     assert.deepEqual(call.args.slice(0, 9), ['-p', 'Leia .baco/pedido-T-001.md e siga.', '--model', 'opus', '--effort', 'high', '--permission-mode', 'acceptEdits', '--allowedTools']);
+    assert.ok(!call.args.includes('--strict-mcp-config'), 'the implementer call does not change');
     const allowed = call.args[9].split(',');
     for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node *)', 'Bash(npm ci*)', 'Bash(npx --no *)', 'Bash(git diff*)']) assert.ok(allowed.includes(t), t);
     for (const t of allowed) assert.doesNotMatch(t, /git (commit|push|reset)|sudo|rm /, t);
