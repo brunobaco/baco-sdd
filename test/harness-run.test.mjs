@@ -81,6 +81,7 @@ if (/SEMANAL/.test(p)) {
   process.exit(1);
 }
 if (/SALDO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write('Your credit balance is too low to access the Anthropic API.'); process.exit(1); }
+if (/SESSAO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.stdout.write("You've hit your session limit · resets 3am (UTC)"); process.exit(1); }
 if (/ERRO_MODELO/.test(p)) { process.stdout.write('There is an issue with the selected model. It may not exist or you may not have access to it.'); process.exit(1); }
 late(() => {
   if (/COTA/.test(p)) { process.stderr.write('Claude AI usage limit reached\\n'); process.exit(1); }
@@ -474,12 +475,13 @@ test('harness-run: final sweep, overlapping batches and acknowledgements only af
   }
 });
 
-for (const [tool, key, login, model] of [
+for (const [tool, key, login, model, prompt = 'SALDO'] of [
   ['antigravity', 'ANTIGRAVITY', 'antigravity-cli/antigravity-oauth-token', 'gemini-test-high'],
   ['codex', 'CODEX', 'auth.json', 'codex-test'],
   ['claude-code', 'CLAUDE_CODE', '.credentials.json', 'opus'],
+  ['claude-code', 'CLAUDE_CODE', '.credentials.json', 'opus', 'SESSAO'],
 ]) {
-  test(`harness-run: ${tool} retries on a second account after a credit or reset notice, preserving the prompt`, async () => {
+  test(`harness-run: ${tool} retries on a second account after a credit or reset notice (${prompt}), preserving the prompt`, async () => {
     resetCalls();
     const folders = ['a1', 'a2'].map((id) => join(tmp('baco-hrun-account-'), id));
     for (const folder of folders) {
@@ -487,13 +489,13 @@ for (const [tool, key, login, model] of [
       writeFileSync(join(folder, login), '{}');
     }
     const dir = await project({ '.baco/local.env': `BACO_ACCOUNTS_${key}=${folders.join(':')}\n` });
-    const start = await runReader(dir, tool, model, 'SALDO');
+    const start = await runReader(dir, tool, model, prompt);
     assert.equal(start.data.runs[0].account, 'a1');
     const result = await wait(dir);
     assert.equal(result.data.finished[0].account, 'a2', result.text);
     assert.equal(result.data.finished[0].outcome, 'written');
     assert.equal(calls().length, 2);
-    assert.match(readFileSync(join(dir, '.baco/logs/result.md'), 'utf8'), /SALDO/);
+    assert.match(readFileSync(join(dir, '.baco/logs/result.md'), 'utf8'), new RegExp(prompt));
     const next = await runReader(dir, tool, tool === 'antigravity' ? 'claude-opus-high' : model, 'Leia');
     assert.equal(next.data.runs[0].account, tool === 'antigravity' ? 'a1' : 'a2');
     await wait(dir);

@@ -10,7 +10,7 @@ import { makeRepo } from './helpers/tmprepo.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { messages } from '../skills/baco-sdd/scripts/lib/messages.mjs';
 import {
-  accountTool, looksLikeQuota, looksLikeLoginError, discoverAccounts, pickAccount, markSpent, readSpent,
+  accountTool, classifyFailure, looksLikeQuota, looksLikeLoginError, discoverAccounts, pickAccount, markSpent, readSpent,
   buildMirrorHome, shellQuote, ACCOUNTS_LEDGER,
 } from '../skills/baco-sdd/scripts/lib/accounts.mjs';
 
@@ -76,6 +76,24 @@ test('looksLikeQuota: quota and usage-limit errors, case-insensitive; other erro
     assert.equal(looksLikeQuota(s), true, s);
   }
   for (const s of ['', null, 'syntax error', 'permission denied', 'timeout after 600 s', 'ERROR 4290 in line']) assert.equal(looksLikeQuota(s), false, String(s));
+});
+
+test('looksLikeQuota: the limit messages of Claude Code and of the third-party models in Antigravity; other limits of a call are not', () => {
+  for (const s of ["You've hit your session limit · resets 3am (America/Sao_Paulo)", "You've hit your limit · resets 3am (UTC)",
+    'You’ve hit your limit', "You've hit your 5-hour limit", "You've hit your weekly limit · resets Dec 27, 3am (UTC)", "You've hit your Opus limit · resets 3am (UTC)",
+    "You've reached your Fable 5 limit.", "You've reached your Fable limit for this week. Switch models?", "You've hit your monthly spend limit",
+    "You've hit your channel's monthly spend limit.", "You're out of usage credits. Run /usage-credits to keep using this model", "You're out of extra usage",
+    'Your org is out of usage', 'You hit your spend cap. Raise it to continue.',
+    'Third-party quota reached. Please switch to Gemini models. Resets in 132h49m31s.', '5-hour third-party usage limit reached. Resets in 4h34m38s.']) {
+    assert.equal(looksLikeQuota(s), true, s);
+  }
+  for (const s of ["You've hit your context limit", 'The answer reached your maximum output token limit', "You've reached your context window limit",
+    'You have reached your turn limit', 'You have reached your max turns limit', "You've reached your max_tokens limit", "You've hit your max-turns limit",
+    'The array is out of bounds', 'limit the usage of this option']) {
+    assert.equal(looksLikeQuota(s), false, s);
+  }
+  // A notice about usage data next to the real reason does not hide it.
+  assert.equal(classifyFailure('To opt out of usage data collection, set DO_NOT_TRACK=1.\nInvalid model ID'), 'model');
 });
 
 test('account: model, effort and login diagnostics take priority over incidental quota text', () => {
