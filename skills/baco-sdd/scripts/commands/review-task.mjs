@@ -85,14 +85,17 @@ function testFiles(md) {
 
 // Whether a run given `args` covers a test file. Only the arguments that name one of the project's `tests`
 // (its path, the end of it or a folder of it) tell which files ran; the others (an option and its value, a
-// test name) do not, so a run with none of the first kind counts. A folder without a slash right after an
-// option may be the value of the option (`--grep login`), so it tells nothing.
+// test name) do not, so a run with none of the first kind counts. A folder right after an option may be the
+// value of the option: a bare word is taken for it (`--grep login`), and one written as a path (`--root
+// ./test`) only proves the file when it ran either way.
 function covers(args, file, tests) {
   const names = (path, arg) => (looksLikePath(arg) ? `/${path}`.includes(`/${arg}`) || `/${arg}`.endsWith(`/${path}`) : `/${path}`.includes(`/${arg}/`));
-  const written = args.map((a) => String(a).replace(/:.*$/, '')); // `a.spec.ts:12`, `test_a.py::test_b`
-  const named = written.map(normFile)
-    .filter((a, i) => (looksLikePath(written[i]) || !/^-[^=]*$/.test(args[i - 1] ?? '')) && tests.some((f) => names(f, a)));
-  return !named.length || named.some((a) => names(file, a));
+  const isFile = (a) => tests.some((f) => `/${f}`.endsWith(`/${a}`) || `/${a}`.endsWith(`/${f}`));
+  const written = args.map((a) => String(a).replace(/\\/g, '/').replace(/:.*$/, '')); // `a.spec.ts:12`, `test_a.py::test_b`
+  const named = written.map((w, i) => ({ arg: normFile(w), path: looksLikePath(w), option: /^-[^=]*$/.test(written[i - 1] ?? '') }))
+    .map((w) => ({ ...w, value: w.option && !isFile(w.arg) }))
+    .filter((w) => (w.path || !w.value) && tests.some((f) => names(f, w.arg)));
+  return [named, named.filter((w) => !w.value)].every((list) => !list.length || list.some((w) => names(file, w.arg)));
 }
 
 // The latest run of each command recorded on code equal to HEAD's, as lines of the request, with the
