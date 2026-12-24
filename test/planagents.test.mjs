@@ -150,6 +150,67 @@ test('a model the plan wrote and its tool cannot run is never replaced by the on
   assert.deepEqual(read(row('codex; reserva: antigravity', 'gpt-9-sol, alto')), ['codex gpt-9-sol high', 'antigravity gemini-8-neon-high high']);
 });
 
+test('the first tool keeps its model whether the cell says `principal:`, a number or nothing', () => {
+  const want = ['claude-code opus high', 'claude-code sonnet low'];
+  for (const cell of ['principal: opus, alto; reserva: sonnet, baixo', '1. opus, alto; 2. sonnet, baixo', 'opus, alto; depois sonnet, baixo', 'opus, alto; sonnet, baixo'])
+    assert.deepEqual(review(plan(row('claude-code; reserva: claude-code', cell))), want, cell);
+});
+
+test('a family in the Harness column takes the effort the model column gives alone', () => {
+  const used = row('codex', 'gpt-9-sol, alto; gpt-9-astra, alto', { role: 'implementador' });
+  assert.deepEqual(review(plan(used, row('codex/sol; reserva: claude-code', 'alto; reserva: opus, baixo'))), ['codex gpt-9-sol high', 'claude-code opus low']);
+  assert.deepEqual(review(plan(used, row('claude-code; reserva: codex/sol', 'opus, alto; reserva: baixo'))), ['claude-code opus high', 'codex gpt-9-sol low']);
+  assert.deepEqual(review(plan(used, row('codex/sol; reserva: codex/astra', 'alto; reserva: gpt-9-astra, baixo'))), ['codex gpt-9-sol high', 'codex gpt-9-astra low']);
+});
+
+test('what the model column says again of a tool that has its own model is not for the other one', () => {
+  const used = row('codex', 'gpt-9-sol, alto; gpt-9-astra, alto', { role: 'implementador' });
+  assert.deepEqual(review(plan(used, row('codex/sol@alto; reserva: claude-code: fable, baixo', 'reserva: baixo'))), ['codex gpt-9-sol high', 'claude-code fable low']);
+  assert.deepEqual(review(plan(used, row('codex: gpt-9-sol, alto; reserva: codex', 'gpt-9-sol, alto; reserva: gpt-9-astra, baixo'))), ['codex gpt-9-sol high', 'codex gpt-9-astra low']);
+  assert.deepEqual(review(plan(used, row('codex: gpt-9-sol, alto; reserva: codex', 'gpt-9-astra, baixo'))), ['codex gpt-9-sol high', 'codex gpt-9-astra low']);
+  assert.deepEqual(review(plan(used, row('codex: gpt-9-sol; reserva: claude-code', 'alto; reserva: opus, baixo'))), ['codex gpt-9-sol high', 'claude-code opus low']);
+});
+
+// Every pair of tools, in each way the README of the engine lets a plan write them, with the answer known
+// from what was written: no form may lose a model or an effort, or give it to the other tool.
+test('two tools and their models are read the same in every form a plan may write them', () => {
+  const known = {
+    codex: { family: 'sol', model: 'gpt-9-sol', level: 'sol' },
+    'claude-code': { family: 'opus', model: 'opus', level: 'sonnet' },
+  };
+  const other = { codex: { family: 'astra', model: 'gpt-9-astra', level: 'sol' }, 'claude-code': { family: 'fable', model: 'fable', level: 'sonnet' } };
+  const inTool = (h, { family, model }, effort) => [
+    { text: h }, { text: `${h} (2 contas)` }, { text: `${h}/${family}`, model }, { text: `${h}/${family}@${effort}`, model, effort },
+    { text: `${h}: ${effort}`, effort, colon: true }, { text: `${h}: ${model}`, model, colon: true }, { text: `${h}: ${model}, ${effort}`, model, effort, colon: true },
+  ];
+  const inModel = ({ model }, effort) => [{ text: `${model}, ${effort}`, model, effort }, { text: model, model }, { text: effort, effort }];
+  const joins = {
+    semicolon: (a, b) => `${a}; ${b}`, reserve: (a, b) => `${a}; reserva: ${b}`, main: (a, b) => `principal: ${a}; reserva: ${b}`,
+    numbers: (a, b) => `1. ${a}; 2. ${b}`, then: (a, b) => `${a}; depois ${b}`,
+  };
+  const used = row('codex', 'gpt-9-sol, alto; gpt-9-astra, alto', { role: 'implementador' });
+  const answer = (h, tool, cell, { level }) => {
+    const effort = (tool.model && tool.colon ? tool.effort : null) ?? cell.effort ?? tool.effort;
+    return `${h} ${tool.model ?? cell.model ?? (h === 'codex' ? `gpt-9-${level}` : level)} ${{ alto: 'high', baixo: 'low' }[effort] ?? null}`;
+  };
+  const wrong = [];
+  let read = 0;
+  for (const a of Object.keys(known)) for (const b of Object.keys(other)) {
+    for (const ta of inTool(a, known[a], 'alto')) for (const tb of inTool(b, other[b], 'baixo')) for (const [name, joinTools] of Object.entries({ ...joins, comma: (x, y) => `${x}, ${y}` })) {
+      if (name === 'comma' && (ta.colon || tb.colon)) continue;
+      for (const ma of inModel(known[a], 'alto')) for (const mb of inModel(other[b], 'baixo')) for (const joinModels of Object.values(joins)) {
+        const cells = [joinTools(ta.text, tb.text), joinModels(ma.text, mb.text)];
+        const got = review(plan(used, row(...cells))).join('; ');
+        const want = `${answer(a, ta, ma, known[a])}; ${answer(b, tb, mb, other[b])}`;
+        read += 1;
+        if (got !== want) wrong.push(`${cells.join(' | ')}: ${got}, not ${want}`);
+      }
+    }
+  }
+  assert.ok(read > 30000, String(read));
+  assert.deepEqual(wrong.slice(0, 5), []);
+});
+
 test('a row whose role names other tasks is not for a planned one, neither by class nor as the first row', () => {
   const each = plan(row('claude-code', 'sonnet, alto', { role: 'revisor de tarefa (T-001)' }), row('codex', 'gpt-9-sol, alto', { role: 'revisor de tarefa (T-002)' }));
   assert.deepEqual(review(each, { id: 'T-002' }), ['codex gpt-9-sol high']);

@@ -126,7 +126,9 @@ function canRun(config, harness, model) {
   return !['codex', 'claude-code'].includes(tool) || maker === makerOf(config, harness, null);
 }
 
-const RESERVE = /^(?:(?:reservas?|principal|depois|sen[aã]o)\b\s*\d*|\d+[.)ºª])\s*:?\s*/i;
+// The place a piece says it has (`principal:`, `reserva 2:`, `1.`), and the ones that say it is the first.
+const PLACE = /^(?:(?:reservas?|principal|depois|sen[aã]o)\b\s*\d*|\d+[.)ºª])\s*:?\s*/i;
+const FIRST = /^(?:principal\b|0*1[.)ºª])/i;
 
 // What the cells of one config can name: the harnesses and the models written without a digit.
 function vocabulary(config) {
@@ -152,18 +154,18 @@ const LABEL = /^([^:]+?)\s*:(\s*)(.+)$/;
 function harnessEntries(cell, vocab) {
   const out = [];
   for (const piece of plain(cell).split(';')) {
-    let text = piece.trim().replace(RESERVE, '');
+    let text = piece.trim().replace(PLACE, '');
     let part = false;
     let entry = null;
     for (let m; !entry && (m = LABEL.exec(text));) {
       entry = entryOf(m[1], vocab);
       if (entry) out.push({ ...entry, part: part || entry.part, spec: m[3] });
       part ||= /^parte\b|\b(?:back|front)-?end\b/.test(fold(m[1]));
-      text = m[3].replace(RESERVE, '');
+      text = m[3].replace(PLACE, '');
     }
     if (entry) continue;
     for (const name of text.split(/,|\s(?:e|ou|\/)\s/)) {
-      const found = entryOf(name.trim().replace(RESERVE, ''), vocab);
+      const found = entryOf(name.trim().replace(PLACE, ''), vocab);
       if (found) out.push({ ...found, part: part || found.part, spec: null });
     }
   }
@@ -212,15 +214,16 @@ function choicesOf(text, vocab) {
   return out;
 }
 
-// One `;` piece of a `Modelo e esforço` cell, with what its labels say (`reserva`, a harness, tasks, a class).
+// One `;` piece of a `Modelo e esforço` cell, with what its labels say (its place, a harness, tasks, a class).
+// `reserve` is null when the piece does not say its place.
 function segmentOf(piece, vocab) {
-  const out = { reserve: false, harness: null, choices: [] };
+  const out = { reserve: null, harness: null, choices: [] };
   let tasks = null;
   let classes = null;
   const strip = (s) => {
-    if (!RESERVE.test(s)) return s;
-    out.reserve = true;
-    return s.replace(RESERVE, '');
+    if (!PLACE.test(s)) return s;
+    out.reserve = !FIRST.test(s);
+    return s.replace(PLACE, '');
   };
   let text = piece.trim();
   for (let m; (m = LABEL.exec(text)); text = m[3]) {
@@ -231,7 +234,7 @@ function segmentOf(piece, vocab) {
     else if (ids.size) tasks = ids;
     else if (choicesOf(label, vocab).some((c) => c.model)) break; // a note after the model, not a label
     else if (classesIn(label).length) classes = classesIn(label);
-    else if (!m[2] && !out.reserve) break; // the colon belongs to a model name
+    else if (!m[2] && out.reserve === null) break; // the colon belongs to a model name
   }
   text = strip(text);
   const entry = entryOf(text, vocab);
@@ -251,7 +254,7 @@ function modelGroups(cell, entries, vocab) {
     const last = groups.at(-1);
     const [own, before] = [keys(choices), last ? keys(last.choices) : []];
     if (own.length && before.length && !reserve && harness === last.harness && !own.some((k) => before.includes(k))) last.choices.push(...choices);
-    else groups.push({ harness, reserve: reserve || Boolean(last?.reserve), choices });
+    else groups.push({ harness, reserve: reserve ?? last?.reserve ?? false, choices });
   }
   const all = groups.flatMap((g) => g.choices);
   const listed = groups.length < entries.length && all.length === entries.length && !keys(all).length && groups.every((g) => !g.harness);
@@ -262,9 +265,11 @@ function modelGroups(cell, entries, vocab) {
 export const carries = (model, name) => fold(model) === fold(name) || fold(model).split(/[-/]/).includes(fold(name));
 
 // Each entry with the choices written for it: the ones after its own colon, else the first group of the model
-// cell it can use (of its harness, of its pinned family, then in order). An effort alone after the colon
-// (`codex: alto`) goes with the model of that group. What comes after `reserva:` is for the first entry only
-// when the others leave it. A group nobody took stays with the harness that runs it (`spare`).
+// cell it can use (of its harness, of its pinned family, then in order; a pinned family also goes with a group
+// that has only an effort). An effort alone after the colon (`codex: alto`) goes with the model of that group,
+// and a model alone with its effort (`repeated`: the group that says again what the entry has is not for the
+// next one). What comes after `reserva:` is for the first entry only when the others leave it. A group nobody
+// took stays with the harness that runs it (`spare`).
 // `refused`: the entry has no model its tool runs, and one was written for it that the tool does not run (in
 // its own cell, or left over in the model cell when it got nothing there); the model of the level never takes
 // its place. The other entries of the row keep what the plan gave them.
@@ -280,17 +285,28 @@ function assign(entries, groups, config, vocab) {
   const isFor = (entry, group) => (group.harness ?? entry.harness) === entry.harness;
   const ofReserve = (entry, group) => group.reserve && entry === first && reserves.length > 0;
   const chosen = new Map(all.map((e) => [e, e.written.filter(mine(e))]));
+  const repeated = (entry, offered) => {
+    const [own, ...more] = chosen.get(entry);
+    if (more.length) return;
+    const says = (model) => ({ choices: [c, ...rest], ...g }) => !rest.length && !c.tasks && !c.classes && c.model === model && isFor(entry, g)
+      && (!own.effort || g.reserve || groups.length >= all.length);
+    const group = offered.find(says(own.model)) ?? offered.find(says(null));
+    if (!group) return;
+    free.delete(group);
+    chosen.set(entry, [{ ...own, effort: own.effort ?? group.choices[0].effort }]);
+  };
   const take = (entry, offered) => {
-    if (chosen.get(entry).length) return;
+    if (chosen.get(entry).length) return repeated(entry, offered);
     const fits = (g) => isFor(entry, g) && g.choices.some((c) => mine(entry)(c) && (!entry.pin || (c.model && carries(c.model, entry.pin))));
-    const group = offered.find((g) => g.harness && fits(g)) ?? offered.find(fits);
+    const effortOnly = (g) => isFor(entry, g) && g.choices.every((c) => c.model === null);
+    const group = offered.find((g) => g.harness && fits(g)) ?? offered.find(fits) ?? offered.find(effortOnly);
     if (!group) return;
     free.delete(group);
     chosen.set(entry, group.choices.filter(mine(entry)));
   };
   if (first) take(first, groups.filter((g) => !ofReserve(first, g)));
   for (const entry of reserves) take(entry, [...free]);
-  if (first) take(first, [...free]);
+  if (first && !chosen.get(first).length) take(first, [...free]);
   const left = [...free].flatMap((g) => g.choices.filter((c) => c.model)
     .map((c) => ({ ...g, entry: all.find((e) => isFor(e, g) && runs(e, c.model)), choices: [c] })));
   const refused = (entry, choices) => !choices.some((c) => c.model) && !(entry.pin && runs(entry, entry.pin))
