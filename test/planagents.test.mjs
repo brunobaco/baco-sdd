@@ -112,6 +112,33 @@ test('a model written in the Harness column is called only by a tool that runs i
   assert.deepEqual(split.options.map((o) => [o.harness, o.model, o.part]), [['codex', 'gpt-9-sol', true], ['claude-code', 'opus', true]]);
 });
 
+test('a model the plan wrote and its tool cannot run is never replaced by the one of the level', () => {
+  const exact = { harnesses: { ...config.harnesses, antigravity: { models: { medio: 'gemini-8-neon-high' } } } };
+  const read = (...rows) => shown(reviewerFor(agentRows(plan(...rows), exact), exact, { ids: ['T-001'], cls: 'standard' }));
+  for (const [harness, models] of [['antigravity: gpt-9-sol, alto', 'conforme a lista'], ['antigravity', 'gpt-9-sol, alto'], ['antigravity', '`T-001`: gpt-9-sol, alto']]) {
+    assert.deepEqual(read(row(harness, models)), ['antigravity null null'], `${harness} | ${models}`);
+    assert.deepEqual(unreadReviewers(plan(row(harness, models)), exact, [{ id: 'T-001', classe: 'padrão' }]).tasks, ['T-001']);
+  }
+  // With no model written for it, the level gives one; so does a reserve next to a valid choice.
+  assert.deepEqual(read(row('antigravity', 'conforme a lista')), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(read(row('codex; reserva: antigravity', 'gpt-9-sol, alto')), ['codex gpt-9-sol high', 'antigravity gemini-8-neon-high high']);
+});
+
+test('a row whose role names other tasks is not for a planned one, neither by class nor as the first row', () => {
+  const each = plan(row('claude-code', 'sonnet, alto', { role: 'revisor de tarefa (T-001)' }), row('codex', 'gpt-9-sol, alto', { role: 'revisor de tarefa (T-002)' }));
+  assert.deepEqual(review(each, { id: 'T-002' }), ['codex gpt-9-sol high']);
+  assert.deepEqual(review(each, { id: 'T-003' }), []);
+  assert.deepEqual(unreadReviewers(each, config, [{ id: 'T-001' }, { id: 'T-003' }]).tasks, ['T-003']);
+  assert.deepEqual(review(each, { id: 'FIX-01', builder: 'claude-code: opus, alto' }), ['codex gpt-9-sol high'], 'a fix is born later');
+  // Tasks only mentioned in what the row does leave it as it was.
+  const noted = plan(row('codex', 'gpt-9-sol, alto', { what: 'revisa cada tarefa; na T-007 confere a migração' }));
+  assert.deepEqual(review(noted, { id: 'T-003' }), ['codex gpt-9-sol high']);
+  const usual = row('codex', 'gpt-9-sol, alto');
+  const last = plan(usual, row('antigravity', 'gemini-8-neon-high', { role: 'task_reviewer_last padrão (T-001)' }));
+  assert.deepEqual(review(last, { id: 'T-001', last: true }), ['antigravity gemini-8-neon-high high']);
+  assert.deepEqual(review(last, { id: 'T-002', last: true }), ['codex gpt-9-sol high']);
+});
+
 test('a finding task says who builds it by its class, and the plan says which maker that is', () => {
   const indirect = 'o que o plano dá aos implementadores da classe';
   const reviewers = [row('claude-code', 'sonnet, alto', { role: 'revisor de tarefa (T-001)' }), row('codex', 'gpt-9-sol, alto', { role: 'revisor de tarefa (T-002)' })];

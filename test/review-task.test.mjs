@@ -87,15 +87,18 @@ const HARNESSES = `harnesses:
 `;
 const TESTS = 'tests:\n  unit: "sh run.sh"\n';
 // A test file here is a list of test titles: the runner reports the ones of the files it was given (every
-// file with none; options are skipped), and fails on a file that does not exist.
+// file with none, those of a folder; options are skipped), and fails on a file that does not exist.
 const RUNNER = `[ $# -eq 0 ] && set -- test/*.js
 mkdir -p "\${BACO_JUNIT_DIR:-.baco/junit}"
 {
   echo "<testsuite>"
   for f; do
     case "$f" in -*) continue;; esac
-    [ -f "$f" ] || exit 4
-    sed "s|.*|<testcase file=\\"$f\\" name=\\"&\\"/>|" "$f"
+    [ -d "$f" ] && f="\${f%/}/*.js"
+    for g in $f; do
+      [ -f "$g" ] || exit 4
+      sed "s|.*|<testcase file=\\"$g\\" name=\\"&\\"/>|" "$g"
+    done
   done
   echo "</testsuite>"
 } > "\${BACO_JUNIT_DIR:-.baco/junit}/u.xml"
@@ -395,6 +398,12 @@ test('review-task: a run that left out a test file of the task is not enough for
     const q = await project(t, { tested: false });
     assert.equal((await q.runTests(...args)).code, 0);
     assert.equal((await q.review()).data.error?.params.files, 'test/soma.test.js', args.join(' '));
+  }
+  // A folder next to a file, with or without the slash; a word that is only part of a name tells nothing.
+  for (const [arg, files] of [['test', undefined], ['test/', undefined], ['tes', 'test/soma.test.js']]) {
+    const q = await project(t, { tested: false });
+    await q.runTests(arg, 'test/conta.test.js');
+    assert.equal((await q.review()).data.error?.params.files, files, arg);
   }
   // From the second review on, what matters is the code of the fix.
   await p.runTests();

@@ -262,6 +262,8 @@ export const carries = (model, name) => fold(model) === fold(name) || fold(model
 
 // Each entry with the choices written for it: by its own colon, by the harness, by the pinned family,
 // then in order. A group left over (a reserve only the model cell names) stays with the harness that runs it.
+// `refused`: the entry has no choice because the model written for it, or one of the row, runs on no tool
+// named there; the model of the level never takes its place.
 function assign(entries, groups, config, vocab) {
   const free = new Set(groups);
   const mine = (entry) => (c) => c.model === null || canRun(config, entry.harness, c.model);
@@ -272,11 +274,14 @@ function assign(entries, groups, config, vocab) {
     return group.choices.filter(mine(entry));
   };
   const own = entries.map((e) => {
-    const listed = e.spec ? choicesOf(e.spec, vocab).filter(mine(e)) : [];
-    return { entry: e, choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [] };
+    const written = e.spec ? choicesOf(e.spec, vocab) : [];
+    const listed = written.filter(mine(e));
+    return { entry: e, choices: listed.length ? listed : take(e, e.harness) ?? take(e, null) ?? [], refused: written.length > listed.length };
   });
-  const spare = [...free].flatMap((g) => g.choices.map((c) => ({ entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && c.model && canRun(config, e.harness, c.model)), choices: [c] })));
-  return { own, spare: spare.filter((s) => s.entry) };
+  const spare = [...free].flatMap((g) => g.choices.filter((c) => c.model)
+    .map((c) => ({ entry: entries.find((e) => (g.harness ?? e.harness) === e.harness && canRun(config, e.harness, c.model)), choices: [c] })));
+  const lost = spare.some((s) => !s.entry);
+  return { own: own.map((o) => ({ ...o, refused: !o.choices.length && (o.refused || lost) })), spare: spare.filter((s) => s.entry) };
 }
 
 // The choices for one task, the one to call first: those that name it, then those of its class, then of the
@@ -305,9 +310,10 @@ function exactName(name, { config, harness, effort, used }) {
 
 const usedModels = (rows) => [...new Set(rows.flatMap((r) => r.models))];
 
-// Every row of the plan's agents tables, once per role it names: { role, title, text, ids, max, models,
-// options, optionsFor, allFor }. `options` follow the order of the plan, and `optionsFor({ ids, cls })` picks
-// those of one task; `allFor` also has the alternatives of each entry (of every task when none is given).
+// Every row of the plan's agents tables, once per role it names: { role, title, text, ids, only, max, models,
+// options, optionsFor, allFor }. `ids` are the tasks the row mentions and `only` the ones its role names.
+// `options` follow the order of the plan, and `optionsFor({ ids, cls })` picks those of one task; `allFor`
+// also has the alternatives of each entry (of every task when none is given).
 export function agentRows(plan, config) {
   const rows = [];
   const vocab = vocabulary(config);
@@ -330,14 +336,15 @@ export function agentRows(plan, config) {
       };
       const text = `${cells[role] ?? ''} | ${cell('o que faz')}`;
       const row = {
-        title: fold(cells[role] ?? ''), text: fold(text), ids: taskIds(text), max: cell('maximo de'),
+        title: fold(cells[role] ?? ''), text: fold(text), ids: taskIds(text), only: taskIds(cells[role] ?? ''), max: cell('maximo de'),
         models: [...own, ...spare].flatMap((o) => o.choices).map((c) => c.model).filter((m) => m && !/^\p{L}+$/u.test(m)),
-        optionsFor: (task) => own.map(({ entry, choices }) => {
+        optionsFor: (task) => own.map(({ entry, choices, refused }) => {
           const [choice] = choicesFor(choices, task);
-          return choices.length && !choice ? { harness: entry.harness, model: null, effort: null } : resolve(entry, choice);
+          return refused || (choices.length && !choice) ? { harness: entry.harness, model: null, effort: null } : resolve(entry, choice);
         }),
         get options() { return this.optionsFor({}); },
-        allFor: (task) => [...own, ...spare].flatMap(({ entry, choices }) => (choices.length ? (task ? choicesFor(choices, task) : choices) : [null]).map((c) => resolve(entry, c))),
+        allFor: (task) => [...own, ...spare].filter((o) => !o.refused)
+          .flatMap(({ entry, choices }) => (choices.length ? (task ? choicesFor(choices, task) : choices) : [null]).map((c) => resolve(entry, c))),
       };
       const roles = rolesOf(cells[role] ?? '');
       for (const name of roles.length ? roles : [null]) rows.push(Object.defineProperties({ role: name }, Object.getOwnPropertyDescriptors(row)));
@@ -350,15 +357,18 @@ export const runnable = (option) => Boolean(option?.model && option?.effort && !
 
 // The row of the reviewer of one task: the one that names the task, then the one of its class, then the
 // general one. A task no row covers (`INT`, `FIX`) goes to the first reviewer of another maker than the
-// builder's (`builder` is the task's `Harness e modelo`), then to the first row. `last`: the last review the
-// task may have, which has its own row in some plans.
+// builder's (`builder` is the task's `Harness e modelo`), then to the first row. A row whose role names only
+// other tasks is never taken for a planned one (`T`). `last`: the last review the task may have, which has
+// its own row in some plans.
 export function reviewerRow(rows, config, { ids, cls, last = false, builder = null }) {
+  const names = (r) => ids.some((id) => r.ids.has(id));
+  const planned = ids.some((id) => id.startsWith('T-'));
+  const open = rows.filter((r) => !planned || !r.only.size || names(r));
   const covering = (role) => {
-    const own = rows.filter((r) => r.role === role);
-    return own.find((r) => ids.some((id) => r.ids.has(id))) ?? own.find((r) => CLASS_WORDS[cls].test(r.title))
-      ?? own.find((r) => classOf(r.title) === null && !r.ids.size);
+    const own = open.filter((r) => r.role === role);
+    return own.find(names) ?? own.find((r) => CLASS_WORDS[cls].test(r.title)) ?? own.find((r) => classOf(r.title) === null && !r.ids.size);
   };
-  const others = rows.filter((r) => r.role === 'task-reviewer');
+  const others = open.filter((r) => r.role === 'task-reviewer');
   const maker = builderMaker(rows, config, builder, cls);
   const independent = (r) => maker !== null && runnable(r.options[0]) && makerOf(config, r.options[0].harness, r.options[0].model) !== maker;
   return (last ? covering('task-reviewer-last') : null) ?? covering('task-reviewer') ?? others.find(independent) ?? others[0] ?? null;
