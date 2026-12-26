@@ -60,7 +60,7 @@ export function decide(s) {
   for (const t of s.tasks) {
     if (t.done || lanes.has(t.lane)) continue;
     lanes.add(t.lane); // Even a blocked predecessor holds its lane.
-    if (slots <= 0 || t.deps?.some(id => !done.has(id))) continue;
+    if (slots <= 0 || (s.scope && !s.scope.includes(t.id)) || t.deps?.some(id => !done.has(id))) continue;
     cards.push(card('despachar','start','implementation.md §2',{task:t.id, path:t.path, max:t.max}));
     slots--;
   }
@@ -68,6 +68,7 @@ export function decide(s) {
     command:'baco harness-run wait --max 540' + s.calls.map(id => ' --id ' + id).join(''),
   }));
   if (cards.length) return cards;
+  if (s.scope && done.size !== s.tasks.length) return [check('resume','implementation.md §10')];
   if (!s.tasks.length || done.size !== s.tasks.length) return [check('plan','implementation.md §2')];
   if (!s.quick && !s.handoff && !s.verdict) return [check('quick','implementation.md §9')];
   return [review(s)];

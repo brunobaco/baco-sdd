@@ -6,6 +6,18 @@ import { renderPlanApproval } from '../skills/baco-sdd/scripts/lib/plan-approval
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 
 const dir = 'docs/entregas/ENT-001-demo';
+test('drive: a free lane cannot release work outside the current batch', async () => {
+  const {decide} = await import('../skills/baco-sdd/scripts/lib/drive.mjs');
+  const {batchScope} = await import('../skills/baco-sdd/scripts/commands/drive.mjs');
+  const plan = '| Trecho | Tarefas | Quando começa |\n|---|---|---|\n| 1 | T-001 | agora |\n| 2 | T-002 | depois |\n';
+  const tasks = [{id:'T-001',lane:'A',done:true},{id:'T-002',lane:'A'}];
+  const next = where => decide({tasks,scope:batchScope(plan,'## Retomada\n- **Onde está:** '+where)})[0];
+  assert.equal(next('trecho 1').action,'resume');
+  assert.equal(next('desconhecido').action,'resume');
+  assert.equal(next('trecho 2').task,'T-002');
+  assert.equal(batchScope('',''),null);
+});
+
 test('drive: report the review cap, preserve independent work, decline unknown capacity', async () => {
   const {decide} = await import('../skills/baco-sdd/scripts/lib/drive.mjs');
   const tasks = [{id:'T-001',lane:'A',active:true,round:2,max:2,report:'review.md'},

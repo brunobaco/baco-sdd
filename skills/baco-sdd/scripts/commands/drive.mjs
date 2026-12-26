@@ -6,11 +6,11 @@ import { readPlanApprovalAt } from '../lib/plan-approval.mjs';
 import { reviewMode, testLayers } from '../lib/config.mjs';
 import { fold, readText, tables } from '../lib/markdown.mjs';
 import { mainCheckout, worktrees, revParse, refExists } from '../lib/git.mjs';
-import { agentRows, classOf, maxReviews, taskRow } from '../lib/planagents.mjs';
+import { agentRows, classOf, maxReviews, taskIds, taskRow } from '../lib/planagents.mjs';
 import { decide, checkEvents } from '../lib/drive.mjs';
 import { freshnessCheck, verdictHolds } from './acceptance-report.mjs';
 import { t } from '../lib/messages.mjs';
-import { run as progress } from './progress.mjs';
+import { run as progress, retomadaFields } from './progress.mjs';
 import { run as fresh } from './plan-freshness.mjs';
 import { gitMergedTasks } from './board.mjs';
 import { parsePlanTasks } from './publish-tasks.mjs';
@@ -44,6 +44,18 @@ export function schedule(plan, files, config) {
   return tasks.length === planned.length ? tasks : null;
 }
 
+// A batch table adds a constraint to lanes. Never infer a handover from a free slot.
+export function batchScope(plan, progressText) {
+  const batches = tables(plan).find(tb => fold(tb.headers[0]).trim() === 'trecho');
+  if (!batches) return null;
+  const where = retomadaFields(progressText)['onde esta'] ?? '';
+  const ids = [...where.matchAll(/\btrecho\s+(\d+)\b/gi)];
+  const col = batches.headers.findIndex(h => fold(h).trim() === 'tarefas');
+  const rows = batches.rows.filter(r => r.cells[0].trim() === ids[0]?.[1]);
+  if (ids.length !== 1 || rows.length !== 1 || col < 0) return [];
+  return [...taskIds(rows[0].cells[col])];
+}
+
 export async function snapshot(ent, ctx) {
   const {root,config} = ctx;
   const dir = deliveryDir(root,config,ent);
@@ -59,7 +71,8 @@ export async function snapshot(ent, ctx) {
     const path = join(dir,'tarefas',id+'.md');
     if (existsSync(path)) files.set(id,readText(path));
   }
-  const tasks = schedule(readText(plan),files,config);
+  const planText = readText(plan);
+  const tasks = schedule(planText,files,config);
   if (!tasks || tasks.length !== files.size) return {invalid:true};
   const merged = gitMergedTasks(root,ent,ids);
   const trees = worktrees(root);
@@ -72,7 +85,7 @@ export async function snapshot(ent, ctx) {
     const cls = classOf(taskRow(file,'Classe'));
     // Grouping and dependencies of corrections need a separate review.
     tasks.push({id, lane:taskRow(file,'Faixa'), correction:true,
-      max:cls ? maxReviews(agentRows(readText(plan),config),config,cls) : null});
+      max:cls ? maxReviews(agentRows(planText,config),config,cls) : null});
   }
   const rel = relative(root,dir);
   const blocking = p.waiting.blocking;
@@ -114,6 +127,7 @@ export async function snapshot(ent, ctx) {
   const quick = tests.some(({code,detail:d}) => code === 0 && !d?.dirty && d?.commit && isCurrent(d.commit)
     && !d.args?.length && layers.length && layers.every(l => d.layers?.split(', ').includes(l+' --quick')));
   return {tasks, parallel:config.parallel, calls:p.activeCalls.map(x => x.id),
+    scope:batchScope(planText,readText(join(dir,'progresso.md'))),
     unassigned:p.activeCalls.some(c => !c.tasks.some(id => ids.includes(id))),
     checks, ...checkEvents(p.events,null,head), quick, lean:reviewMode(config)==='enxuto',
     corrections:ids.some(id => /^(INT|FIX)-/.test(id) && !merged.has(id)),

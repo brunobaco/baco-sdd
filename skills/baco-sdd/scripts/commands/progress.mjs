@@ -20,7 +20,7 @@ const clean = (s) => String(s ?? '').replace(/[`*]/g, '').trim();
 const isPlaceholder = (s) => !s || s.startsWith('<');
 
 // The labelled lines of `## Retomada` (`- **Label:** value`), by folded label.
-function retomadaFields(md) {
+export function retomadaFields(md) {
   const lines = String(md).replace(/\r\n?/g, '\n').split('\n');
   const hs = headings(md);
   const i = hs.findIndex((h) => fold(h.title).trim().startsWith('retomada'));
