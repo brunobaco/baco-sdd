@@ -115,7 +115,7 @@ export async function run(args, ctx) {
   const data = {
     delivery: entId,
     situation: localFinish(root, entId, progressPath) ? 'fim' : fields.situacao ?? null,
-    activeCalls: activeCalls(root, entId),
+    activeCalls: activeCalls(root, entId, Date.now(), ctx.includeCallTasks === true),
     updatedAt: fields['atualizado em'] ?? null,
     nextStep: fields['proximo passo'] ?? null,
     owner: fields['dono da execucao'] ?? null,

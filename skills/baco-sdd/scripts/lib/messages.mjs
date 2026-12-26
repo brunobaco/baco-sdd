@@ -24,9 +24,37 @@ const summaries = {
   'check-stalled': ['Diz, sem gastar IA, se alguma entrega em execução autônoma está parada há mais de N minutos', 'Report, without AI calls, whether any autonomous delivery has been idle for more than N minutes'],
   account: ['Lista as contas da mesma ferramenta de IA, escolhe a próxima com cota para a chamada de terminal (prefixo) e marca a que ficou sem cota', 'List the accounts of the same AI tool, pick the next one with quota for a headless call (prefix) and mark the one out of quota'],
   progress: ['Mostra em poucas linhas onde a entrega está (tarefas, o que espera a pessoa, últimos eventos do motor) e a hora agora no fuso da pessoa', 'Show in a few lines where the delivery is (tasks, what waits for the person, the engine\'s last events) and the time now in the person\'s zone'],
+  drive: ['Mostra os próximos passos da entrega, sem alterar arquivos', 'Preview the next delivery steps without writing files'],
 };
 
 const messages = { 'pt-BR': {}, en: {} };
+for (const [key, pt, en] of [
+  ['card','{type} {task} {text} ({rule}) {detail}','{type} {task} {text} ({rule}) {detail}'],
+  ['checkout','Confira o ramo da entrega e as proteções.','Check the delivery branch and protections.'],
+  ['plan','Confira aprovação, versão do plano, faixas e arquivos das tarefas.','Check approval, freshness, lanes and task files.'],
+  ['resume','Confira a retomada, o dono e os bloqueios antes de continuar.','Check resume state, ownership and blockers first.'],
+  ['start','Preveja o construtor do plano após as verificações de entrada.','Preview the planned builder after entry checks.'],
+  ['wait','Aguarde as chamadas ativas.','Wait for active calls.'],
+  ['hold','Confira a parada antes de prosseguir.','Check the stop before proceeding.'],
+  ['inspect','Confira a execução e a prova da tarefa antes de pedir revisão.','Check the running task and proof before requesting review.'],
+  ['findings','Confira o parecer, os achados e a prova antes de decidir.','Check the report, findings and proof before deciding.'],
+  ['limit','Confira o último parecer. Não abra outra revisão.','Check the last report. Do not start another review.'],
+  ['quick','Confira a bateria rápida completa e os relatórios.','Check the whole quick suite and its reports.'],
+  ['guard','Confira a mudança no teste protegido. Não libere o teste pelo comando.','Inspect the protected test change. Do not allow it through this command.'],
+  ['failure','Diagnostique a falha antes de repetir ou corrigir.','Diagnose the failure before retrying or fixing.'],
+  ['triage','Faça a triagem e confira a validação antecipada.','Triage findings and check early validation.'],
+  ['review','Confira o pedido e as revisões em curso.','Check the request and reviews in progress.'],
+  ['wave','Confira achados e grupos antes de corrigir.','Check findings and groups before fixing.'],
+  ['personReview','A revisão precisa da pessoa.','A person must review.'],
+  ['block','A revisão bloqueou a entrega. Decida como prosseguir.','Review blocked the delivery. Decide how to proceed.'],
+  ['complete','Continue pelo modo completo.','Continue with the full review protocol.'],
+  ['stale','Confira o que mudou desde a revisão antes de preparar a próxima rodada.','Check changes since review before preparing another round.'],
+  ['evidence','Confira validade, bateria e CI antes do aceite.','Check freshness, suite and CI before acceptance.'],
+  ['finish','Confira o aceite ou a reconciliação.','Check acceptance or reconciliation.'],
+]) {
+  messages['pt-BR']['drive.' + key] = pt;
+  messages.en['drive.' + key] = en;
+}
 for (const [name, [pt, en]] of Object.entries(summaries)) {
   messages['pt-BR'][`cmd.${name}.summary`] = pt;
   messages.en[`cmd.${name}.summary`] = en;

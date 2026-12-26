@@ -1,3 +1,4 @@
+import { taskIds } from './planagents.mjs';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,8 +20,8 @@ export function localFinish(root, id, file, save = false) {
   }
 }
 
-// Return only ids and elapsed time. Call records also contain private prompts.
-export function activeCalls(root, ent, now = Date.now()) {
+// Only ids and elapsed time, optionally task ids. Never include private prompts.
+export function activeCalls(root, ent, now = Date.now(), includeTasks = false) {
   const dir = join(root, '.baco', 'logs', 'harness-run');
   let entries;
   try { entries = readdirSync(dir); } catch { return []; }
@@ -31,7 +32,8 @@ export function activeCalls(root, ent, now = Date.now()) {
       const item = JSON.parse(readFileSync(join(dir, file), 'utf8'));
       if (item.status !== 'running' || item.ent !== ent || item.id + '.json' !== file) continue;
       const age = Math.floor((now - Date.parse(item.startedAt)) / 1000);
-      if (Number.isFinite(age)) calls.push({ id: item.id, elapsed: Math.max(0, age) });
+      if (Number.isFinite(age)) calls.push({ id: item.id, elapsed: Math.max(0, age),
+        ...(includeTasks ? {tasks:[...taskIds(item.note || item.answer)]} : {}) });
     } catch { /* being replaced */ }
   }
   return calls;

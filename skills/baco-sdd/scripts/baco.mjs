@@ -14,7 +14,7 @@ export const COMMANDS = [
   'guard-tests', 'cleanup-branches', 'build-handoff', 'import-verdict', 'import-pr-verdict',
   'acceptance-report', 'cost', 'qa-evidence', 'waive-review', 'run-tests', 'queue-status', 'board',
   'harness-answer', 'antigravity-task', 'merge-check', 'check-stalled', 'account', 'worktree-remove',
-  'progress', 'harness-run', 'ci-wait',
+  'progress', 'drive', 'harness-run', 'ci-wait',
   'verify-guards', 'task-close', 'fix-wave', 'review-round', 'review-task', 'publish-tasks', 'reconcile-close',
 ];
 

@@ -47,7 +47,7 @@ function taskDetails(md) {
   return map;
 }
 
-export function parsePlanTasks(planMd) {
+export function parsePlanTasks(planMd, { includeDependsOn = false } = {}) {
   const details = taskDetails(planMd);
   const titleLine = /^#\s+Plano\s*\|\s*(.+)$/m.exec(planMd)?.[1]?.trim() ?? '';
   const deliveryTitle = /^\*\*\s*Entrega\s*:\s*\*\*\s*(.+)$/m.exec(planMd)?.[1]?.trim() || titleLine;
@@ -67,7 +67,7 @@ export function parsePlanTasks(planMd) {
     const harnessCol = col('harness', 'modelo');
     const partCol = col('parte');
     const laneCol = col('faixa');
-    const depCol = col('dependencia');
+    const depCol = includeDependsOn ? col('dependencia','depende de') : col('dependencia');
     const stopCol = col('parada');
     for (const r of tb.rows) {
       const id = strip(r.cells[idCol]).toUpperCase();
