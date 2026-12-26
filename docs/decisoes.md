@@ -1,5 +1,11 @@
 # Decisões
 
+## 2026-12-25 | Prévia da condução
+
+Manter a experiência de leitura isolada no ramo de desenvolvimento. O corte de economia nas fases 6 e 7 não foi atingido. A simulação preserva o custo de chamar o motor, as decisões, as permissões e as esperas que exigem nova chamada. Descartada a contagem por nome de ferramenta ou arquivo como critério de continuidade, pois uma edição de registro também pode conter uma decisão.
+
+O leitor respeita a ordem das faixas e os trechos explícitos, combina as dependências do plano e dos arquivos publicados e consulta as chamadas por tarefa. Um parecer ou um evento antigo não autoriza uma junção. A leitura de “Depende de” no plano é opcional no analisador para preservar o comportamento dos demais comandos.
+
 ## 2026-12-24 | Quadro sem rascunho, falha instável e pedido ao revisor (1.24.0)
 
 Correções levantadas na segunda entrega real medida (1.23.2, Claude Code conduzindo e construindo, Codex revisando).

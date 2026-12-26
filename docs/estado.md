@@ -1,6 +1,10 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-24.
+Atualizado em 2026-12-25.
+
+## Experimento de condução
+
+O ramo `feat/baco-drive` contém apenas a prévia de leitura das fases 6 e 7. A simulação ficou abaixo do corte de 25% de economia direta nas duas amostras. O trabalho parou antes de implementar execução, respostas, registros ou mudanças nos ganchos. A versão publicada continua na 1.24.0. Os testes do leitor usam dados fictícios. A condução automática de ponta a ponta permanece sem teste porque não foi construída.
 
 ## Pronto
 
