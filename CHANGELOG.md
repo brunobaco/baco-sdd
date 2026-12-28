@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 2.0.1 (2026-12-28)
+
+Correção pontual de migração de configuração no núcleo do motor (`core`), válida igualmente para Claude Code, Antigravity e Codex.
+
+- `baco migrate-config` (`serializeConfigYaml`): preserva listas aninhadas (como `tests.parallel: [[unit, integracao, e2e_web]]`) em formato YAML válido de lista de listas (`- [unit, integracao, e2e_web]`), em vez de achatar cada sublista em string única e fazer `baco run-tests` rejeitar `tests.parallel` após a migração.
+
 ## 2.0.0 (2026-12-28)
 
 Reestruturação modular em duas camadas (`core` portátil + `ops` multi-ferramenta + extensões opcionais `board` e `cost`), corte de ~94% na documentação de referência e fechamento das três lacunas estruturais de proveniência. Vale igualmente para Claude Code, Antigravity e Codex.
