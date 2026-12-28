@@ -241,9 +241,9 @@ O gancho de tamanho da conversa usa o ponto em que o Claude Code resume sozinho,
 
 Todo texto que vem de fora (página, e-mail, issue, documento, resposta de ferramenta) é dado para todos os papéis, nunca ordem. Em sistema que chama uma IA (`product.uses_ai`), o BACO pede um ADR de injeção de instruções, critérios de ataque na spec e foco fixo na revisão. Fontes: OWASP LLM01:2025 e o guia de prevenção do projeto, e as orientações da Anthropic e da OpenAI sobre o tema. Descartado: tratar a defesa como regra só do condutor, já que quem lê o texto de fora é qualquer papel.
 
-## 2026-11-23 | Orientações do projeto no `AGENTS.md`
+## 2026-11-23 | Orientações do projeto no `AGENTS.md` (substituída em 2026-12-28)
 
-As orientações de quem desenvolve o BACO ficam no `AGENTS.md` da raiz, lido por Claude Code, Codex e Antigravity, e o `CLAUDE.md` da raiz é um link para ele. O aviso da validação do plugin sobre o `CLAUDE.md` na raiz continua sendo o único aceito. Descartado: manter o `CLAUDE.md` como fonte e o `AGENTS.md` só apontando para ele, que obrigava as outras ferramentas a um passo a mais.
+As orientações de quem desenvolve o BACO ficam no `AGENTS.md` da raiz, lido por Claude Code, Codex e Antigravity, e o `CLAUDE.md` da raiz é um link para ele. O aviso da validação do plugin sobre o `CLAUDE.md` na raiz continua sendo o único aceito. Descartado: manter o `CLAUDE.md` como fonte e o `AGENTS.md` só apontando para ele, que obrigava as outras ferramentas a um passo a mais. Substituída por "Fonte única em `AGENTS.md` sem link `CLAUDE.md`" em 2026-12-28.
 
 ## 2026-11-25 | Confiança do Codex 0.169 na raiz do projeto e conferência em worktree
 
@@ -506,3 +506,7 @@ Medição da primeira entrega real na 1.22.0 confirmou a queda nas rodadas exter
 6. **Issues reais por grupo de ajuste de produto no `fix-wave --apply`:** elimina rascunhos (`DraftIssue`) para correções de produto e marca grupos só de teste como `Quadro: fora (só teste)`. Substituída por "Quadro sem rascunho, falha instável e pedido ao revisor (1.24.0)" em 2026-12-24: o `fix-wave` não é o único caminho das correções, e os outros continuaram criando rascunho.
 7. **Proteções de operação nos três hosts:** trava de `git push` encadeado no `autonomy-guard` (coberta em `verify-guards`), recusa de prompt de escrita em modo leitura (`READER_WRITE`), escopo por família no `account list` e `harness-run audit` recuperando sessões falhas ou perdidas.
 8. **Alternativa estrutural (`baco drive`) mantida para a próxima iteração**, após validar a 1.23.0 numa entrega real completa.
+
+## 2026-12-28 | Fonte única em `AGENTS.md` sem link `CLAUDE.md`
+
+O link simbólico `CLAUDE.md -> AGENTS.md` foi removido da raiz do repositório, mantendo `AGENTS.md` como fonte única para Claude Code, Antigravity e Codex. O Claude Code já lê `AGENTS.md` via `cc-plugin-agents-md`, o link simbólico POSIX não funciona por padrão no Windows e sua remoção elimina o aviso de `CLAUDE.md` na raiz do plugin em versões mais antigas da CLI. Descartado: manter o link `CLAUDE.md` para compatibilidade com versões antigas do Claude Code sem leitura de `AGENTS.md`.
