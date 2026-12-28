@@ -60,7 +60,7 @@ test('package script builds a clean skill zip', { skip: !hasUnzip() && 'unzip no
     const list = spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
     const files = list.filter((f) => !f.endsWith('/'));
     assert.equal(files[0], 'baco-sdd/SKILL.md');
-    for (const f of ['baco-sdd/scripts/baco.mjs', 'baco-sdd/references/gates.md', 'baco-sdd/templates/pt-BR/spec.md']) {
+    for (const f of ['baco-sdd/scripts/baco.mjs', 'baco-sdd/references/protocol.md', 'baco-sdd/templates/pt-BR/spec.md']) {
       assert.ok(list.includes(f), `missing ${f}`);
     }
     for (const bad of ['test/', 'evals/', '.DS_Store', 'agents/', 'hooks/']) {

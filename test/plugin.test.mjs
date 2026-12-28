@@ -15,24 +15,12 @@ const list = (s) => String(s ?? '').split(/,\s*/).filter(Boolean);
 const bodyLines = (body) => body.trim().split('\n').length;
 
 const AGENTS = {
-  'cold-reader': { role: 'cold-reader.md', model: 'sonnet', effort: 'medium', set: 'report' },
-  'spec-auditor': { role: 'spec-auditor.md', model: 'opus', effort: 'high', set: 'report' },
+  'spec-reviewer': { role: 'spec-reviewer.md', model: 'opus', effort: 'high', set: 'report' },
   architect: { role: 'architect.md', model: 'opus', effort: 'high', set: 'report' },
-  simplifier: { role: 'simplifier.md', model: 'sonnet', effort: 'high', set: 'report' },
-  'devils-advocate': { role: 'devils-advocate.md', model: 'opus', effort: 'medium', set: 'report' },
   planner: { role: 'planner.md', model: 'opus', effort: 'medium', set: 'edit' },
-  publisher: { role: 'publisher.md', model: 'haiku', effort: 'low', set: 'edit' },
-  'implementer-mechanical': { role: 'implementer.md', model: 'haiku', effort: 'low', set: 'edit' },
-  'implementer-standard': { role: 'implementer.md', model: 'sonnet', effort: 'medium', set: 'edit' },
-  'implementer-risky': { role: 'implementer.md', model: 'opus', effort: 'medium', set: 'edit' },
-  'task-reviewer': { role: 'task-reviewer.md', model: 'sonnet', effort: 'high', set: 'report' },
-  'final-reviewer': { role: 'final-reviewer.md', model: 'opus', effort: 'high', set: 'report' },
-  'ci-triage': { role: 'ci-triage.md', model: 'sonnet', effort: 'medium', set: 'report' },
-  'acceptance-validator': { role: 'acceptance-validator.md', model: 'sonnet', effort: 'medium', set: 'report' },
-  writer: { role: 'writer.md', model: 'haiku', effort: 'low', set: 'edit' },
+  implementer: { role: 'implementer.md', model: 'sonnet', effort: 'medium', set: 'edit' },
+  reviewer: { role: 'reviewer.md', model: 'opus', effort: 'high', set: 'report' },
   reconciler: { role: 'reconciler.md', model: 'sonnet', effort: 'high', set: 'edit' },
-  locator: { role: 'locator.md', model: 'haiku', effort: 'low', set: 'read' },
-  'pr-reviewer': { role: 'pr-reviewer.md', model: 'opus', effort: 'high', set: 'report' },
 };
 
 const LEVEL_MODEL = { forte: 'opus', medio: 'sonnet', leve: 'haiku' };
@@ -45,7 +33,7 @@ const roleHeader = (file) => Object.fromEntries(
 
 test('every frontmatter value is YAML a strict parser reads: what has a colon, a hash or a leading symbol goes in quotes', () => {
   const files = [join(SKILL_ROOT, 'SKILL.md'), ...['agents', 'commands'].flatMap((d) => readdirSync(join(REPO, d)).filter((f) => f.endsWith('.md')).map((f) => join(REPO, d, f)))];
-  assert.ok(files.length > 25, 'agents and commands found');
+  assert.equal(files.length, 14, '1 SKILL.md + 6 agents + 7 commands');
   for (const file of files) {
     const head = /^---\n([\s\S]*?)\n---\n/.exec(read(file))[1];
     for (const line of head.split('\n')) {
@@ -89,10 +77,10 @@ test('one agent per role, frontmatter matches the role header', () => {
   }
 });
 
-test('scratch copy: the task and final reviewers and the acceptance validator may create one and run commands in it, role and wrapper agree; no other review agent may', () => {
+test('scratch copy: only reviewer may create a scratch copy worktree, role and wrapper agree', () => {
   for (const name of Object.keys(AGENTS)) {
     const { body } = frontmatter(read(join(REPO, 'agents', `${name}.md`)));
-    const scratch = ['task-reviewer', 'final-reviewer', 'acceptance-validator'].includes(name);
+    const scratch = name === 'reviewer';
     assert.equal(body.includes('git worktree add --detach .worktrees/copia-'), scratch, `${name}: scratch copy exception in the wrapper`);
     if (!scratch) continue;
     const role = read(join(REPO, 'skills', 'baco-sdd', 'references', 'roles', AGENTS[name].role));
@@ -101,15 +89,12 @@ test('scratch copy: the task and final reviewers and the acceptance validator ma
   }
 });
 
-test('implementer agents match DEFAULTS.models', () => {
-  // The config speaks of levels; Claude Code agent files must name a model and an effort.
+test('implementer agent defaults match DEFAULTS.models.standard', () => {
   const model = { forte: 'opus', medio: 'sonnet', leve: 'haiku' };
   const effort = { alto: 'high', medio: 'medium', baixo: 'low' };
-  for (const cls of ['mechanical', 'standard', 'risky']) {
-    const { data } = frontmatter(read(join(REPO, 'agents', `implementer-${cls}.md`)));
-    assert.equal(data.model, model[DEFAULTS.models[cls].level], cls);
-    assert.equal(data.effort, effort[DEFAULTS.models[cls].effort], cls);
-  }
+  const { data } = frontmatter(read(join(REPO, 'agents', 'implementer.md')));
+  assert.equal(data.model, model[DEFAULTS.models.standard.level]);
+  assert.equal(data.effort, effort[DEFAULTS.models.standard.effort]);
 });
 
 test('no source-method name in plugin layer', () => {
@@ -207,15 +192,13 @@ test('guard: phase 0 setup writes go on baco/configuracao, since the integration
   assert.ok(denied(runGuard({ ...edit(repo, '.gitignore'), tool_name: 'Write' })), '.gitignore on develop is denied once the config exists');
 });
 
-test('phase 0 setup order is the same in SKILL.md, configure.md and /baco:configurar', () => {
+test('v2 init command routes to config-schema.md and baco init / migrate-config', () => {
   const skill = read(join(REPO, 'skills', 'baco-sdd', 'SKILL.md'));
-  const conf = read(join(REPO, 'skills', 'baco-sdd', 'references', 'configure.md'));
-  const cmd = read(join(REPO, 'commands', 'configurar.md'));
-  for (const [name, text] of [['SKILL.md', skill], ['configure.md', conf], ['configurar.md', cmd]]) {
-    assert.ok(text.includes('`baco/configuracao`'), `${name}: setup branch baco/configuracao`);
+  const conf = read(join(REPO, 'skills', 'baco-sdd', 'references', 'config-schema.md'));
+  const cmd = read(join(REPO, 'commands', 'iniciar.md'));
+  for (const [name, text] of [['SKILL.md', skill], ['config-schema.md', conf], ['iniciar.md', cmd]]) {
+    assert.ok(text.includes('baco init') && text.includes('baco migrate-config'), `${name}: init and migrate-config`);
   }
-  assert.ok(!conf.includes('integration branch exists and is checked out, so the writes do not land on a protected branch'), 'configure.md: no writes on the integration branch');
-  assert.match(conf, /git merge --no-ff baco\/configuracao/);
 });
 
 test('guard fails open on bad input', () => {
@@ -227,11 +210,13 @@ test('guard fails open on bad input', () => {
 });
 
 const COMMANDS = {
-  configurar: 'references/configure.md', iniciar: 'references/project-bootstrap.md', spec: 'SKILL.md',
-  arquitetura: 'references/architecture.md', plano: 'references/planning.md', publicar: 'references/task-publication.md',
-  executar: 'references/implementation.md', revisar: 'references/review.md', entregar: 'references/delivery.md',
-  reconciliar: 'references/reconciliation.md', status: 'SKILL.md', 'roteiro-negocio': 'references/delivery.md',
-  issue: 'references/issue.md',
+  iniciar: 'references/config-schema.md',
+  spec: 'references/stages/01-spec.md',
+  arquitetura: 'references/stages/02-architecture.md',
+  plano: 'references/stages/03-plan.md',
+  executar: 'references/stages/04-execute.md',
+  entregar: 'references/stages/05-deliver.md',
+  status: 'SKILL.md',
 };
 
 test('one command per phase plus status, each pointing to the core', () => {
@@ -271,13 +256,10 @@ test('status with no arguments reports, it does not ask', () => {
   assert.ok(body.includes('If the request is empty, report the whole project'), 'status: empty-request rule missing');
 });
 
-test('read access to the plugin folder is explained where the user meets it', () => {
+test('read access to the plugin folder is explained in README', () => {
   const RULE = 'Read(~/.claude/plugins/cache/baco-sdd/**)';
   assert.ok(read(join(REPO, 'README.md')).includes(RULE), 'README: rule missing');
   assert.ok(read(join(REPO, 'README.md')).includes('--add-dir'), 'README: local test needs --add-dir');
-  assert.ok(read(join(SKILL_ROOT, 'SKILL.md')).includes(RULE), 'SKILL.md startup: rule missing');
-  const conf = frontmatter(read(join(REPO, 'commands', 'configurar.md'))).body;
-  assert.ok(conf.includes(RULE) && conf.includes('ask'), 'configurar: must offer the rule with consent');
 });
 
 test('final review: agents stop when their role file is unreadable', () => {
@@ -292,17 +274,7 @@ test('final review: invalid config keeps the default protection', async () => {
   assert.ok(denied(runGuard(edit(repo, 'a.js'))), 'invalid config must not turn protection off');
 });
 
-test('final review: core dispatch and permission text are exact and conditional', () => {
-  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  assert.ok(skill.includes('`models.<class>`'), 'SKILL.md: must name models.<class>');
-  const check = skill.slice(skill.indexOf('**Skill files.**'), skill.indexOf('7. **State.**'));
-  assert.ok(check.indexOf('In Claude Code with the `baco` plugin') >= 0 && check.indexOf('In Claude Code with the `baco` plugin') < check.indexOf('Read(~/.claude'), 'check 4: remedy must be conditional');
-});
-
-test('Plan 3 leftovers: effort passed per call, no-commit repo, symlink in .baco, engine permission, publisher header', () => {
-  const skill = read(join(SKILL_ROOT, 'SKILL.md'));
-  assert.ok(skill.includes('pass both the model and the effort in every call'), 'SKILL.md: effort passed per call');
-  assert.ok(!skill.includes('keeps the agent'), 'SKILL.md: old effort notice must be gone');
+test('no-commit repo and symlink out of .baco stay protected; README documents engine permission', () => {
   const fresh = realpathSync(makeTempDirSync('baco-nocommit-'));
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: fresh });
   mkdirSync(join(fresh, '.baco'));
@@ -320,7 +292,6 @@ test('Plan 3 leftovers: effort passed per call, no-commit repo, symlink in .baco
   const firstPt = mdPt.slice(mdPt.indexOf('Primeiro uso'));
   assert.ok(firstPt.includes('baco.mjs') && firstPt.includes('node'), 'README.pt-BR.md: engine permission');
   assert.match(firstPt, /pede (uma vez )?permissão para rodar o motor|pergunta uma vez/, 'README.pt-BR.md: asked once');
-  assert.match(read(join(SKILL_ROOT, 'references', 'roles', 'publisher.md')), /^- Tools: edit$/m);
 });
 
 const runContext = (input) => spawnSync('node', [join(REPO, 'hooks', 'baco-context.mjs')], {

@@ -62,11 +62,12 @@ test('antigravity plugin: one subagent per role, with checked tool names and the
     assert.ok(rolePath && rolePath.startsWith(dest), `${f}: role path ${rolePath}`);
     assert.ok(existsSync(rolePath), rolePath);
   }
-  const locator = fm(readFileSync(join(dest, 'agents', 'baco-locator.md'), 'utf8'));
-  assert.equal(locator.model, 'flash');
-  assert.equal(locator.tools, '[read_file, run_command, manage_task]');
-  const impl = fm(readFileSync(join(dest, 'agents', 'baco-implementer-risky.md'), 'utf8'));
+  const rev = fm(readFileSync(join(dest, 'agents', 'baco-reviewer.md'), 'utf8'));
+  assert.equal(rev.model, 'inherit');
+  assert.equal(rev.tools, '[read_file, run_command, manage_task, write_file]');
+  const impl = fm(readFileSync(join(dest, 'agents', 'baco-implementer.md'), 'utf8'));
   assert.equal(impl.tools, '[read_file, run_command, manage_task, edit_file, write_file]');
+  assert.equal(made.length, 6);
 });
 
 test('antigravity plugin: each command becomes a skill the person calls by name, with links relative to the main skill', () => {
@@ -87,15 +88,15 @@ test('antigravity plugin: each command becomes a skill the person calls by name,
   }
 });
 
-test('antigravity plugin: the issue command becomes the skill baco-issue, pointing at the issue flow', () => {
+test('antigravity plugin: the plano command becomes the skill baco-plano, pointing at stage 2 planning', () => {
   const dest = build();
-  const text = readFileSync(join(dest, 'skills', 'baco-issue', 'SKILL.md'), 'utf8');
+  const text = readFileSync(join(dest, 'skills', 'baco-plano', 'SKILL.md'), 'utf8');
   const meta = fm(text);
-  assert.equal(meta.name, 'baco-issue');
-  assert.match(meta.description, /\/baco-issue/);
-  assert.ok(text.includes('[references/issue.md](../baco-sdd/references/issue.md)'), 'link to the issue flow');
-  assert.ok(existsSync(join(dest, 'skills', 'baco-sdd', 'references', 'issue.md')));
-  for (const p of ['gh issue view', 'gh issue create', 'external data']) assert.ok(text.includes(p), p);
+  assert.equal(meta.name, 'baco-plano');
+  assert.match(meta.description, /\/baco-plano/);
+  assert.ok(text.includes('[references/stages/03-plan.md](../baco-sdd/references/stages/03-plan.md)'), 'link to stage 2 planning');
+  assert.ok(existsSync(join(dest, 'skills', 'baco-sdd', 'references', 'stages', '03-plan.md')));
+  for (const p of ['baco approve-plan', 'baco state init', 'baco publish-tasks']) assert.ok(text.includes(p), p);
 });
 
 test('antigravity plugin: the main skill is copied whole, its commands named the Antigravity way, and fits the 24 KB Antigravity loads', () => {

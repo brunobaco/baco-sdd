@@ -1,6 +1,6 @@
 ---
 name: reconciler
-description: Audits delivered code against the planned spec version and works out catalog, QA, ADR, plan and lesson updates. Dispatched by the BACO-SDD conductor in phase 9.
+description: Delta reconciler after homologation that audits delivered code against planned specs and updates catalog, QA, ADR or lessons when divergences exist. Dispatched in stage 4B.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Edit, Write

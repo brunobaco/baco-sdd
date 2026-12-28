@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Turns approved specs into a delivery cut, tasks, lanes, level and QA automation status, and writes plano.md. Dispatched by the BACO-SDD conductor in phase 4.
+description: Turns approved specs or issues into a delivery cut, track, YAML plan block, tasks and QA automation status in plano.md. Dispatched in stage 2.
 model: opus
 effort: medium
 tools: Read, Grep, Glob, Bash, Edit, Write

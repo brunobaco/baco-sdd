@@ -70,7 +70,7 @@ try {
 
     const skill = join(skillsDir, 'baco-sdd');
     assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /^name: baco-sdd$/m);
-    for (const entry of ['references/ux.md', 'templates/pt-BR/ux.md', 'templates/pt-BR/spec.md']) {
+    for (const entry of ['references/protocol.md', 'references/stages/01-spec.md', 'references/stages/03-plan.md', 'templates/pt-BR/ux.md', 'templates/pt-BR/spec.md', 'templates/pt-BR/plano.md']) {
       assert.ok(existsSync(join(skill, entry)), `${name}: missing ${entry}`);
     }
     for (const entry of ['.git', '.claude-plugin', 'agents', 'hooks', 'node_modules']) {

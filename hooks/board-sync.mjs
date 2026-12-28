@@ -13,11 +13,12 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, githubProject } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { isExtensionEnabled } from '../skills/baco-sdd/scripts/core/lib/extensions.mjs';
 import { shellWrites } from '../skills/baco-sdd/scripts/ops/lib/shellwrites.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 import { readHookInput, quietAnswer } from './host.mjs';
 
-const PROGRESS_RE = /(?:^|[/\\])entregas[/\\](ENT-\d{3})-[^/\\]+[/\\]progresso\.md$/;
+const PROGRESS_RE = /(?:(?:^|[/\\])entregas[/\\](ENT-\d{3})-[^/\\]+[/\\]progresso\.md$|(?:^|[/\\])\.baco[/\\]state[/\\](ENT-\d{3})\.json$)/;
 const SELF_FILE = fileURLToPath(import.meta.url);
 const BACO_BIN = resolve(dirname(SELF_FILE), '..', 'skills', 'baco-sdd', 'scripts', 'baco.mjs');
 // A round of `baco board --apply` waits for the delivery's board lock (up to 2 min), makes several `gh`
@@ -36,7 +37,7 @@ const KEEP_LOG_BYTES = 64 * 1024;
 export function extractDeliveryFromPath(filePath) {
   if (typeof filePath !== 'string' || !filePath) return null;
   const m = PROGRESS_RE.exec(filePath);
-  return m ? m[1] : null;
+  return m ? (m[1] ?? m[2]) : null;
 }
 
 const hasConfig = (dir) => existsSync(join(dir, '.baco', 'config.yaml'));
@@ -200,7 +201,7 @@ function syncFile(hook, { spawnFn = spawn, nowFn = () => Date.now(), ttlMs = DEF
   const root = bacoRootFromDir(existsSync(startDir) ? startDir : (hook.cwd || process.cwd()));
   if (!root) return false;
   const config = loadConfig(root);
-  if (!githubProject(config)) return false;
+  if (!isExtensionEnabled(config, 'board') || !githubProject(config)) return false;
 
   const logDir = join(root, '.baco', 'logs');
   mkdirSync(logDir, { recursive: true });

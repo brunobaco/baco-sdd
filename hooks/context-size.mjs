@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { loadConfig, DEFAULTS, handoffThreshold } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
 import { localBranches, isAncestor } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { deliveryDir } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
+import { statePath } from '../skills/baco-sdd/scripts/core/lib/state.mjs';
 import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/core/lib/events.mjs';
 import {
   effectiveLimit, readAutoCompactWindow, retomadaReminderDue, openTaskDeliveries, RETOMADA_STALE_MS,
@@ -153,9 +154,9 @@ const note = (size, limit, session, transcript, source = 'config', handoffAt = l
       + `the ${handoffAt} of context.handoff_at in .baco/config.yaml would come too late). Switch soon: each step adds 10000 to 20000 tokens. `
     : `past the size set for continuing in a new conversation (${limit} tokens, context.handoff_at in .baco/config.yaml). `)
   + 'The same rule holds in any phase: never ask whether to switch. Finish the step in progress (never stop a step halfway), '
-  + 'save the state where the phase keeps it (in a delivery, `## Retomada` of its progresso.md; outside one, the stage file '
-  + 'in .baco/logs/retomada/), then follow section "Conversation size" of the baco-sdd SKILL.md and references/dispatch.md, '
-  + 'section 3: in the Ratoeira open the next conversation yourself, detach it (soltar) and conclude this one; elsewhere give the request to paste and go on '
+  + 'save the state where the phase keeps it (`.baco/state/<ENT-NNN>.json` via `baco state set` + `baco state render`, or outside a delivery in `.baco/logs/retomada/`), then follow '
+  + 'section "Conversation size" of the baco-sdd SKILL.md and references/ops/ambientes.md: '
+  + 'in the Ratoeira open the next conversation yourself, detach it (soltar) and conclude this one; elsewhere give the request to paste and go on '
   + 'in this conversation. The new conversation goes on to the end of the phase and must never send a summary or a message '
   + 'back to this one, even if the host asks for it. '
   + `This conversation's identifier, for the new conversation's request: session ${session} (transcript ${transcript}).`;
@@ -215,13 +216,17 @@ function retomadaReminder(root, session, nowMs) {
   const config = loadConfig(root);
   for (const ent of open) {
     const progress = join(deliveryDir(root, config, ent), 'progresso.md');
-    if (!existsSync(progress)) continue;
-    if (retomadaReminderDue({ progressMtimeMs: statSync(progress).mtimeMs, nowMs, hasOpenTaskBranch: true, lastReminderMs: last.at ?? null, eventsMtimeMs: eventLogMtimeMs(root, ent) })) {
-      const minutes = Math.round((nowMs - statSync(progress).mtimeMs) / 60000);
+    const stFile = statePath(root, ent);
+    const hasProgress = existsSync(progress);
+    const hasState = existsSync(stFile);
+    if (!hasProgress && !hasState) continue;
+    const progressMtimeMs = Math.max(hasProgress ? statSync(progress).mtimeMs : 0, hasState ? statSync(stFile).mtimeMs : 0);
+    if (retomadaReminderDue({ progressMtimeMs, nowMs, hasOpenTaskBranch: true, lastReminderMs: last.at ?? null, eventsMtimeMs: eventLogMtimeMs(root, ent) })) {
+      const minutes = Math.round((nowMs - progressMtimeMs) / 60000);
       return {
         text: `BACO-SDD: ${ent} has a task branch not yet merged, but its progresso.md was last changed ${minutes} minutes ago and the engine logged nothing for 30 minutes. `
-          + 'Update the `## Retomada` section now (`Atualizado em`, what is running, and the `Tarefas em andamento` table: one row per task started and not merged), '
-          + 'in the same response as your next step, as implementation.md, section 10, asks; a stale Retomada misleads the next conversation after a summary or a switch.',
+          + 'Update `.baco/state/<ENT-NNN>.json` (`baco state set` + `baco state render`) or `## Retomada` in `progresso.md` now, '
+          + 'as references/stages/04-execute.md asks; a stale state misleads the next conversation after a summary or a switch.',
         save: () => save({ at: nowMs, checkedAt: nowMs }),
       };
     }

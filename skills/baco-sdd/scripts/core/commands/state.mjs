@@ -5,7 +5,7 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { createInitialState, readState, renderProgressMd, renderResumeSummary, STAGES, statePath, STATUSES, TRACKS, writeState } from '../lib/state.mjs';
 import { formatZoned } from '../lib/time.mjs';
 
-export const usage = 'baco state init|show|set|render <ENT-NNN> [--track direta|padrao|critica] [--stage <stage>] [--status <status>] [--task <ID>:<status>]... [--resume] [--json] [--cwd <dir>]';
+export const usage = 'baco state init|show|set|render <ENT-NNN> [--track direta|padrao|critica] [--stage <stage>] [--status <status>] [--base <sha>] [--slug <slug>] [--branch <branch>] [--conductor <id>] [--task <ID>:<status>]... [--resume] [--json] [--cwd <dir>]';
 
 const bad = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
 

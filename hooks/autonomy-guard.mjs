@@ -32,6 +32,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { execFileSync } from 'node:child_process';
 import { parseRetomada } from '../skills/baco-sdd/scripts/ops/commands/check-stalled.mjs';
 import { activeCalls, localFinish } from '../skills/baco-sdd/scripts/core/lib/activity.mjs';
+import { readState, STATE_DIR } from '../skills/baco-sdd/scripts/core/lib/state.mjs';
 import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 import { inRatoeira } from '../skills/baco-sdd/scripts/ops/lib/ratoeira.mjs';
@@ -446,6 +447,21 @@ export function conductedDelivery(cwd, session, { includeHandoff = false, anySta
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
+  const stateDir = join(root, STATE_DIR);
+  if (existsSync(stateDir)) {
+    for (const f of readdirSync(stateDir)) {
+      const m = /^(ENT-\d{3})\.json$/.exec(f);
+      if (!m) continue;
+      let st;
+      try { st = readState(root, m[1]); } catch { continue; }
+      if (!st || !isConductor(st.conductor?.session_id, session)) continue;
+      const running = st.status === 'running';
+      const handoff = st.status === 'handoff';
+      const matches = running || (includeHandoff && handoff) || (anyStatus && st.status !== 'done');
+      if (!matches) continue;
+      return { kind: 'delivery', id: m[1], root, handoffPending: !running, fromState: true };
+    }
+  }
   const base = join(root, docsRoot(root), 'entregas');
   if (!existsSync(base)) return null;
   for (const d of readdirSync(base, { withFileTypes: true })) {
@@ -510,6 +526,18 @@ export function handedOverRun(cwd, session) {
   const root = projectRoot(cwd);
   if (!root) return null;
   const id = session.toLowerCase();
+  const stateDir = join(root, STATE_DIR);
+  if (existsSync(stateDir)) {
+    for (const f of readdirSync(stateDir)) {
+      const m = /^(ENT-\d{3})\.json$/.exec(f);
+      if (!m) continue;
+      let st;
+      try { st = readState(root, m[1]); } catch { continue; }
+      if (!st?.conductor?.session_id || isConductor(st.conductor.session_id, session)) continue;
+      const handovers = Array.isArray(st.conductor.handovers) ? st.conductor.handovers.map((h) => (typeof h === 'string' ? h : JSON.stringify(h))).join('\n') : '';
+      if (handovers.toLowerCase().includes(id)) return { kind: 'delivery', id: m[1], file: `${STATE_DIR}/${f}`, root };
+    }
+  }
   for (const st of runStates(root)) {
     let info;
     try { info = parseRetomada(readFileSync(st.path, 'utf8')); } catch { continue; }

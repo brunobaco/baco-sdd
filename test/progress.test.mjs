@@ -203,15 +203,16 @@ test('retomadaReminderDue: recent engine events count as activity, so no reminde
   assert.equal(retomadaReminderDue({ ...base, eventsMtimeMs: now - 50 * min }), true);
 });
 
-test('rules: one response with many calls, per host; where the delivery is from baco progress; earlier switch', async () => {
+test('rules: v2 state resume, fallback to baco progress, and event log template', async () => {
   const read = (p) => readFileSync(new URL(`../skills/baco-sdd/${p}`, import.meta.url), 'utf8');
   const skill = read('SKILL.md');
-  for (const p of ['**One response, many calls.**', 'as parallel tool calls in one response', '`baco progress ENT-NNN`', 'only at milestones', 'default 300000']) assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
-  const dispatch = read('references/dispatch.md');
-  for (const p of ['## 5. One response, many tool calls', '| Claude Code | yes |', '| Codex | yes |', '| Antigravity | not documented |', 'Bookkeeping never takes a response of its own', 'stays alone']) assert.ok(dispatch.includes(p), `dispatch.md: "${p}" missing`);
-  const impl = read('references/implementation.md');
-  for (const p of ['By hand you write only milestones', 'No heartbeat write before a long wait', 'Rode primeiro baco progress ENT-NNN', 'nunca o arquivo inteiro', 'Registrado às']) assert.ok(impl.includes(p), `implementation.md: "${p}" missing`);
-  assert.ok(!impl.includes('Refresh `Atualizado em` also at the start and the end of a test battery'), 'no heartbeat edits around test batteries');
+  for (const p of ['`baco state show <ENT-NNN> --resume`', '`baco progress <ENT-NNN>`', '.baco/state/<ENT-NNN>.json']) {
+    assert.ok(skill.includes(p), `SKILL.md: "${p}" missing`);
+  }
+  const exec = read('references/stages/04-execute.md');
+  for (const p of ['baco state show <ENT-NNN> --resume', 'baco state render <ENT-NNN>', 'baco progress <ENT-NNN>']) {
+    assert.ok(exec.includes(p), `04-execute.md: "${p}" missing`);
+  }
   assert.ok(read('templates/pt-BR/progresso.md').includes('eventos-ENT-NNN.jsonl'), 'progresso template names the engine log');
 });
 
