@@ -30,8 +30,21 @@ function quoteScalar(v) {
   return s;
 }
 
+function formatInlineValue(v) {
+  if (Array.isArray(v)) {
+    return `[${v.filter((x) => x !== undefined && x !== null).map(formatInlineValue).join(', ')}]`;
+  }
+  if (isPlainObject(v)) {
+    const entries = Object.entries(v)
+      .filter(([, sv]) => sv !== undefined && sv !== null)
+      .map(([sk, sv]) => `${quoteKey(sk)}: ${formatInlineValue(sv)}`);
+    return `{${entries.join(', ')}}`;
+  }
+  return quoteScalar(v);
+}
+
 function formatInlineList(arr) {
-  return `[${arr.map(quoteScalar).join(', ')}]`;
+  return formatInlineValue(arr);
 }
 
 // Deterministic YAML serializer guaranteed to round-trip cleanly through `parseYamlSubset`.
@@ -57,7 +70,7 @@ export function serializeConfigYaml(obj) {
           lines.push(`${pad}${k}:`);
           for (const item of val) {
             if (item === undefined || item === null) continue;
-            lines.push(`${pad}  - ${quoteScalar(item)}`);
+            lines.push(`${pad}  - ${formatInlineValue(item)}`);
           }
         }
       } else if (isPlainObject(val)) {

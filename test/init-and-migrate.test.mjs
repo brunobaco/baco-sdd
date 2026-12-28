@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { loadConfig, githubProject, reviewMode } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { loadConfig, parseYamlSubset, githubProject, reviewMode } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { serializeConfigYaml } from '../skills/baco-sdd/scripts/core/commands/migrate-config.mjs';
 import { isExtensionEnabled } from '../skills/baco-sdd/scripts/core/lib/extensions.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
@@ -216,4 +217,53 @@ github:
   const cIdem = capture();
   assert.equal(await main(['migrate-config', '--json', '--cwd', dir], cIdem.io), 0);
   assert.equal(JSON.parse(cIdem.out.stdout).alreadyV2, true);
+});
+
+test('baco migrate-config preserves nested lists in tests.parallel as a matrix accepted by parseYamlSubset and run-tests', async () => {
+  const v1Config = `language: pt-BR
+tests:
+  junit_dir: .baco/junit
+  unit: "sh fx/ok.sh unit"
+  integracao: "sh fx/ok.sh integracao"
+  e2e_web: "sh fx/ok.sh e2e_web"
+  queue: []
+  parallel: [[unit, integracao, e2e_web]]
+`;
+  const dir = await makeRepo({
+    '.baco/config.yaml': v1Config,
+    'fx/ok.sh': 'echo "<testsuite><testcase name=\\"$1\\"/></testsuite>" > "$BACO_JUNIT_DIR/$1.xml"\n',
+  });
+
+  const cMig = capture();
+  assert.equal(await main(['migrate-config', '--json', '--cwd', dir], cMig.io), 0, cMig.out.stderr + cMig.out.stdout);
+
+  const migratedText = readFileSync(join(dir, '.baco/config.yaml'), 'utf8');
+  const reparsed = parseYamlSubset(migratedText);
+  assert.deepEqual(reparsed.tests.parallel, [['unit', 'integracao', 'e2e_web']]);
+
+  const cfg = loadConfig(dir);
+  assert.deepEqual(cfg.tests.parallel, [['unit', 'integracao', 'e2e_web']]);
+  assert.deepEqual(cfg.warnings, []);
+
+  // Must also be accepted by `baco run-tests --all` without rejecting tests.parallel.
+  const cRun = capture();
+  const code = await main(['run-tests', '--all', '--json', '--cwd', dir], cRun.io);
+  assert.equal(code, 0, cRun.out.stderr + cRun.out.stdout);
+  const runData = JSON.parse(cRun.out.stdout);
+  assert.deepEqual(
+    runData.runs.map(({ layer, junitWritten }) => [layer, junitWritten]),
+    [['unit', true], ['integracao', true], ['e2e_web', true]],
+  );
+
+  // Direct unit check on serializeConfigYaml with multiple nested groups, empty sublist and quoted values.
+  const multi = {
+    schema_version: 2,
+    tests: {
+      parallel: [['unit', 'integracao'], ['api', 'e2e_web']],
+    },
+    custom_matrix: [[], ['a, b', 'c:d'], [['deep', 'nested'], 'leaf']],
+  };
+  const roundTripped = parseYamlSubset(serializeConfigYaml(multi));
+  assert.deepEqual(roundTripped.tests.parallel, multi.tests.parallel);
+  assert.deepEqual(roundTripped.custom_matrix, multi.custom_matrix);
 });
