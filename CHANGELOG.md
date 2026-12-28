@@ -1,5 +1,24 @@
 # Histórico de mudanças
 
+## 2.0.0 (2026-12-28)
+
+Reestruturação modular em duas camadas (`core` portátil + `ops` multi-ferramenta + extensões opcionais `board` e `cost`), corte de ~94% na documentação de referência e fechamento das três lacunas estruturais de proveniência. Vale igualmente para Claude Code, Antigravity e Codex.
+
+- Arquitetura modular do motor (`skills/baco-sdd/scripts/`): separação estrita em `core/`, `ops/` e `extensions/{board,cost}/`, com dispatcher fino em `baco.mjs` e teste estático de fronteira garantindo zero importações do núcleo para `ops/` ou `extensions/`. Desligar `extensions.board` ou `extensions.cost` em `.baco/config.yaml` transforma os comandos e o gancho `board-sync.mjs` em operações sem efeito, sem impactar o ciclo principal.
+- Três correções estruturais de proveniência no núcleo:
+  1. `baco guard-tests` separa fortalecimento estritamente aditivo em teste etiquetado (`TAGGED_TEST_EXTENDED`, saída 0) de enfraquecimento (`TAGGED_TEST_WEAKENED`, saída 2), rejeitando retorno antecipado, comentário de bloco sobre asserções existentes, skips disfarçados (`testInfo.skip`/`.fail`) e reatribuição de `expect`/`assert`, além de bloquear remoção de asserção em testes sem etiqueta (`UNTAGGED_ASSERTION_REMOVED`, saída 2, liberável por `--allow-untagged` ou `guard_allow.untagged` no plano aprovado).
+  2. `acceptance-report` e `merge-check` preservam o veredito do código quando o commit pós-veredito apenas acrescenta linhas válidas em `## Evidências` de `<docs_root>/qa/*.md`, invalidando imediatamente qualquer alteração de cenário ou linha histórica e mantendo o `trace` estrito contra novas evidências.
+  3. Herança segura de testes manuais (`inherited_manuals` no plano congelado em `aprovacao-plano.md`): `baco trace` aceita evidência manual anterior somente quando o portão `plan` foi aprovado (`gate: on`), `sensitive_paths` não é vazio, `from_commit` é ancestral de `HEAD`, o diff nos caminhos sensíveis é vazio e a definição do cenário de QA não mudou.
+- Contratos estruturados: bloco `yaml baco-plan` no `plano.md` com validação de esquema e promoção automática de trilho (`direta`, `padrao`, `critica`), estado JSON da entrega em `.baco/state/<ENT-NNN>.json` (`baco state init|show|set|render`, resumo compacto `<= 1,5 KB` para retomada e renderização determinística de `progresso.md`) integrado aos ganchos `autonomy-guard.mjs`, `context-size.mjs` e `board-sync.mjs`.
+- Configuração e migração determinísticas: `baco init` substitui o questionário extenso de 4 arquivos detectando branches, scripts de teste, `docs/` e CLIs instaladas; `baco migrate-config` (`--dry-run`, `--backup`) converte `.baco/config.yaml` da v1.x para `schema_version: 2` preservando regras, comandos e focos, removendo chaves obsoletas e movendo `github.project` para `extensions.board`. Specs, arquivos de QA, catálogo e ADRs existentes da v1.x continuam 100% compatíveis.
+- Superfície enxuta e trilhos proporcionais ao risco: 6 agentes (`planner`, `implementer`, `reviewer`, `spec-reviewer`, `architect`, `reconciler`) em vez de 18; 7 comandos (`/baco:iniciar`, `/baco:spec`, `/baco:arquitetura`, `/baco:plano`, `/baco:executar`, `/baco:entregar`, `/baco:status`) em vez de 13; 4 estágios fixos + Arquitetura condicional; 1 passada unificada de revisão fria nas trilhas `direta` e `padrao` e 2 passadas complementares na trilha `critica`. `SKILL.md` cai para 6,4 KB, `references/` para 43,6 KB (teto < 120 KB) e `scripts/README.md` para 5,5 KB.
+
+Guia curto de migração (v1.x -> v2.0.0):
+
+1. Atualize a instalação local (`npm run install-local`) e abra uma conversa nova em cada ferramenta (Claude Code, Antigravity e Codex; no Codex, aprove os registros de ganchos em `/hooks` se solicitado).
+2. Em cada projeto existente, rode `baco migrate-config --dry-run` para conferir a prévia e aplique com `baco migrate-config --backup`. Nenhum arquivo de `docs/specs/`, `docs/qa/`, `docs/catalogo-de-specs.md`, `docs/arquitetura/` ou entregas antigas precisa ser alterado.
+3. Nas entregas novas, use `/baco:plano` (bloco `yaml baco-plan`), `/baco:executar` e `/baco:entregar`.
+
 ## 1.24.0 (2026-12-24)
 
 Correções levantadas na segunda entrega real medida (1.23.2, Claude Code conduzindo e construindo, Codex revisando). Valem para Claude Code, Antigravity e Codex.

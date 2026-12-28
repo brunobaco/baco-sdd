@@ -10,7 +10,7 @@ description: >-
   "reconciliar spec", "CA mudou", "continuar entrega", "aprovar spec". Do NOT use for ad-hoc coding
   without spec intent.
 metadata:
-  version: "1.24.0"
+  version: "2.0.0"
 ---
 
 # BACO-SDD v2.0

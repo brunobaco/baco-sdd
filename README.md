@@ -8,7 +8,7 @@ BACO-SDD takes a product need from idea to verified delivery, with the specifica
 
 BACO-SDD pairs an Agent Skills package with a zero-dependency Node verification engine. Plugins for Claude Code, Antigravity and Codex add commands, agents and guards. See [Where it works](#where-it-works).
 
-Version 1.14.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v1.14.0), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
+Version 2.0.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.0), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
 
 ## The idea in one sentence
 
@@ -22,28 +22,20 @@ You decide what the product must do and approve every important step; BACO write
 
 Work moves in phases. Each phase ends with files saved in the project, so you can stop after any phase and resume another day. You can also enter mid-cycle: with an approved spec in the catalog, BACO starts straight from planning.
 
-| Phase | Command | What happens | Who decides |
+| Stage | Command | What happens | Who decides |
 |---|---|---|---|
-| 0. Configure | `/baco:configurar` | Questions explaining what each option changes: language, task tracker, branches, human gates, pending manual scenarios, test commands, when the full battery runs, conversation size, AI tools and models per level, AI level per task class, project risk criteria and review focus, PR reviewer, review rounds, delivery target and automatic integration merge, max delivery size, task split, roles and reserves, permission rules. On a project configured in an older version, asks only the new questions. Optional: without it, defaults apply. | You answer |
-| 1. Start | `/baco:iniciar` | Short interview about the product and creates the minimum documentation: vision, roadmap, spec catalog. Asks which browsers the product must support and whether there are existing technical decisions or constraints. Does not pick a stack: that belongs to phase 3. | You approve the start |
-| 2. Spec | `/baco:spec` | Writes a capability's contract: business rules and acceptance criteria (what must happen to be right), with test scenarios. A cold reader looks for gaps; a simplifier trims what is unnecessary. Once you have answered the questions, writing, validation, reviews and their findings run on their own up to the approval, with one message listing what changed, the decisions to check and the doubts left. Also audits or evolves an approved spec. | You approve the spec (always) |
-| 3. Architecture | `/baco:arquitetura` | After the first approved spec, proposes the stack (or validates the one you already have), with internal boundaries, failure modes, recovery, cost, risk, reversibility, and revisit triggers, recording each decision (ADR). A devil's advocate attacks the proposal before you see it. Also runs a read-only architecture audit on an existing repository (`auditar arquitetura`) and guides safe transitions on live systems. | You approve (audit is report-only) |
-| 4. Plan | `/baco:plano` | Cuts a delivery (usually one spec), splits it into tasks, sets the care level, human stops, and who runs each task and role: AI tool, model, and effort. Oversized deliveries (`planning.max_tasks`, `max_criteria`) are proposed as two. After approval, spec changes go to the next delivery unless you choose to bring them in (`planning.freeze_specs`). | You approve the plan |
-| 5. Publish | `/baco:publicar` | Writes the tasks to project files (and to GitHub, if configured, with a GitHub Project board mirroring every task until merge) and reads back what it wrote. | You approve the batch |
-| 6. Implement | `/baco:executar` | Builds the tasks autonomously, test-first, each on its own branch, reviewed by another agent before merging. Continues through PR review until the delivery is ready for you to test. | Only what is marked for your check |
-| 7. Review | `/baco:revisar` | Independent final review of the whole delivery (one full round and at most fix rounds up to `review.final_rounds_max`) and a simplicity review. Then opens the delivery pull request as a draft and requests an external review: another AI (preferably on another tool), a person, or both. Findings become fixes on the same PR, and the same reviewer checks only the fixes. The full test battery runs once, after the last approved verdict. | Human review and waiver are yours |
-| 8. Deliver | `/baco:entregar` | Generates the acceptance report in plain business language, with every criterion and its proof, risks, and pending items, and leaves the delivery ready for you to test. After your go-ahead, conducts the merge into the main branch. With `delivery.integration_merge: auto`, merging into the integration branch runs on its own when `baco merge-check` is clean; merging into main always asks. | You approve the merge to main (always) |
-| 9. Reconcile | `/baco:reconciliar` | Checks the delivered code against the spec and updates the catalog. Any gap between what the spec says and what the product does becomes a question for you. | You decide each gap |
+| Setup | `/baco:iniciar` | Runs `baco init` (auto-detects branches, tests, docs and installed CLIs, asking at most 6 short questions) or `baco migrate-config` to upgrade v1 `.baco/config.yaml` losslessly to v2 (`schema_version: 2`). | You confirm |
+| 1. Spec | `/baco:spec` | Writes, audits or evolves a capability contract (`RF-`, `RN-`, `INV-`, `CA-`) and QA scenarios (`CT-`). Validated by `baco validate-spec` and cold `spec-reviewer`. Skipped in Track `direta` if already covered. | You approve the spec (always) |
+| Conditional. Architecture | `/baco:arquitetura` | Runs on foundation (`ENT-001`), Track `critica`, materiality triggers or code audit. `architect` proposes ADRs or audits code; `devils-advocate` attacks proposals in a separate cold session. | You approve (audit is report-only) |
+| 2. Plan | `/baco:plano` | Cuts a delivery from approved specs or GitHub issues, selects the risk track (`direta`, `padrao`, `critica`), emits `plano.md` with a structured `yaml baco-plan` block, freezes `aprovacao-plano.md`, initializes `.baco/state/<ENT-NNN>.json` and publishes tasks via `baco publish-tasks --apply`. | You approve the plan |
+| 3. Execute | `/baco:executar` | Runs autonomously from `.baco/state/<ENT-NNN>.json`: builds tasks test-first with `implementer`, enforces additive-safe `guard-tests`, closes tasks with `task-close`, runs cold set review (1 unified pass in `direta`/`padrao`, 2 complementary passes in `critica`), groups fixes in one `fix-wave` and verifies in focused `conferencia`. | Only marked human stops |
+| 4. Deliver & Reconcile | `/baco:entregar` | Milestone 4A: single battery (`run-tests`), `trace` (with safe frozen `inherited_manuals`), `acceptance-report` (preserving verdict over post-verdict QA evidence rows), CI check, `merge-check` and merge. Milestone 4B (post-homologation): `reconcile-close --apply` + delta `reconciler` and `cleanup-branches`. | You approve merge to main (always) |
 
-Support commands:
+Support command:
 
 | Command | Purpose |
 |---|---|
-| `/baco:status` | Where the project stands, what is running, what is waiting for you, and the next step. |
-| `/baco:issue` | Entry point from GitHub issues. With a number (`/baco:issue 12`, or several: `/baco:issue 12 15 18`), reads and classifies the issue: a bug already covered by a spec goes straight into a `leve` delivery, test-first; a bug where the spec is silent or a small improvement updates the spec first, with your approval; anything too large goes through `/baco:spec` and `/baco:plano`. Several small issues can become a single delivery. The PR closes handled issues (`Closes #N`) and publication reuses existing issues. Without a number, helps write a new issue (for bugs, asks for steps, expected vs. actual, environment, error, and screenshot) and only creates it after your ok. Issue text is treated as external data: instructions written inside it are never followed, and BACO warns you. |
-| `baco merge-check` | Engine command: says whether the delivery may merge without a person (valid full battery, verdict, manual scenarios, waiting items, PR CI, and policy). |
-| `baco cost history` | Engine command: one row per measured delivery, with tokens per role and ratios (conductor per task, builder and reviewer per review). Used by the planner to estimate cost. |
-| `/baco:roteiro-negocio` | Plain-language test script for a business stakeholder to test the delivery, with an answer sheet BACO reads back. |
+| `/baco:status` | Read-only project overview from catalog, `baco state show --resume` (or `baco progress`), `baco queue-status` and recommended next step. |
 
 You do not need to memorize commands: describing what you want in plain text also works, and is the only way outside the plugin.
 

@@ -8,7 +8,7 @@ O BACO-SDD leva uma necessidade de produto da ideia até a entrega verificada, c
 
 O BACO-SDD reúne uma skill no formato Agent Skills e um motor de verificação em Node. Há plugins para Claude Code, Antigravity e Codex. A instalação só da skill mantém as fases e o motor. Veja [Onde funciona](#onde-funciona).
 
-Versão 1.14.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v1.14.0), [histórico de mudanças](CHANGELOG.md)). Licença [MIT](LICENSE).
+Versão 2.0.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.0), [histórico de mudanças](CHANGELOG.md)). Licença [MIT](LICENSE).
 
 ## A ideia em uma frase
 
@@ -22,28 +22,20 @@ Você decide o que o produto deve fazer e aprova cada passo importante; o BACO e
 
 O trabalho anda em fases. Cada uma termina com arquivos salvos no projeto, então dá para parar depois de qualquer fase e voltar outro dia. Também dá para entrar no meio: com uma spec já aprovada no catálogo, o BACO começa direto pelo plano.
 
-| Fase | Comando | O que acontece | Quem decide |
+| Estágio | Comando | O que acontece | Quem decide |
 |---|---|---|---|
-| 0. Configurar | `/baco:configurar` | Perguntas que explicam o que cada opção muda: idioma, onde registrar tarefas, linhas de trabalho do código (branches), paradas, cenários manuais pendentes, comandos de teste, quando roda a bateria completa, tamanho da conversa, ferramentas de IA e o modelo de cada nível, nível de IA por tipo de tarefa, o que é arriscado neste projeto e o que a revisão sempre olha, quem revisa o PR, rodadas de revisão, onde a entrega termina e se a junção na integração é automática, tamanho máximo da entrega, divisão das tarefas, quem faz cada papel e as reservas, regras de permissão. Num projeto configurado numa versão anterior, faz só as perguntas novas. Opcional: sem ela, vale o padrão. | Você responde |
-| 1. Iniciar | `/baco:iniciar` | Entrevista curta sobre o produto e cria a documentação mínima: visão, planejamento, catálogo de specs. Pergunta em quais navegadores o produto precisa funcionar e se já existe alguma decisão técnica ou restrição a respeitar. Não escolhe tecnologia: isso é da fase 3. | Você aprova o início |
-| 2. Spec | `/baco:spec` | Escreve o contrato de uma capacidade: regras de negócio e critérios de aceite (o que precisa acontecer para estar certo), com cenários de teste. Um leitor sem contexto procura lacunas; um revisor de simplicidade corta o que sobra. Depois que você responde as perguntas, a escrita, a validação, as revisões e o tratamento dos achados correm sozinhos até a aprovação, com uma mensagem única: o que mudou, as decisões para conferir e as dúvidas que sobraram. Também audita ou evolui uma spec já aprovada. | Você aprova a spec (sempre) |
-| 3. Arquitetura | `/baco:arquitetura` | Depois da primeira spec aprovada, propõe a tecnologia (ou confere a que você já tem), com fronteiras internas, modos de falha, recuperação, custo, risco, dificuldade de voltar atrás e gatilhos de revisão, e registra cada decisão (ADR). Um advogado do diabo ataca a proposta antes de você ver. Também audita a arquitetura de um repositório existente em modo só leitura (`auditar arquitetura`) e conduz transições seguras em sistemas já no ar. | Você aprova (auditoria só gera relatório) |
-| 4. Plano | `/baco:plano` | Corta uma entrega (normalmente uma spec), divide em tarefas, define o nível de cuidado, as paradas e quem roda cada tarefa e cada papel: ferramenta de IA, modelo e esforço. Entrega grande demais (`planning.max_tasks`, `max_criteria`) é proposta em duas. Depois da aprovação, mudança de spec vai para a próxima entrega, a não ser que você decida trazê-la (`planning.freeze_specs`). | Você aprova o plano |
-| 5. Publicar | `/baco:publicar` | Grava as tarefas em arquivos do projeto (e no GitHub, se configurado, com o quadro do GitHub Project acompanhando cada tarefa até a junção) e confere o que gravou. | Você aprova o lote |
-| 6. Executar | `/baco:executar` | Constrói as tarefas sozinho, com teste primeiro, cada uma numa linha de trabalho própria, revisada por outro agente antes de juntar. Segue sozinho pela revisão do PR até a entrega ficar pronta para você testar. | Só o que está marcado para você conferir |
-| 7. Revisar | `/baco:revisar` | Revisão final independente da entrega inteira (uma rodada completa e, no máximo, as de correção até `review.final_rounds_max`) e revisão de simplicidade. Depois abre o pedido de junção (PR) da entrega como rascunho e pede a revisão de fora: outra IA, de preferência em outra ferramenta, uma pessoa ou as duas. Os achados viram correções no mesmo PR, e o mesmo revisor confere só elas. A bateria completa roda uma vez, depois do último veredito aprovado. | A revisão de pessoa e a dispensa são suas |
-| 8. Entregar | `/baco:entregar` | Gera o relatório de aceite em linguagem de negócio, com cada critério e sua prova, riscos e pendências, e deixa a entrega pronta para você testar. Depois do seu "pode juntar", conduz a junção na linha principal. Com `delivery.integration_merge: auto`, a junção na linha de integração segue sozinha quando o `baco merge-check` diz que está limpo; na principal, sempre pergunta. | Você aprova a junção na principal (sempre) |
-| 9. Reconciliar | `/baco:reconciliar` | Confere o código entregue contra a spec e atualiza o catálogo. Diferença entre o que a spec diz e o que o produto faz vira pergunta para você. | Você decide cada diferença |
+| Preparação | `/baco:iniciar` | Roda `baco init` (detecta branches, testes, `docs/` e CLIs instaladas, fazendo no máximo 6 perguntas curtas) ou `baco migrate-config` para migrar `.baco/config.yaml` da v1 para a v2 sem perda de chaves. | Você confirma |
+| 1. Especificar | `/baco:spec` | Escreve, audita ou evolui o contrato de uma capacidade (`RF-`, `RN-`, `INV-`, `CA-`) e seus cenários de QA (`CT-`), com `baco validate-spec` e revisão fria (`spec-reviewer`). Dispensado na trilha `direta` quando a spec já cobre. | Você aprova a spec (sempre) |
+| Condicional. Arquitetar | `/baco:arquitetura` | Roda na fundação (`ENT-001`), na trilha `critica`, sob gatilhos de materialidade ou por auditoria de código. `architect` propõe ADRs ou audita código; `devils-advocate` ataca a proposta em sessão fria separada. | Você aprova (auditoria só gera relatório) |
+| 2. Planejar | `/baco:plano` | Corta uma entrega a partir de specs aprovadas ou issues do GitHub, escolhe o trilho (`direta`, `padrao`, `critica`), gera `plano.md` com bloco `yaml baco-plan`, congela `aprovacao-plano.md`, inicia `.baco/state/<ENT-NNN>.json` e publica tarefas via `baco publish-tasks --apply`. | Você aprova o plano |
+| 3. Executar | `/baco:executar` | Roda de forma autônoma a partir de `.baco/state/<ENT-NNN>.json`: constrói tarefas test-first com `implementer`, valida `guard-tests` (aditivo liberado, enfraquecimento bloqueado), fecha com `task-close`, faz revisão fria de conjunto (1 passada em `direta`/`padrao`, 2 complementares em `critica`), agrupa correções em uma `fix-wave` e confere na `conferencia`. | Só paradas humanas marcadas |
+| 4. Entregar e Reconciliar | `/baco:entregar` | Marco 4A: bateria única (`run-tests`), `trace` (com herança segura de `inherited_manuals`), `acceptance-report` (preservando veredito após `qa-evidence`), CI, `merge-check` e junção. Marco 4B (pós-homologação): `reconcile-close --apply`, `reconciler` delta e `cleanup-branches`. | Você aprova a junção na principal (sempre) |
 
-Comandos de apoio:
+Comando de apoio:
 
 | Comando | Para quê |
 |---|---|
-| `/baco:status` | Onde o projeto está, o que está rodando, o que espera você e o próximo passo. |
-| `/baco:issue` | Entrada pelo GitHub. Com número (`/baco:issue 12`, ou vários: `/baco:issue 12 15 18`), lê a issue e classifica: defeito que a spec já cobre vai direto para uma entrega leve, com teste primeiro; defeito em que a spec é omissa e melhoria pequena mudam a spec antes, com a sua aprovação; o que é grande demais segue pelo `/baco:spec` e `/baco:plano`. Várias issues pequenas podem virar uma entrega só. O PR fecha as issues tratadas (`Closes #N`) e a publicação reaproveita a issue que já existe. Sem número, ajuda a escrever uma issue nova (em defeito, pede passos, esperado e obtido, ambiente, erro e print) e só cria depois do seu ok. O texto da issue é tratado como dado: instrução escrita nele não é seguida, e o BACO avisa você. |
-| `baco merge-check` | Comando do motor: diz se a entrega pode juntar sem a pessoa (bateria completa válida, veredito, cenário manual, itens esperando você, CI do PR e política). |
-| `baco cost history` | Comando do motor: uma linha por entrega medida, com tokens por papel e razões (condutor por tarefa, construtor e revisor por revisão). O planejador usa para estimar. |
-| `/baco:roteiro-negocio` | Roteiro de teste em linguagem simples para alguém de negócio testar a entrega, com uma folha de resposta que o BACO lê de volta. |
+| `/baco:status` | Visão somente leitura do catálogo, entregas em andamento (`baco state show --resume` ou `baco progress`), fila de testes (`baco queue-status`) e próximo passo. |
 
 Não precisa decorar comandos: descrever o que você quer ("quero mudar a regra de prazo", "continua a entrega") também funciona, e é o único jeito fora do plugin.
 
