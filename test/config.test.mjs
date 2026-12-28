@@ -6,8 +6,8 @@ import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import {
   parseYamlSubset, loadConfig, manualPendingRule, DEFAULTS, MANDATORY_GATES, ConfigError,
   testLayers, layerCommand, queuedLayers, smokeCommand, harnessAccounts, handoffThreshold,
-} from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { t } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+} from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { t } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 
 const DESIGN_YAML = `language: pt-BR
 tracker: [files, github]
@@ -581,7 +581,7 @@ test('the pt-BR template documents harnesses and review.pr and loads without war
 
 // 1.2.0: github.project, the GitHub Project board that mirrors the delivery's tasks.
 test('github.project: unset by default; a full entry resolves with the default columns', async () => {
-  const { githubProject, BOARD_STATUS_DEFAULTS } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { githubProject, BOARD_STATUS_DEFAULTS } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   assert.deepEqual(BOARD_STATUS_DEFAULTS, { published: 'Backlog', started: 'In progress', review: 'In review', merged: 'Done' });
   assert.equal(githubProject(loadConfig(rootWith())), null);
   const cfg = loadConfig(rootWith('tracker: [files, github]\ngithub:\n  project: {owner: acme, number: 7}\n'));
@@ -592,7 +592,7 @@ test('github.project: unset by default; a full entry resolves with the default c
 });
 
 test('github.project: own field and columns; a partial status map keeps the other defaults', async () => {
-  const { githubProject } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { githubProject } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   const cfg = loadConfig(rootWith([
     'tracker: [files, github]',
     'github:',
@@ -613,7 +613,7 @@ test('github.project: own field and columns; a partial status map keeps the othe
 });
 
 test('github.project: bad values warn and fall back', async () => {
-  const { githubProject } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { githubProject } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   const scalar = loadConfig(rootWith('tracker: [files, github]\ngithub: sim\n'));
   assert.equal(githubProject(scalar), null);
   assert.deepEqual(scalar.warnings.map((w) => w.params.section), ['github']);
@@ -660,7 +660,7 @@ test('planning.task_split: defaults to funcionalidade; front-back loads; a bad v
 });
 
 test('harnesses.<name>.tool: a profile names the tool it calls; the tool defaults to the name; a bad tool warns', async () => {
-  const { harnessTool } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { harnessTool } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   const cfg = loadConfig(rootWith([
     'harnesses:',
     '  antigravity:',
@@ -682,7 +682,7 @@ test('harnesses.<name>.tool: a profile names the tool it calls; the tool default
 });
 
 test('roles: default empty; each role is an ordered list of harness or harness/model; unknown roles and harnesses warn', async () => {
-  const { roleChain, ROLE_NAMES } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { roleChain, ROLE_NAMES } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   assert.deepEqual(DEFAULTS.roles, {});
   assert.deepEqual(ROLE_NAMES, ['implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer']);
   assert.deepEqual(roleChain(loadConfig(rootWith()), 'backend'), []);
@@ -751,7 +751,7 @@ test('roles: an entry that is not text or has an empty model is dropped with a w
 });
 
 test('roles: optional @effort override uses Object.hasOwn, preserves model IDs with @suffix, and warns with config.role_effort_invalid', async () => {
-  const { roleChain } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { roleChain } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   const cfg = loadConfig(rootWith([
     'harnesses:',
     '  claude-code:',

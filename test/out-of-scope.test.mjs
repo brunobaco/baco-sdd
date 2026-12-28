@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
-import { readQa } from '../skills/baco-sdd/scripts/lib/qa.mjs';
-import { readPlanOutOfScope, readPlanScope } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
-import { readPlanApproval } from '../skills/baco-sdd/scripts/lib/plan-approval.mjs';
-import { traceCoverage } from '../skills/baco-sdd/scripts/commands/trace.mjs';
-import { mergeDecision, pendingItems, outOfScopeItems, renderAcceptance, planScopeBlockers } from '../skills/baco-sdd/scripts/commands/acceptance-report.mjs';
+import { readQa } from '../skills/baco-sdd/scripts/core/lib/qa.mjs';
+import { readPlanOutOfScope, readPlanScope } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
+import { readPlanApproval } from '../skills/baco-sdd/scripts/core/lib/plan-approval.mjs';
+import { traceCoverage } from '../skills/baco-sdd/scripts/core/commands/trace.mjs';
+import { mergeDecision, pendingItems, outOfScopeItems, renderAcceptance, planScopeBlockers } from '../skills/baco-sdd/scripts/core/commands/acceptance-report.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { t as tr } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { t as tr } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 
 const capture = () => {
   let stdout = '';

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { cleanupCommandsHash, cleanupCommandsStatus } from '../skills/baco-sdd/scripts/commands/cleanup-branches.mjs';
+import { cleanupCommandsHash, cleanupCommandsStatus } from '../skills/baco-sdd/scripts/ops/commands/cleanup-branches.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 const run = async (args) => {

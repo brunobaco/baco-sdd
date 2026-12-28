@@ -6,9 +6,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { promptProblems, withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
-import { parseVerdict } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { git, revParse } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
+import { promptProblems, withRules } from '../skills/baco-sdd/scripts/ops/lib/harnessprompt.mjs';
+import { parseVerdict } from '../skills/baco-sdd/scripts/core/lib/verdict.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
 

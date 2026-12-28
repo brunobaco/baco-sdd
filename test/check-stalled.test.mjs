@@ -5,7 +5,7 @@ import { rmSync, utimesSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { parseRetomada } from '../skills/baco-sdd/scripts/commands/check-stalled.mjs';
+import { parseRetomada } from '../skills/baco-sdd/scripts/ops/commands/check-stalled.mjs';
 
 const capture = () => {
   const out = { stdout: '', stderr: '' };

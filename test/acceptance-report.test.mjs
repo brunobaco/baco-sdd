@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { mergeDecision, renderAcceptance, openItems, extractWriterText, pendingItems } from '../skills/baco-sdd/scripts/commands/acceptance-report.mjs';
+import { mergeDecision, renderAcceptance, openItems, extractWriterText, pendingItems } from '../skills/baco-sdd/scripts/core/commands/acceptance-report.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { execFileSync } from 'node:child_process';
 
@@ -478,8 +478,8 @@ test('R26 + provenance.ignore: a git error caused by an entry is a config error 
   assert.equal(r.data.error.key, 'acceptance.provenance_ignore_failed');
   assert.match(r.out.stderr, /provenance\.ignore/);
   // freshnessCheck itself: an error only with the ignore entries is the config's fault.
-  const { GitError } = await import('../skills/baco-sdd/scripts/lib/git.mjs');
-  const { freshnessCheck, ProvenanceIgnoreError } = await import('../skills/baco-sdd/scripts/commands/acceptance-report.mjs');
+  const { GitError } = await import('../skills/baco-sdd/scripts/core/lib/git.mjs');
+  const { freshnessCheck, ProvenanceIgnoreError } = await import('../skills/baco-sdd/scripts/core/commands/acceptance-report.mjs');
   const cfg = { docs_root: 'docs', provenance: { ignore: ['logs/**'] } };
   const gitStub = (failPlain) => ({
     isAncestor: () => true,

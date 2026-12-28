@@ -5,14 +5,14 @@ import { join, dirname, relative, basename } from 'node:path';
 import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { COMMANDS } from '../skills/baco-sdd/scripts/baco.mjs';
-import { readCatalog, IMPLEMENTED_COL, VALIDATED_COL } from '../skills/baco-sdd/scripts/lib/catalog.mjs';
-import { readSpec, validateSpec } from '../skills/baco-sdd/scripts/lib/spec.mjs';
-import { readQa, appendEvidence } from '../skills/baco-sdd/scripts/lib/qa.mjs';
-import { readPlanHeader } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
-import { parseYamlSubset, resolveConfig, DEFAULTS } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { fold } from '../skills/baco-sdd/scripts/lib/markdown.mjs';
-import { diffSpecs } from '../skills/baco-sdd/scripts/commands/spec-diff.mjs';
+import { COMMANDS, commandFile } from '../skills/baco-sdd/scripts/baco.mjs';
+import { readCatalog, IMPLEMENTED_COL, VALIDATED_COL } from '../skills/baco-sdd/scripts/core/lib/catalog.mjs';
+import { readSpec, validateSpec } from '../skills/baco-sdd/scripts/core/lib/spec.mjs';
+import { readQa, appendEvidence } from '../skills/baco-sdd/scripts/core/lib/qa.mjs';
+import { readPlanHeader } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
+import { parseYamlSubset, resolveConfig, DEFAULTS } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { fold } from '../skills/baco-sdd/scripts/core/lib/markdown.mjs';
+import { diffSpecs } from '../skills/baco-sdd/scripts/core/commands/spec-diff.mjs';
 import { SKILL_ROOT, SOURCE_NAME_RE, listFiles, frontmatter, mdLinks, bacoMentions, read } from './helpers/content.mjs';
 
 const SKILLS_DIR = dirname(SKILL_ROOT);
@@ -338,8 +338,9 @@ test('SKILL.md has startup fallback', () => {
 });
 
 test('every baco flag mentioned exists in the command usage', async () => {
+  const { pathToFileURL } = await import('node:url');
   const usages = {};
-  for (const cmd of COMMANDS) usages[cmd] = (await import(`../skills/baco-sdd/scripts/commands/${cmd}.mjs`)).usage;
+  for (const cmd of COMMANDS) usages[cmd] = (await import(pathToFileURL(commandFile(cmd)).href)).usage;
   for (const f of mdFiles().filter((p) => !inScripts(p))) {
     for (const [, cmd, rest] of read(f).matchAll(/\bbaco ([a-z][a-z-]+)([^`\n]*)/g)) {
       if (!usages[cmd]) continue;

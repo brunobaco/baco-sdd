@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, main, COMMANDS, exitQuietlyOnEpipe } from '../skills/baco-sdd/scripts/baco.mjs';
-import { t } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { parseArgs, main, COMMANDS, commandFile, exitQuietlyOnEpipe } from '../skills/baco-sdd/scripts/baco.mjs';
+import { t } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,8 +59,8 @@ test('human-gated commands must come first, so the ask rules always match', asyn
 test('--help lists every command with its summary and exits 0', async () => {
   const { io, out } = capture();
   assert.equal(await main(['--help'], io), 0);
-  assert.equal(COMMANDS.length, 35);
-  for (const command of ['task-close', 'fix-wave', 'review-round', 'review-task','publish-tasks', 'reconcile-close']) assert.ok(COMMANDS.includes(command));
+  assert.equal(COMMANDS.length, 38);
+  for (const command of ['init', 'migrate-config', 'state', 'task-close', 'fix-wave', 'review-round', 'review-task','publish-tasks', 'reconcile-close']) assert.ok(COMMANDS.includes(command));
   assert.ok(COMMANDS.includes('verify-guards'));
   assert.ok(COMMANDS.includes('ci-wait'));
   assert.ok(COMMANDS.includes('progress'));
@@ -86,7 +86,7 @@ test('--help lists every command with its summary and exits 0', async () => {
 test('every listed command has a module (no placeholders left)', async () => {
   const { existsSync } = await import('node:fs');
   for (const name of COMMANDS) {
-    assert.ok(existsSync(new URL(`../skills/baco-sdd/scripts/commands/${name}.mjs`, import.meta.url)), name);
+    assert.ok(existsSync(commandFile(name)), name);
   }
 });
 
@@ -114,9 +114,9 @@ test('M7: handoff test does not use import.meta.dirname (Node 20.0-20.10 lacks i
 });
 
 test('M6: DeliveryError -> 65 is mapped once, in the dispatcher', async () => {
-  const { readdirSync } = await import('node:fs');
-  const dir = new URL('../skills/baco-sdd/scripts/commands/', import.meta.url);
-  for (const f of readdirSync(dir)) assert.doesNotMatch(readFileSync(new URL(f, dir), 'utf8'), /DeliveryError/, f);
+  for (const name of COMMANDS) {
+    assert.doesNotMatch(readFileSync(commandFile(name), 'utf8'), /DeliveryError/, name);
+  }
   const repo = await makeRepo({ 'docs/entregas/ENT-002-a/x.md': 'x', 'docs/entregas/ENT-002-b/x.md': 'x' });
   const cases = [
     ['plan-freshness', 'ENT-009'], ['build-handoff', 'ENT-009'], ['import-verdict', 'ENT-009', 'v.md'],

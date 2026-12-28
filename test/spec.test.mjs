@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
-import { readSpec, validateSpec } from '../skills/baco-sdd/scripts/lib/spec.mjs';
+import { readSpec, validateSpec } from '../skills/baco-sdd/scripts/core/lib/spec.mjs';
 
 const fx = (n) => new URL(`./fixtures/${n}`, import.meta.url).pathname;
 const tmp = (content) => {

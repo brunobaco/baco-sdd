@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { agentMarker, buildCodexPlugin, marketName } from './codex.mjs';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 
 const id = 'baco@' + marketName;
 const read = file => readFileSync(file, 'utf8');

@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { parseVerdict, VerdictError } from '../skills/baco-sdd/scripts/commands/import-verdict.mjs';
-import { hasScopeSection, leanOutcome, requiresFix } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
-import { renderHandoff } from '../skills/baco-sdd/scripts/commands/build-handoff.mjs';
+import { parseVerdict, VerdictError } from '../skills/baco-sdd/scripts/core/commands/import-verdict.mjs';
+import { hasScopeSection, leanOutcome, requiresFix } from '../skills/baco-sdd/scripts/core/lib/verdict.mjs';
+import { renderHandoff } from '../skills/baco-sdd/scripts/core/commands/build-handoff.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const capture = () => {

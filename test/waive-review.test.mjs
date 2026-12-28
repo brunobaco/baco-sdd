@@ -4,8 +4,8 @@ import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { readWaiver } from '../skills/baco-sdd/scripts/lib/waiver.mjs';
-import { formatZoned } from '../skills/baco-sdd/scripts/commands/waive-review.mjs';
+import { readWaiver } from '../skills/baco-sdd/scripts/core/lib/waiver.mjs';
+import { formatZoned } from '../skills/baco-sdd/scripts/core/commands/waive-review.mjs';
 import { makeRepo as makeRepoRaw } from './helpers/tmprepo.mjs';
 
 // Every temp repo made here is removed when the file ends.

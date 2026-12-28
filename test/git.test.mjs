@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import * as g from '../skills/baco-sdd/scripts/lib/git.mjs';
+import * as g from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 test('showFile returns null for a missing path', async () => {

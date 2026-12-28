@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import {
   readCatalog, updateRow, parseImplemented, formatImplemented, CatalogError, IMPLEMENTED_COL, VALIDATED_COL,
-} from '../skills/baco-sdd/scripts/lib/catalog.mjs';
+} from '../skills/baco-sdd/scripts/core/lib/catalog.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const FIX = readFileSync(new URL('./fixtures/catalogo-de-specs.md', import.meta.url), 'utf8');

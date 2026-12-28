@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
-import { withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
+import { withRules } from '../skills/baco-sdd/scripts/ops/lib/harnessprompt.mjs';
 
 // `baco harness-run start|wait`: one call to another AI tool costs the conductor two responses. The
 // engine picks the account, prepares the task folder, checks the read rules, starts the tool in the

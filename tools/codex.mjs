@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { frontmatter } from './antigravity.mjs';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = file => readFileSync(file, 'utf8');

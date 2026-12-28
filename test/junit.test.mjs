@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseJUnit, idsInTitle } from '../skills/baco-sdd/scripts/lib/junit.mjs';
+import { parseJUnit, idsInTitle } from '../skills/baco-sdd/scripts/core/lib/junit.mjs';
 
 const fx = (n) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
 

@@ -18,14 +18,14 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { loadConfig, DEFAULTS, handoffThreshold } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { localBranches, isAncestor } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { deliveryDir } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
-import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/lib/events.mjs';
+import { loadConfig, DEFAULTS, handoffThreshold } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { localBranches, isAncestor } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
+import { deliveryDir } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
+import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/core/lib/events.mjs';
 import {
   effectiveLimit, readAutoCompactWindow, retomadaReminderDue, openTaskDeliveries, RETOMADA_STALE_MS,
   hookStateDir, sessionStateFile, readPluginVersion, newestPluginVersion, compareVersions,
-} from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
+} from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 import { readHookInput, contextAnswer, quietAnswer } from './host.mjs';
 
 const STEP = 100000;

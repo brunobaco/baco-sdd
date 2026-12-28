@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cutTitle, findIssue } from '../skills/baco-sdd/scripts/lib/github-issues.mjs';
-import { taskIssue, testOnlyCorrection, withRow, writeIssueRow } from '../skills/baco-sdd/scripts/lib/task-file.mjs';
-import { findingTaskText } from '../skills/baco-sdd/scripts/commands/import-verdict.mjs';
+import { cutTitle, findIssue } from '../skills/baco-sdd/scripts/core/lib/github-issues.mjs';
+import { taskIssue, testOnlyCorrection, withRow, writeIssueRow } from '../skills/baco-sdd/scripts/core/lib/task-file.mjs';
+import { findingTaskText } from '../skills/baco-sdd/scripts/core/commands/import-verdict.mjs';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 
 const URL = 'https://github.com/acme/app/issues/9';

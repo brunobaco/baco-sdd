@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { deliveryDir, readPlanHeader, nextNumber, DeliveryError } from '../skills/baco-sdd/scripts/lib/delivery.mjs';
+import { deliveryDir, readPlanHeader, nextNumber, DeliveryError } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 const capture = () => {

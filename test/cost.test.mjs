@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { appendCost, agentRuns, writeMeasured, usage as costUsage } from '../skills/baco-sdd/scripts/commands/cost.mjs';
+import { appendCost, agentRuns, writeMeasured, usage as costUsage } from '../skills/baco-sdd/scripts/extensions/cost/commands/cost.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 const capture = () => {

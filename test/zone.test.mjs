@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { zoneLine, zoneMissing } from '../skills/baco-sdd/scripts/lib/events.mjs';
+import { zoneLine, zoneMissing } from '../skills/baco-sdd/scripts/core/lib/events.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 // The person's zone must never be a guess in silence: when `TZ` is missing from `.baco/local.env`

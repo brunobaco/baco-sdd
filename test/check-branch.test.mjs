@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
-import { t } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { t } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';

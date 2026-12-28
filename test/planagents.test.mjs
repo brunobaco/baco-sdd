@@ -2,7 +2,7 @@
 // model and effort, and what the engine says when it cannot tell.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentRows, builderMaker, maxReviews, modelAt, plannedReviewer, reviewerFor, rolesOf, taskIds, unreadReviewers } from '../skills/baco-sdd/scripts/lib/planagents.mjs';
+import { agentRows, builderMaker, maxReviews, modelAt, plannedReviewer, reviewerFor, rolesOf, taskIds, unreadReviewers } from '../skills/baco-sdd/scripts/ops/lib/planagents.mjs';
 
 const config = {
   harnesses: {

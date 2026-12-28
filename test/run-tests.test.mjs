@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRepo as makeRepoRaw, commit } from './helpers/tmprepo.mjs';
-import { parseLocalEnv, readLocalEnv } from '../skills/baco-sdd/scripts/lib/localenv.mjs';
-import { acquireQueue, QueueTimeoutError, QueueBlockedError, takeOver } from '../skills/baco-sdd/scripts/lib/queue.mjs';
-import { shellQuote, codePathspecs } from '../skills/baco-sdd/scripts/commands/run-tests.mjs';
+import { parseLocalEnv, readLocalEnv } from '../skills/baco-sdd/scripts/core/lib/localenv.mjs';
+import { acquireQueue, QueueTimeoutError, QueueBlockedError, takeOver } from '../skills/baco-sdd/scripts/core/lib/queue.mjs';
+import { shellQuote, codePathspecs } from '../skills/baco-sdd/scripts/core/commands/run-tests.mjs';
 
 const BACO = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));
 const LOCK = 'baco-test-queue.lock';
@@ -490,7 +490,7 @@ test('queue: a dead lock that cannot be moved stops at once naming the lock to r
 });
 
 test('queueLockDir: /tmp/baco-queue by default, whatever TMPDIR says; BACO_QUEUE_DIR wins', async () => {
-  const { queueLockDir } = await import('../skills/baco-sdd/scripts/lib/queue.mjs');
+  const { queueLockDir } = await import('../skills/baco-sdd/scripts/core/lib/queue.mjs');
   const saved = { TMPDIR: process.env.TMPDIR, BACO_QUEUE_DIR: process.env.BACO_QUEUE_DIR };
   try {
     process.env.TMPDIR = '/tmp/per-session-xyz';
@@ -662,7 +662,7 @@ test('a filtered run on changed code keeps the old battery available without fee
 });
 
 test('resolveQueueBase: shared /tmp when writable, the session TMPDIR when a sandbox makes /tmp read-only', async () => {
-  const { resolveQueueBase } = await import('../skills/baco-sdd/scripts/lib/queue.mjs');
+  const { resolveQueueBase } = await import('../skills/baco-sdd/scripts/core/lib/queue.mjs');
   const writable = new Set();
   const isWritable = (p) => writable.has(p);
   const env = { TMPDIR: '/tmp/sessao-x' };

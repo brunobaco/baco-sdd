@@ -40,7 +40,7 @@ test('antigravity-task: writes the hook and the task rules in .agents/, hidden f
   const group = hooks['baco-tarefa'].PreToolUse[0];
   assert.equal(group.matcher, '*');
   const cmd = group.hooks[0].command;
-  assert.ok(cmd.includes(join(SKILL_ROOT, 'scripts', 'antigravity-guard.mjs')), cmd);
+  assert.ok(cmd.includes(join(SKILL_ROOT, 'scripts', 'ops', 'runner', 'antigravity-guard.mjs')), cmd);
   assert.ok(cmd.includes(`--root "${task}"`), cmd);
   assert.equal(git(task, 'status', '--porcelain', '--untracked-files=all'), '', 'nothing new for git');
   assert.equal(git(repo, 'status', '--porcelain', '--untracked-files=all'), '');

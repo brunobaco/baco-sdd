@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { traceCoverage } from '../skills/baco-sdd/scripts/commands/trace.mjs';
-import { readSpec } from '../skills/baco-sdd/scripts/lib/spec.mjs';
-import { readQa } from '../skills/baco-sdd/scripts/lib/qa.mjs';
-import { parseJUnit } from '../skills/baco-sdd/scripts/lib/junit.mjs';
+import { traceCoverage } from '../skills/baco-sdd/scripts/core/commands/trace.mjs';
+import { readSpec } from '../skills/baco-sdd/scripts/core/lib/spec.mjs';
+import { readQa } from '../skills/baco-sdd/scripts/core/lib/qa.mjs';
+import { parseJUnit } from '../skills/baco-sdd/scripts/core/lib/junit.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { execFileSync } from 'node:child_process';
 

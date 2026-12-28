@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ID_RE, parseId, formatId, expandRefs } from '../skills/baco-sdd/scripts/lib/ids.mjs';
+import { ID_RE, parseId, formatId, expandRefs } from '../skills/baco-sdd/scripts/core/lib/ids.mjs';
 
 test('parseId handles namespaced, plain and invalid IDs', () => {
   assert.deepEqual(parseId('RF-EMP-001'), { id: 'RF-EMP-001', kind: 'RF', cap: 'EMP', num: 1 });

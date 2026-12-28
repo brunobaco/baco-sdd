@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { classifyResponse, summarizeConductor } from '../skills/baco-sdd/scripts/lib/conductor-types.mjs';
-import { compareEffective } from '../skills/baco-sdd/scripts/lib/effective.mjs';
-import { encodeProjectDir, measureUsage } from '../skills/baco-sdd/scripts/lib/usage.mjs';
+import { classifyResponse, summarizeConductor } from '../skills/baco-sdd/scripts/extensions/cost/lib/conductor-types.mjs';
+import { compareEffective } from '../skills/baco-sdd/scripts/extensions/cost/lib/effective.mjs';
+import { encodeProjectDir, measureUsage } from '../skills/baco-sdd/scripts/extensions/cost/lib/usage.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 // Every transcript below is fictitious and hand-made, in the shape of each host's session file.

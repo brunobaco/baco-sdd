@@ -7,8 +7,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { testOnlyChange } from '../skills/baco-sdd/scripts/commands/guard-tests.mjs';
-import { loadConfig } from '../skills/baco-sdd/scripts/lib/config.mjs';
+import { testOnlyChange } from '../skills/baco-sdd/scripts/core/commands/guard-tests.mjs';
+import { loadConfig } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const temps = [];

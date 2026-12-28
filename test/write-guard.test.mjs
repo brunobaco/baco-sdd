@@ -4,7 +4,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { shellWrites } from '../skills/baco-sdd/scripts/lib/shellwrites.mjs';
+import { shellWrites } from '../skills/baco-sdd/scripts/ops/lib/shellwrites.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
 

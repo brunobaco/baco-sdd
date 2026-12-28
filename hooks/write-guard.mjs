@@ -16,8 +16,8 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { shellWrites } from '../skills/baco-sdd/scripts/lib/shellwrites.mjs';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { shellWrites } from '../skills/baco-sdd/scripts/ops/lib/shellwrites.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 import { readHookInput, preToolAnswer } from './host.mjs';
 
 const ALLOW = { deny: false };

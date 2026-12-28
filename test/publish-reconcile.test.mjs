@@ -5,8 +5,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { parentIssue, taskIssues } from '../skills/baco-sdd/scripts/commands/board.mjs';
-import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { parentIssue, taskIssues } from '../skills/baco-sdd/scripts/extensions/board/commands/board.mjs';
+import { git, revParse } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { fakeGh } from './helpers/fake-gh.mjs';
 

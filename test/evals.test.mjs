@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { parseVerdict } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { parseVerdict } from '../skills/baco-sdd/scripts/core/lib/verdict.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import { frontmatter, read } from './helpers/content.mjs';
 

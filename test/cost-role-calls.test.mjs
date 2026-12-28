@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { measureUsage } from '../skills/baco-sdd/scripts/lib/usage.mjs';
-import { readRoleCalls, runConversations, runTokens } from '../skills/baco-sdd/scripts/lib/rolecalls.mjs';
+import { measureUsage } from '../skills/baco-sdd/scripts/extensions/cost/lib/usage.mjs';
+import { readRoleCalls, runConversations, runTokens } from '../skills/baco-sdd/scripts/ops/lib/rolecalls.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 // A role call that `baco harness-run` starts on Claude Code (`claude -p`) or Codex (`codex exec`)

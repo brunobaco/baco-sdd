@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { acquireQueue, readQueueStatus, QueueTimeoutError } from '../skills/baco-sdd/scripts/lib/queue.mjs';
+import { acquireQueue, readQueueStatus, QueueTimeoutError } from '../skills/baco-sdd/scripts/core/lib/queue.mjs';
 import { makeRepo as makeRepoRaw } from './helpers/tmprepo.mjs';
 
 // 0.1.1 (atrito 6): who holds the machine-wide test queue and who is waiting for it.

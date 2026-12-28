@@ -10,7 +10,7 @@ import { SKILL_ROOT } from './helpers/content.mjs';
 // non-interactive mode the file tools write anywhere the person can, with or without
 // `accept-edits` and whatever `write_file(<folder>)` rule is set, so this hook is what keeps the
 // implementer's file writes inside the task folder. A denial does not end the run.
-const GUARD = join(SKILL_ROOT, 'scripts', 'antigravity-guard.mjs');
+const GUARD = join(SKILL_ROOT, 'scripts', 'ops', 'runner', 'antigravity-guard.mjs');
 const temps = [];
 after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'baco-guard-'))); temps.push(d); return d; };

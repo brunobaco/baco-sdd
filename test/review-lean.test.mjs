@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { parseVerdict, VerdictError, findingProblem, readReviewMarker, reviewMarker } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
-import { t as msg } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { parseVerdict, VerdictError, findingProblem, readReviewMarker, reviewMarker } from '../skills/baco-sdd/scripts/core/lib/verdict.mjs';
+import { t as msg } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const capture = () => {

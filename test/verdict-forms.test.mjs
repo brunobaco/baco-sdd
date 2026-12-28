@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { git } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { parseVerdict, leanOutcome, leftOpen, citesOf, citeText, VerdictError } from '../skills/baco-sdd/scripts/lib/verdict.mjs';
+import { git } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
+import { parseVerdict, leanOutcome, leftOpen, citesOf, citeText, VerdictError } from '../skills/baco-sdd/scripts/core/lib/verdict.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const CASE_1 = [

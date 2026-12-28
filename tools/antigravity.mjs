@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 
 export const MARKER = '<!-- baco:antigravity-plugin -->';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');

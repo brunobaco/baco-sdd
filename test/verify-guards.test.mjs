@@ -4,8 +4,8 @@ import { cpSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
-import { run as verify } from '../skills/baco-sdd/scripts/commands/verify-guards.mjs';
-import { t as message } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { run as verify } from '../skills/baco-sdd/scripts/ops/commands/verify-guards.mjs';
+import { t as message } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { tmpdir } from 'node:os';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 
@@ -36,7 +36,7 @@ test('verify-guards isolates scratch git and all three hosts from inherited Git 
 test('verify-guards reports a skill-only install without hooks in both languages', async t => {
   const scripts = join(makeTempDirSync('skill-', t), 'skills/baco-sdd/scripts');
   cpSync(new URL('../skills/baco-sdd/scripts', import.meta.url), scripts, { recursive: true });
-  const mod = await import(pathToFileURL(join(scripts, 'commands/verify-guards.mjs')));
+  const mod = await import(pathToFileURL(join(scripts, 'ops/commands/verify-guards.mjs')));
   const r = await mod.run({ _: [] }, {});
   assert.equal(r.code, 2);
   assert.equal(r.data.total, 0);

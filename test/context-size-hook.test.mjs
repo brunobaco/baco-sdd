@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import {
   pickAutoCompactWindow, effectiveLimit, AUTO_COMPACT_MARGIN, AUTO_COMPACT_RESERVE, retomadaReminderDue, openTaskDeliveries,
   compareVersions, readPluginVersion, newestPluginVersion,
-} from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
+} from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRepo } from './helpers/tmprepo.mjs';

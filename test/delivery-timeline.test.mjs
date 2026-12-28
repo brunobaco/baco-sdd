@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { unionOf } from '../skills/baco-sdd/scripts/lib/timeline.mjs';
+import { unionOf } from '../skills/baco-sdd/scripts/extensions/cost/lib/timeline.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // All events below are fictitious; the shape follows lib/events.mjs.

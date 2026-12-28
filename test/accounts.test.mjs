@@ -8,11 +8,11 @@ import { dirname, join, relative, isAbsolute } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { messages } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { messages } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import {
   accountTool, classifyFailure, looksLikeQuota, looksLikeLoginError, discoverAccounts, pickAccount, markSpent, readSpent,
   buildMirrorHome, shellQuote, ACCOUNTS_LEDGER,
-} from '../skills/baco-sdd/scripts/lib/accounts.mjs';
+} from '../skills/baco-sdd/scripts/ops/lib/accounts.mjs';
 
 const put = (file, content = 'x') => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, content); };
 const NOW = new Date('2026-12-05T12:00:00.000Z');
@@ -441,7 +441,7 @@ test('account list without --model shows model family scope for spent marks inst
 });
 
 test('the new account files carry no machine paths', () => {
-  for (const rel of ['../skills/baco-sdd/scripts/lib/accounts.mjs', '../skills/baco-sdd/scripts/commands/account.mjs']) {
+  for (const rel of ['../skills/baco-sdd/scripts/ops/lib/accounts.mjs', '../skills/baco-sdd/scripts/ops/commands/account.mjs']) {
     const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(text, /\/home\/|\/srv\/|\/Users\/|\/tmp\//, rel);
   }

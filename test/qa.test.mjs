@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { readQa, appendEvidence } from '../skills/baco-sdd/scripts/lib/qa.mjs';
+import { readQa, appendEvidence } from '../skills/baco-sdd/scripts/core/lib/qa.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 const FIX_PATH = new URL('./fixtures/cenarios-qa-spec-exemplo.md', import.meta.url);
@@ -149,7 +149,7 @@ test('M4: appendEvidence appends to the LAST evidence table, so the new row is t
 });
 
 test('M3: qa-evidence default date is the LOCAL date, not UTC', async () => {
-  const { localDate } = await import('../skills/baco-sdd/scripts/commands/qa-evidence.mjs');
+  const { localDate } = await import('../skills/baco-sdd/scripts/core/commands/qa-evidence.mjs');
   const prev = process.env.TZ;
   process.env.TZ = 'America/Sao_Paulo';
   try {

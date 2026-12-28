@@ -12,9 +12,9 @@ import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, githubProject } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { shellWrites } from '../skills/baco-sdd/scripts/lib/shellwrites.mjs';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
+import { loadConfig, githubProject } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { shellWrites } from '../skills/baco-sdd/scripts/ops/lib/shellwrites.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
 import { readHookInput, quietAnswer } from './host.mjs';
 
 const PROGRESS_RE = /(?:^|[/\\])entregas[/\\](ENT-\d{3})-[^/\\]+[/\\]progresso\.md$/;

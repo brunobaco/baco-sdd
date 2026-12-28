@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { messages } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { messages } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { SKILL_ROOT, listFiles } from './helpers/content.mjs';
 
 const DASH = /[—–]/;

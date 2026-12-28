@@ -30,11 +30,11 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { parseRetomada } from '../skills/baco-sdd/scripts/commands/check-stalled.mjs';
-import { activeCalls, localFinish } from '../skills/baco-sdd/scripts/lib/activity.mjs';
-import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
-import { isMainModule } from '../skills/baco-sdd/scripts/lib/entrypoint.mjs';
-import { inRatoeira } from '../skills/baco-sdd/scripts/lib/ratoeira.mjs';
+import { parseRetomada } from '../skills/baco-sdd/scripts/ops/commands/check-stalled.mjs';
+import { activeCalls, localFinish } from '../skills/baco-sdd/scripts/core/lib/activity.mjs';
+import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
+import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
+import { inRatoeira } from '../skills/baco-sdd/scripts/ops/lib/ratoeira.mjs';
 import { readHookInput, preToolAnswer, stopAnswer } from './host.mjs';
 
 export const STOP_BLOCK_LIMIT = 3;

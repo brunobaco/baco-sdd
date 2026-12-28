@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { diffSpecs } from '../skills/baco-sdd/scripts/commands/spec-diff.mjs';
+import { diffSpecs } from '../skills/baco-sdd/scripts/core/commands/spec-diff.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const capture = () => {

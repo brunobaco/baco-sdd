@@ -4,8 +4,8 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { formatLocal, deliveryOfBranch, describeEvent, readEvents, recordEvent, eventLogRel } from '../skills/baco-sdd/scripts/lib/events.mjs';
-import { retomadaReminderDue } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
+import { formatLocal, deliveryOfBranch, describeEvent, readEvents, recordEvent, eventLogRel } from '../skills/baco-sdd/scripts/core/lib/events.mjs';
+import { retomadaReminderDue } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // The conductor's cost is responses times context. These tests cover what lets it write less by
@@ -217,7 +217,7 @@ test('rules: one response with many calls, per host; where the delivery is from 
 
 test('progress: listed as a command, with summaries in pt-BR and en', async () => {
   const { COMMANDS } = await import('../skills/baco-sdd/scripts/baco.mjs');
-  const { messages } = await import('../skills/baco-sdd/scripts/lib/messages.mjs');
+  const { messages } = await import('../skills/baco-sdd/scripts/core/lib/messages.mjs');
   assert.ok(COMMANDS.includes('progress'));
   for (const lang of ['pt-BR', 'en']) {
     for (const k of ['cmd.progress.summary', 'progress.head', 'progress.now', 'progress.tasks', 'event.logged', 'event.run-tests', 'event.cost']) assert.ok(messages[lang][k], `${lang}: ${k}`);

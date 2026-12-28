@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { resetGitBinary, gitBinaries } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { messages, t } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { resetGitBinary, gitBinaries } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
+import { messages, t } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // plan-freshness and guard-tests when the version control tool does not answer, or the folder is

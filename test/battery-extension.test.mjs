@@ -9,9 +9,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRepo as makeRepoRaw, commit } from './helpers/tmprepo.mjs';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
-import { loadConfig, testLayers, layerCommand, affectedCommand, DEFAULTS } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { fullPathMatches, extensionChain } from '../skills/baco-sdd/scripts/lib/battery.mjs';
-import { mergeReportCases, parseJUnit } from '../skills/baco-sdd/scripts/lib/junit.mjs';
+import { loadConfig, testLayers, layerCommand, affectedCommand, DEFAULTS } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { fullPathMatches, extensionChain } from '../skills/baco-sdd/scripts/core/lib/battery.mjs';
+import { mergeReportCases, parseJUnit } from '../skills/baco-sdd/scripts/core/lib/junit.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 
 const BACO = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { git } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { git } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { fakeGh } from './helpers/fake-gh.mjs';

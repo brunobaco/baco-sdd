@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { scanTestDiff, globToRegExp } from '../skills/baco-sdd/scripts/commands/guard-tests.mjs';
+import { scanTestDiff, globToRegExp } from '../skills/baco-sdd/scripts/core/commands/guard-tests.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,8 +44,9 @@ test('scanTestDiff reports line numbers and ignores non-test files', () => {
   ].join('\n');
   const f = scanTestDiff(patch, (p) => p.endsWith('.test.js'), new Set(['CA-002']));
   assert.deepEqual(f, [
-    { code: 'TAGGED_TEST_CHANGED', path: 't.test.js', id: 'CA-001', line: 11 },
+    { code: 'UNTAGGED_ASSERTION_REMOVED', path: 't.test.js', id: null, line: 2 },
     { code: 'SKIP_ADDED', path: 't.test.js', line: 11 },
+    { code: 'TAGGED_TEST_WEAKENED', path: 't.test.js', id: 'CA-001', line: 11 },
   ]);
 });
 
@@ -54,7 +55,7 @@ test('editing an assertion inside a [CA-001] test exits 2; --allow CA-001 exits 
   commit(dir, { 'src/a.test.js': TEST_V2 }, 'weaken');
   const r = await guard(dir, '--base', 'HEAD~1');
   assert.equal(r.code, 2);
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id, f.path, f.line]), [['TAGGED_TEST_CHANGED', 'CA-001', 'src/a.test.js', 2]]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id, f.path, f.line]), [['TAGGED_TEST_WEAKENED', 'CA-001', 'src/a.test.js', 2]]);
   const ok = await guard(dir, '--base', 'HEAD~1', '--allow', 'CA-001');
   assert.equal(ok.code, 0);
   assert.deepEqual(ok.data.findings, []);
@@ -106,7 +107,7 @@ test('a changed line inside a tagged test is still flagged after an inner block 
   commit(dir, { 'tests/e2e/x.spec.mjs': before.replace("toBeVisible();\n});", "toBeAttached();\n});") }, 'weaken');
   const r = await guard(dir, '--base', 'HEAD~1');
   assert.equal(r.code, 2);
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_CHANGED', 'CT-001']]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_WEAKENED', 'CT-001']]);
 });
 
 // PR review of round D fixes: the end of a test is where its call's parentheses balance, read with
@@ -135,7 +136,7 @@ test('a weakened assertion after a column-zero brace in a template, an options o
     commit(dir, { 'tests/e2e/x.spec.mjs': before.replace('toBeVisible()', 'toBeAttached()') }, 'weaken');
     const r = await guard(dir, '--base', 'HEAD~1');
     assert.equal(r.code, 2, name);
-    assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_CHANGED', 'CT-001']], name);
+    assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_WEAKENED', 'CT-001']], name);
   }
 });
 
@@ -223,7 +224,7 @@ test('renamed test file is scanned as modified', async () => {
   commit(dir, { 'a.test.js': null, 'b.test.js': pad + TEST_V2.replace('adds', 'sums') }, 'rename+weaken');
   const r = await guard(dir, '--base', 'HEAD~1');
   assert.equal(r.code, 2);
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.path, f.id]), [['TAGGED_TEST_CHANGED', 'b.test.js', 'CA-001']]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.path, f.id]), [['TAGGED_TEST_WEAKENED', 'b.test.js', 'CA-001']]);
 });
 
 const SPEC = (text) => `# Spec\n\n## Critérios de aceite\n\n- **CA-001:** ${text}\n- **CA-002:** outro\n`;
@@ -281,7 +282,7 @@ test('--allow-from-spec is repeatable: the allowed IDs are the union of every sp
   assert.deepEqual(both.data.findings, []);
   const bad = await guard(dir, '--base', 'HEAD~1', '--allow-from-spec', 'docs/specs/spec-a.md@HEAD~1', '--allow-from-spec', 'docs/specs/spec-b.md');
   assert.equal(bad.code, 64);
-  const { usage } = await import('../skills/baco-sdd/scripts/commands/guard-tests.mjs');
+  const { usage } = await import('../skills/baco-sdd/scripts/core/commands/guard-tests.mjs');
   assert.match(usage, /\[--allow-from-spec <spec\.md>@<ref>\]\.\.\./);
 });
 
@@ -346,7 +347,7 @@ test('I10: narrowing tests.patterns in the same change does not hide a weakened 
   const r = await guard(dir, '--base', 'HEAD~1');
   assert.equal(r.code, 2);
   assert.deepEqual(r.data.findings.map((f) => [f.code, f.id ?? null]), [
-    ['CONFIG_TESTS_CHANGED', null], ['TAGGED_TEST_CHANGED', 'CA-001'], ['TAGGED_TEST_CHANGED', 'CA-002'],
+    ['CONFIG_TESTS_CHANGED', null], ['TAGGED_TEST_WEAKENED', 'CA-001'], ['TAGGED_TEST_WEAKENED', 'CA-002'],
   ]);
 });
 
@@ -406,7 +407,7 @@ test('R24: globToRegExp supports {a,b} brace alternation', () => {
 });
 
 test('R24: default patterns do not match a disabled copy', async () => {
-  const { DEFAULTS } = await import('../skills/baco-sdd/scripts/lib/config.mjs');
+  const { DEFAULTS } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   const res = DEFAULTS.tests.patterns.map(globToRegExp);
   const isTest = (p) => res.some((r) => r.test(p));
   for (const p of ['a.test.js', 'src/b.spec.tsx', 'e2e/x.ts', 'app/e2e/deep/y.mjs', '.maestro/f.yaml']) assert.ok(isTest(p), p);
@@ -480,13 +481,13 @@ test('a test added by an earlier task of the delivery is protected in a later ta
   const { dir, base } = await deliveryWithTwoTasks(noId);
   const r = await guard(dir, '--base', base);
   assert.equal(r.code, 2);
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id, f.path]), [['TAGGED_TEST_CHANGED', 'CA-001', 'src/a.test.js']]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id, f.path]), [['TAGGED_TEST_WEAKENED', 'CA-001', 'src/a.test.js']]);
   assert.equal(r.data.taskBase, sh(dir, 'merge-base', 'HEAD', 'baco/ENT-001'));
   const css = FULL.replace("assert.equal(screen.text(), 'Olá, Ana');", "assert.ok(screen.hasClass('saudacao'));");
   const other = await deliveryWithTwoTasks(css);
   const r2 = await guard(other.dir, '--base', other.base);
   assert.equal(r2.code, 2);
-  assert.deepEqual(r2.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_CHANGED', 'CA-001']]);
+  assert.deepEqual(r2.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_WEAKENED', 'CA-001']]);
   assert.equal((await guard(dir, '--base', base, '--allow', 'CA-001')).code, 0);
 });
 
@@ -499,7 +500,7 @@ test('--task-base names the delivery branch explicitly; without it and off a tas
   const r = await guard(dir, '--base', base, '--task-base', 'baco/ENT-001');
   assert.equal(r.code, 2);
   assert.equal(r.data.taskBase, sh(dir, 'merge-base', 'HEAD', 'baco/ENT-001'));
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_CHANGED', 'CA-001']]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id]), [['TAGGED_TEST_WEAKENED', 'CA-001']]);
   assert.equal((await guard(dir, '--base', base, '--task-base', 'nope')).code, 65);
 });
 
@@ -511,7 +512,7 @@ test('a finding seen from both the Base and the task start is reported once', as
   sh(dir, 'checkout', '-q', '-b', 'baco/ENT-002-T-002');
   commit(dir, { 'src/a.test.js': FULL.replace('[CA-001] ', '') + "it.skip('x', () => {});\n" }, 'weaken + skip');
   const r = await guard(dir, '--base', base);
-  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id ?? null]), [['TAGGED_TEST_CHANGED', 'CA-001'], ['SKIP_ADDED', null]]);
+  assert.deepEqual(r.data.findings.map((f) => [f.code, f.id ?? null]), [['SKIP_ADDED', null], ['TAGGED_TEST_WEAKENED', 'CA-001']]);
 });
 
 test('R25: an allowed extension-changing rename still reports an added skip', async () => {

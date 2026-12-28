@@ -12,9 +12,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { readHookInput, contextAnswer, quietAnswer } from './host.mjs';
-import { loadConfig } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { harnessFileProblems } from '../skills/baco-sdd/scripts/lib/harnessfiles.mjs';
-import { hookStateDir, sessionStateFile, readPluginVersion } from '../skills/baco-sdd/scripts/lib/hookrules.mjs';
+import { loadConfig } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { harnessFileProblems } from '../skills/baco-sdd/scripts/ops/lib/harnessfiles.mjs';
+import { hookStateDir, sessionStateFile, readPluginVersion } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 
 const NOTE = 'This project is managed with BACO-SDD (.baco/config.yaml present). Requests about its specs, '
   + 'acceptance criteria (CA-*), plans, deliveries (ENT-*), tasks (T-*), tests tied to criteria, gates or the '

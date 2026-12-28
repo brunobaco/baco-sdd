@@ -4,9 +4,9 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { readPlanApproval, renderPlanApproval, parsePlanApproval, criteriaHash } from '../skills/baco-sdd/scripts/lib/plan-approval.mjs';
-import { resetGitBinary, gitBinaries } from '../skills/baco-sdd/scripts/lib/git.mjs';
-import { messages, t as tr } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { readPlanApproval, renderPlanApproval, parsePlanApproval, criteriaHash } from '../skills/baco-sdd/scripts/core/lib/plan-approval.mjs';
+import { resetGitBinary, gitBinaries } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
+import { messages, t as tr } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { capture, git, setupDelivery, acceptance, mergeCheck, DELIVERY, SPEC, QA, PLAN, NEW_PROGRESS } from './helpers/plan-delivery.mjs';
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { planCleanup, removeSandboxEmptyStubs, SANDBOX_EMPTY_STUBS } from '../skills/baco-sdd/scripts/commands/cleanup-branches.mjs';
+import { planCleanup, removeSandboxEmptyStubs, SANDBOX_EMPTY_STUBS } from '../skills/baco-sdd/scripts/ops/commands/cleanup-branches.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 const g = (dir, ...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
@@ -276,8 +276,8 @@ test('--remote deletes the remote branch on a local bare origin; failures go to 
   assert.ok(!branchesOf(dir).includes('baco/ENT-001-T02'));
 });
 
-import { evaluateCleanup, applyCleanup } from '../skills/baco-sdd/scripts/commands/cleanup-branches.mjs';
-import { localBranches, worktrees, isAncestor, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { evaluateCleanup, applyCleanup } from '../skills/baco-sdd/scripts/ops/commands/cleanup-branches.mjs';
+import { localBranches, worktrees, isAncestor, revParse } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 
 const planFor = (dir) => evaluateCleanup({
   branches: localBranches(dir), worktrees: worktrees(dir), current: g(dir, 'rev-parse', '--abbrev-ref', 'HEAD'),

@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
-import { loadConfig } from '../skills/baco-sdd/scripts/lib/config.mjs';
-import { harnessFileChecks, harnessFileProblems } from '../skills/baco-sdd/scripts/lib/harnessfiles.mjs';
+import { loadConfig } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
+import { harnessFileChecks, harnessFileProblems } from '../skills/baco-sdd/scripts/ops/lib/harnessfiles.mjs';
 
 // Session-start check of the files each harness needs in the project: Codex's command rules and
 // Antigravity's read rules must exist and equal the skill's templates.

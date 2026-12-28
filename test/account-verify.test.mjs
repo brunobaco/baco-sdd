@@ -7,11 +7,11 @@ import { makeRepo } from './helpers/tmprepo.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 import {
   pickAccount, markSpent, recordAccountState, readAccountState, verifiedFor, countersOf, STATE_FILE, ACCOUNTS_LEDGER, VERIFIED_MS,
-} from '../skills/baco-sdd/scripts/lib/accounts.mjs';
+} from '../skills/baco-sdd/scripts/ops/lib/accounts.mjs';
 import {
   parseAntigravityUsage, parseCodexRateLimits, codexRateLimitsOf, checkAccounts,
-} from '../skills/baco-sdd/scripts/lib/quotacheck.mjs';
-import { compareEffort, planCell, plannedFor, modelEffort } from '../skills/baco-sdd/scripts/lib/plannedeffort.mjs';
+} from '../skills/baco-sdd/scripts/ops/lib/quotacheck.mjs';
+import { compareEffort, planCell, plannedFor, modelEffort } from '../skills/baco-sdd/scripts/ops/lib/plannedeffort.mjs';
 
 // Verified accounts (quota read without spending it, or proved by a call that worked) and the effort
 // a call runs with against the one the plan approved. No real AI tool is ever called here.

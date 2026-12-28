@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { RULES, promptProblems, withRules } from '../skills/baco-sdd/scripts/lib/harnessprompt.mjs';
-import { messages } from '../skills/baco-sdd/scripts/lib/messages.mjs';
+import { RULES, promptProblems, withRules } from '../skills/baco-sdd/scripts/ops/lib/harnessprompt.mjs';
+import { messages } from '../skills/baco-sdd/scripts/core/lib/messages.mjs';
 import { SKILL_ROOT } from './helpers/content.mjs';
 
 // What BACO tells another AI tool about its terminal before the conductor's prompt, and what

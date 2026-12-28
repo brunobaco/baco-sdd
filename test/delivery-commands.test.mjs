@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { git, revParse } from '../skills/baco-sdd/scripts/lib/git.mjs';
+import { git, revParse } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 import { trackTempDir } from './helpers/tmpdir.mjs';
 

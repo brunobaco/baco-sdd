@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { applyBoardChanges } from '../skills/baco-sdd/scripts/commands/board.mjs';
+import { applyBoardChanges } from '../skills/baco-sdd/scripts/extensions/board/commands/board.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { extractDeliveryFromPath, maybeSyncBoard, runBoardSyncWorker, LOCK_TTL_MS, ROUND_TIMEOUT_MS } from '../hooks/board-sync.mjs';
 

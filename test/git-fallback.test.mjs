@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import * as g from '../skills/baco-sdd/scripts/lib/git.mjs';
+import * as g from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { makeRepo as makeRepoRaw } from './helpers/tmprepo.mjs';
 
 // macOS: /usr/bin/git is an xcrun shim that exits 72 inside a sandbox. The tests use fake

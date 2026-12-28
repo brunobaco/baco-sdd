@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
 import {
   readText, fold, headings, tables, findDefinitions, findAllDefinitions,
-} from '../skills/baco-sdd/scripts/lib/markdown.mjs';
+} from '../skills/baco-sdd/scripts/core/lib/markdown.mjs';
 
 const EXEMPLO = new URL('./fixtures/spec-exemplo.md', import.meta.url).pathname;
 const TEMPLATE = new URL('./fixtures/spec-template.md', import.meta.url).pathname;

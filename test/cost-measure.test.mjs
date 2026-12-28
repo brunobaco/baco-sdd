@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { appendCost, writeMeasured, summarizeMeasured, costGroupOf } from '../skills/baco-sdd/scripts/commands/cost.mjs';
-import { encodeProjectDir, measureUsage, insideRoot } from '../skills/baco-sdd/scripts/lib/usage.mjs';
-import { parseTime } from '../skills/baco-sdd/scripts/commands/cost.mjs';
+import { appendCost, writeMeasured, summarizeMeasured, costGroupOf } from '../skills/baco-sdd/scripts/extensions/cost/commands/cost.mjs';
+import { encodeProjectDir, measureUsage, insideRoot } from '../skills/baco-sdd/scripts/extensions/cost/lib/usage.mjs';
+import { parseTime } from '../skills/baco-sdd/scripts/extensions/cost/commands/cost.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // Every transcript below is fictitious and hand-made: the shape of the lines follows the session

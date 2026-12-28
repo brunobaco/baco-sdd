@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { boardItems, taskIssue, taskIssues } from '../skills/baco-sdd/scripts/commands/board.mjs';
+import { boardItems, taskIssue, taskIssues } from '../skills/baco-sdd/scripts/extensions/board/commands/board.mjs';
 import { makeRepo, commit } from './helpers/tmprepo.mjs';
 
 // 1.2.0: the GitHub Project board mirrors the delivery's files, one way. The engine reads the task
@@ -141,7 +141,7 @@ test('board: fix round is back in progress, a human check waits in review, a blo
 });
 
 test('board: the Revisões column (1.6.0 table) does not count as the step; Etapa alone decides', async () => {
-  const { readProgress } = await import('../skills/baco-sdd/scripts/commands/board.mjs');
+  const { readProgress } = await import('../skills/baco-sdd/scripts/extensions/board/commands/board.mjs');
   const md = `## Retomada\n\n- **Situação:** rodando\n\n### Tarefas em andamento\n\n| Tarefa | Ramo | Pasta de trabalho | Relatório | Último commit | Etapa | Revisões |\n|---|---|---|---|---|---|---|\n| \`T-001\` | b | p | r | c | correção | revisão 2 de 3 |\n| \`T-002\` | b | p | r | c | revisão | revisão 1 de 3 |\n`;
   const { andamento } = readProgress(md);
   assert.equal(andamento.get('T-001'), 'correcao');

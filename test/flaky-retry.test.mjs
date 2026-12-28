@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRepo as makeRepoRaw, commit } from './helpers/tmprepo.mjs';
-import { classifyFailures } from '../skills/baco-sdd/scripts/lib/battery.mjs';
-import { mergeTraces, mergeDecision, renderAcceptance } from '../skills/baco-sdd/scripts/commands/acceptance-report.mjs';
-import { loadTrace } from '../skills/baco-sdd/scripts/lib/tracefile.mjs';
+import { classifyFailures } from '../skills/baco-sdd/scripts/core/lib/battery.mjs';
+import { mergeTraces, mergeDecision, renderAcceptance } from '../skills/baco-sdd/scripts/core/commands/acceptance-report.mjs';
+import { loadTrace } from '../skills/baco-sdd/scripts/core/lib/tracefile.mjs';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
 
 const BACO = fileURLToPath(new URL('../skills/baco-sdd/scripts/baco.mjs', import.meta.url));

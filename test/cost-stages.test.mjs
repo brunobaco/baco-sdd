@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { main } from '../skills/baco-sdd/scripts/baco.mjs';
-import { measureUsage } from '../skills/baco-sdd/scripts/lib/usage.mjs';
-import { citedDeliveries, citeText, recordedConversations } from '../skills/baco-sdd/scripts/lib/stages.mjs';
+import { measureUsage } from '../skills/baco-sdd/scripts/extensions/cost/lib/usage.mjs';
+import { citedDeliveries, citeText, recordedConversations } from '../skills/baco-sdd/scripts/extensions/cost/lib/stages.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
 // `cost measure ENT-NNN` keeps the conversations of another stage that ran in the same project

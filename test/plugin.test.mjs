@@ -5,7 +5,7 @@ import { existsSync, readdirSync, realpathSync, writeFileSync, mkdirSync, symlin
 import { spawnSync, execFileSync } from 'node:child_process';
 import { makeRepo } from './helpers/tmprepo.mjs';
 import { makeTempDirSync } from './helpers/tmpdir.mjs';
-import { DEFAULTS } from '../skills/baco-sdd/scripts/lib/config.mjs';
+import { DEFAULTS } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
 import { SKILL_ROOT, SOURCE_NAME_RE, frontmatter, read, bacoMentions } from './helpers/content.mjs';
 import { COMMANDS as ENGINE_COMMANDS } from '../skills/baco-sdd/scripts/baco.mjs';
 
