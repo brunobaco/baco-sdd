@@ -1,5 +1,13 @@
 # Histórico de mudanças
 
+## 2.0.4 (2026-12-29)
+
+Endurecimento de ganchos e chamadas externas compatível com Claude Code, Antigravity e Codex.
+
+- `hooks/autonomy-guard.mjs` (`concludesItself`): desembrulha `args.campos` (string JSON ou objeto) usado pelo Antigravity e reconhece fechamento em lote via `links` nos três hosts (Claude Code, Antigravity e Codex), impedindo que uma conversa condutora anterior acordada no fundo seja liberada no `Stop` após fechar outra conversa.
+- Isolamento de MCPs para revisores no Antigravity (`accounts.mjs`, `harness-run.mjs`): `buildMirrorHome` passa a aceitar `noMcp: true`, montando uma casa espelhada com `config/mcp_config.json` vazio (`{"mcpServers":{}}`) sem alterar os demais arquivos de configuração nem a conta original (cobrindo também a conta padrão). Chamadas leitoras no Antigravity via `baco harness-run` economizam tokens na abertura e ficam protegidas contra travamento por conector MCP sem autorização.
+- Esforço direto no Antigravity e janela por modelo no Claude Code (`harness-run.mjs`, `antigravity-task.mjs`, `plannedeffort.mjs`, `hookrules.mjs`, `hooks/context-size.mjs`): `baco harness-run` e `baco antigravity-task` repassam `--effort` ao Antigravity quando informado (preservando a leitura do sufixo do modelo quando presente), e o gancho `context-size.mjs` passa a ler `modelSettings.<modelo>.autoCompactWindow` com precedência sobre `autoCompactWindow` global no mesmo arquivo de configuração do Claude Code.
+
 ## 2.0.3 (2026-12-29)
 
 Ajustes cirúrgicos após o primeiro ciclo real na Trilha Direta e atualização integral da documentação pública e dos diagramas de fluxo para a v2.0, válidos igualmente para Claude Code, Antigravity e Codex.
