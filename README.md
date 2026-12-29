@@ -4,11 +4,11 @@
 
 # BACO-SDD
 
-BACO-SDD takes a product need from idea to verified delivery, with the specification (spec) as the contract. It conducts the work in phases, stops at human decisions, and proves with tests that what was asked was built.
+BACO-SDD takes a product need from idea to verified delivery, with the specification (spec) as the contract. It runs in 4 fixed stages plus conditional Architecture, scales rigor through 3 risk-proportional tracks (`direta`, `padrao`, `critica`), stops at human decisions, and proves with tests that what was asked was built.
 
-BACO-SDD pairs an Agent Skills package with a zero-dependency Node verification engine. Plugins for Claude Code, Antigravity and Codex add commands, agents and guards. See [Where it works](#where-it-works).
+BACO-SDD pairs an Agent Skills package with a zero-dependency Node 22+ verification engine organized in two layers (`baco-core` and `baco-ops`) plus opt-in extensions (`board` and `cost`). Native plugins for Claude Code, Antigravity, and Codex add 7 commands, 6 consolidated agents, and mechanical hooks. See [Where it works](#where-it-works).
 
-Version 2.0.0 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.0), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
+Version 2.0.3 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.3), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
 
 ## The idea in one sentence
 
@@ -16,194 +16,192 @@ You decide what the product must do and approve every important step; BACO write
 
 ## The flow
 
-![BACO-SDD flow: phases 0 to 9, who approves each phase, and returning to the spec when a rule changes](docs/imagens/fluxo-baco-sdd-en.png)
+![BACO-SDD v2.0 flow: Setup, 4 fixed stages plus conditional Architecture, 3 risk tracks, human gates, and returning to the spec when a rule changes](docs/imagens/fluxo-baco-sdd-en.png)
 
 ## How it works
 
-Work moves in phases. Each phase ends with files saved in the project, so you can stop after any phase and resume another day. You can also enter mid-cycle: with an approved spec in the catalog, BACO starts straight from planning.
+Work moves through 4 fixed stages plus conditional Architecture, preceded by an optional one-time setup. Every stage leaves plain-text artifacts and structured state saved in the project, so you can stop at any point and resume in another session. With an approved spec already in the catalog, BACO starts straight from planning.
 
 | Stage | Command | What happens | Who decides |
 |---|---|---|---|
-| Setup | `/baco:iniciar` | Runs `baco init` (auto-detects branches, tests, docs and installed CLIs, asking at most 6 short questions) or `baco migrate-config` to upgrade v1 `.baco/config.yaml` losslessly to v2 (`schema_version: 2`). | You confirm |
-| 1. Spec | `/baco:spec` | Writes, audits or evolves a capability contract (`RF-`, `RN-`, `INV-`, `CA-`) and QA scenarios (`CT-`). Validated by `baco validate-spec` and cold `spec-reviewer`. Skipped in Track `direta` if already covered. | You approve the spec (always) |
-| Conditional. Architecture | `/baco:arquitetura` | Runs on foundation (`ENT-001`), Track `critica`, materiality triggers or code audit. `architect` proposes ADRs or audits code; `devils-advocate` attacks proposals in a separate cold session. | You approve (audit is report-only) |
-| 2. Plan | `/baco:plano` | Cuts a delivery from approved specs or GitHub issues, selects the risk track (`direta`, `padrao`, `critica`), emits `plano.md` with a structured `yaml baco-plan` block, freezes `aprovacao-plano.md`, initializes `.baco/state/<ENT-NNN>.json` and publishes tasks via `baco publish-tasks --apply`. | You approve the plan |
-| 3. Execute | `/baco:executar` | Runs autonomously from `.baco/state/<ENT-NNN>.json`: builds tasks test-first with `implementer`, enforces additive-safe `guard-tests`, closes tasks with `task-close`, runs cold set review (1 unified pass in `direta`/`padrao`, 2 complementary passes in `critica`), groups fixes in one `fix-wave` and verifies in focused `conferencia`. | Only marked human stops |
-| 4. Deliver & Reconcile | `/baco:entregar` | Milestone 4A: single battery (`run-tests`), `trace` (with safe frozen `inherited_manuals`), `acceptance-report` (preserving verdict over post-verdict QA evidence rows), CI check, `merge-check` and merge. Milestone 4B (post-homologation): `reconcile-close --apply` + delta `reconciler` and `cleanup-branches`. | You approve merge to main (always) |
+| Setup | `/baco:iniciar` | Runs `baco init` (auto-detects branches, tests, `docs/`, and installed CLIs, asking at most 6 short questions) or `baco migrate-config` to upgrade v1 `.baco/config.yaml` losslessly to v2 (`schema_version: 2`). | You confirm |
+| 1. Spec | `/baco:spec` | Writes, audits, or evolves a capability contract (`RF-`, `RN-`, `INV-`, `CA-`) and QA scenarios (`CT-`). Validated by `baco validate-spec` and cold `spec-reviewer`. Skipped on Track `direta` if already covered. | You approve the spec (always) |
+| Conditional. Architecture | `/baco:arquitetura` | Runs on foundation (`ENT-001`), Track `critica`, materiality triggers, or code audit. `architect` proposes ADRs or audits code; `devils-advocate` critiques proposals in a separate cold session. | You approve (audit is report-only) |
+| 2. Plan | `/baco:plano` | Cuts a delivery from approved specs or GitHub issues, selects the risk track (`direta`, `padrao`, `critica`), emits `plano.md` with a structured `yaml baco-plan` block, freezes `aprovacao-plano.md`, initializes `.baco/state/<ENT-NNN>.json`, and publishes tasks via `baco publish-tasks --apply`. | You approve the plan |
+| 3. Execute | `/baco:executar` | Runs autonomously from `.baco/state/<ENT-NNN>.json`: builds tasks test-first with `implementer`, enforces additive-safe `guard-tests`, merges tasks with `task-close` (respecting `review.task_reviewer: off` on Track `direta`), runs cold set review (1 unified pass in `direta`/`padrao`, 2 complementary passes in `critica`), groups fixes in one `fix-wave`, and verifies in focused `conferencia`. | Only marked human stops |
+| 4. Deliver & Reconcile | `/baco:entregar` | Milestone 4A: single battery (`run-tests` or `--affected` preserving base coverage), `trace` (with frozen `inherited_manuals`), `acceptance-report` (preserving verdict over `## Evidências` rows), CI check, `merge-check`, and merge. Auto-advances straight to Milestone 4B (`reconcile-close --apply`, conditional delta `reconciler`, `cleanup-branches`) when no new human manual homologation check is needed. | You approve merge to `main` (always) |
 
 Support command:
 
 | Command | Purpose |
 |---|---|
-| `/baco:status` | Read-only project overview from catalog, `baco state show --resume` (or `baco progress`), `baco queue-status` and recommended next step. |
+| `/baco:status` | Read-only project overview from catalog, `baco state show --resume` (compact <= 1.5 KB state from `.baco/state/<ENT-NNN>.json`), `baco queue-status`, and recommended next step. |
 
 You do not need to memorize commands: describing what you want in plain text also works, and is the only way outside the plugin.
 
+## Architecture (two layers + opt-in extensions)
+
+BACO v2 separates the portable verification method from environment orchestration and optional integrations, enforced by static boundary tests:
+
+- **`baco-core` (`scripts/core/`):** portable SDD verification engine (`init`, `migrate-config`, `validate-spec`, `spec-diff`, `catalog`, `approve-plan`, `plan-freshness`, `publish-tasks`, `check-branch`, `guard-tests`, `run-tests`, `trace`, `qa-evidence`, `task-close`, `fix-wave`, `review-round`, `import-verdict`, `acceptance-report`, `merge-check`, `state`, `reconcile-close`). Never depends on `ops/` or `extensions/`.
+- **`baco-ops` (`scripts/ops/`):** multi-tool execution, account rotation, worktrees, CI waiting, stall watch, and guard verification across Claude Code, Antigravity, and Codex (`harness-run`, `harness-answer`, `account`, `antigravity-task`, `review-task`, `ci-wait`, `check-stalled`, `cleanup-branches`, `worktree-remove`, `verify-guards`, `queue-status`).
+- **Opt-in extensions (`scripts/extensions/`):**
+  - `extensions.board` (`baco board` + `board-sync` hook): mirrors delivery state from `.baco/state/<ENT-NNN>.json` onto a GitHub Project board.
+  - `extensions.cost` (`baco cost`): measures real token usage from local transcripts and records cost per delivery.
+  - When disabled in `.baco/config.yaml`, core commands and hooks run cleanly with zero side effects.
+
+## Risk-proportional tracks
+
+The plan selects a track in its `yaml baco-plan` block, and the engine validates it mechanically via `resolveTrackPolicy`. If any higher-track trigger fires, the engine promotes the track automatically; lowering requires an explicit human-approved `track_override_reason`.
+
+| Dimension | Track `direta` | Track `padrao` | Track `critica` |
+|---|---|---|---|
+| **When it applies** | Localized bug fix, copy/UI tweak, or small issue (<= 4 tasks), no spec change, no `review.focus.always` product hit, no `tests.full_paths`. | New feature or non-critical spec evolution (> 4 tasks, multi-spec, or spec change outside critical areas). | Foundation (`ENT-001`), any `arriscada` task, ADR, product code touching `review.focus.always`, `tests.full_paths`, or `product.uses_ai`. |
+| **Specification** | Optional if existing spec already covers the behavior. | Required (`spec-reviewer` + immutable `spec_approval`). | Required (`spec-reviewer` + immutable `spec_approval`). |
+| **Architecture** | Skipped. | Only on materiality triggers. | Required on foundation or structural change (`architect` + cold `devils-advocate`). |
+| **Task review (`task_reviewer`)** | `off` by default when <= 3 tasks (honored by `baco task-close`). | `on` by default. | `on` mandatory. |
+| **Acceptance proof check** | Skipped (covered by cold set review). | Delta check on new/changed criteria. | Full check (distinguishing simulated vs real proof). |
+| **Cold set review** | 1 unified pass (different model family). | 1 unified pass (different model family). | 2 complementary independent passes (2 reviewer families, or Pass A security/ADRs/IA + Pass B contracts/flows/proofs). |
+| **Test battery** | `--affected` (full if `full_paths` touched). | `--affected` (full if `full_paths` touched). | Full battery mandatory on foundation or `full_paths`. |
+| **Reconciliation (4B)** | Only if spec/ADR changed or homologation diverged. | `reconcile-close`; `reconciler` only on delta/divergence. | `reconcile-close` + mandatory delta `reconciler`. |
+
 ## What is mandatory and what is optional
 
-Three gates never turn off, whatever the configuration says. The engine ignores any setting that tries to disable them and warns you.
+Three immutable gates never turn off in any track or configuration. The engine ignores any setting that tries to disable them and warns you.
 
-1. Spec approval.
-2. Irreversible actions (deleting data, deploying to production, destructive migrations).
-3. Merging into the main branch.
+1. `spec_approval`: no spec or contract change becomes approved without explicit human approval.
+2. `irreversible_action`: production deploy, destructive migration, secret rotation, force-push, or deleting unmerged work.
+3. `merge_main`: merging into the main branch always requires clean `acceptance-report`, clean `merge-check`, and explicit human confirmation.
 
-Configurable gates (on by default, adjustable in `/baco:configurar`): project start, architecture, plan, task batch, and before opening a PR. You can also turn on a stop after every task.
+Configurable gates (adjustable in `.baco/config.yaml` via `/baco:iniciar`): `architecture` (default `on`), `plan` (default `on`), `each_task` (default `off`), and `before_pr` (default `on`, bypassed on integration merge when `delivery.integration_merge: auto` and `merge-check` is clean).
 
-Also mandatory: tests tied to acceptance criteria, independent review of every task and of the whole delivery (never by who wrote the code), and the acceptance report.
+Also mandatory in every delivery: tests tied to acceptance criteria, independent cold review by a different session/family than the author, and the acceptance report.
 
 Optional:
 
-1. Phase 0 (without it, defaults apply).
-2. External PR review (done by default by another AI; can be a person or both; only you can waive it, with a reason, and the acceptance report records the waiver).
-3. Six-lens pre-spec review, offered when the idea touches money, personal data, hard-to-undo changes, or multiple areas.
-4. Business stakeholder test script.
-5. Reconciliation (phase 9), when you want the catalog updated.
+1. One-time setup `/baco:iniciar` (without `.baco/config.yaml`, built-in v2 defaults apply).
+2. Opt-in extensions `extensions.board` (GitHub Project sync) and `extensions.cost` (token usage tracking).
+3. Conditional Architecture (`/baco:arquitetura`) when no materiality or `critica` trigger applies.
+4. External review waiver (only a human can waive it, with a recorded reason visible in `aceite.md`).
 
 ## What it does on its own
 
-Once the plan is approved, `/baco:executar` runs without stopping until the delivery is ready for you to test (reviewed, fixed, and with the acceptance report), unless the PR review waits for a person. Along the way it:
+Once the plan is approved and frozen in `aprovacao-plano.md`, `/baco:executar` runs autonomously from `.baco/state/<ENT-NNN>.json` until delivery:
 
-1. builds and tests each task, with review by another agent, fixes only for findings that break what the task promises, and a review cap per task class (defaults 2, 3, and 4, adjustable per delivery plan);
-2. runs independent tasks in parallel;
-3. checks that the app starts the way a user runs it before merging any screen or server task;
-4. decides doubts by its recommendation without stopping mid-run and puts them in one list at the end ("decidido pelo agente, conferir no fim") for you to review before merging; only irreversible actions and merging to main stay out;
-5. records environment blocks as pending items and moves on with the rest;
-6. if a tool runs out of quota, hands the role to the reserve approved in the plan; without a reserve, saves its state and resumes from there when you say to continue;
-7. switches to a fresh conversation when context grows large, without losing state (see [Guards](#guards)), and warns when a newer BACO version was installed mid-run so you can start a new conversation;
-8. opens the delivery PR as a draft (without GitHub, uses the local diff), sends it for review, imports the reviewer's verdict, and fixes findings on the same PR until approved or until the round cap is reached.
+1. builds and tests each task test-first in isolated worktrees, running fast checks in `baco task-close` without clobbering full-battery JUnit coverage (and skipping individual task reviews when the approved plan sets `review.task_reviewer: off`);
+2. runs independent tasks in parallel lanes;
+3. checks that the app starts cleanly before merging screen or server tasks when `app.smoke` is configured;
+4. runs cold set review (1 unified pass in `direta`/`padrao`, 2 complementary passes in `critica`), groups all required findings into one `baco fix-wave`, and verifies fixes in a scoped `conferencia`;
+5. decides reversible technical doubts by its recommendation without stopping mid-run, listing them together at the end for review;
+6. rotates accounts or switches to approved reserve tools when quota runs out, or saves state cleanly in `.baco/state/<ENT-NNN>.json` to resume later;
+7. hands off to a fresh conversation when context grows large, keeping state in `.baco/state/<ENT-NNN>.json` (rendered deterministically to `progresso.md`);
+8. after integration merge (Milestone 4A), automatically closes out Milestone 4B (`reconcile-close`, conditional `reconciler`, `cleanup-branches`) whenever there is no new pending human manual test (outside `inherited_manuals` and `qa.specialist`) and no user-visible UI/flow change needing human homologation.
 
-Manual scenarios that only a specialist QA runs (`qa.specialist`, such as a screen reader) are never asked to you and never block a merge: they become a separate pending item for the specialist.
+At every pause that genuinely requires human input, the conductor states (1) current state, (2) exact next step remaining, and (3) the recommended action ready to execute upon confirmation.
 
-What it never does on its own: approve a spec, take an irreversible action, merge into the main branch, waive external review, write or edit a reviewer's verdict, edit a spec during implementation, or loosen or delete a test to make it pass. A task marked for your check is built and waits for your ok before merging, while other tasks keep going. At the end, you get a single summary with everything waiting for you.
+Manual scenarios marked as specialist (`qa.specialist`, such as a screen reader) are never asked to you and never block a merge: they appear in their own section of `aceite.md`.
+
+What it never does on its own: approve a spec, take an irreversible action, merge into `main`, waive external review, edit a reviewer's verdict, alter a spec during implementation, or weaken/delete a test to make it pass.
 
 ## Guards
 
-BACO assumes an AI agent makes mistakes, rushes, and sometimes convinces itself it is done. Important rules therefore never rely on prose alone: anything mechanically verifiable lives in the engine (identical across every tool), and anything that must block an agent action on the spot lives in plugin hooks (Claude Code and Antigravity with the generated plugin).
+BACO assumes an AI agent makes mistakes, rushes, and sometimes convinces itself it is done. Important rules therefore live in the engine (identical across every tool) and in plugin hooks (Claude Code, Antigravity, and Codex).
 
-The "Enforced by" column states where each guard comes from: **engine** (works in any tool), **plugin** (Claude Code or Antigravity with the plugin installed), **tool** (the AI tool's own sandbox or rules, configured by BACO), or **method** (skill instructions followed by the agent, without a mechanical block).
+The "Enforced by" column states where each guard comes from: **engine** (works in any tool), **plugin** (Claude Code, Antigravity, or Codex with hooks enabled), **tool** (the AI tool's own sandbox or rules configured by BACO), or **method** (skill instructions without a mechanical block).
 
 | Guard | What it does | Enforced by |
 |---|---|---|
-| Mandatory gates | Spec approval, irreversible actions, and merging to main stay on; config cannot disable them. | engine |
-| Criterion-to-test traceability | Every acceptance criterion has test scenarios, and every test carries the criterion tag in its title. The engine builds the criterion, scenario, test, and result chain, flagging uncovered criteria, failing tests, and orphan tests. | engine |
-| Guard against weakened tests | Compares task tests against both the task's start point and the delivery base. Skipped tests (`.skip`, `.only`, `xit`), modified or deleted tagged tests, test files renamed outside the pattern, and changes to test commands in config trigger a human stop. `guard-tests` supports multiple source specs. The end of each test is measured by two independent readers, taking the farther one so a parse error only widens protection. | engine |
-| Test layer check | When a scenario requires browser proof, a unit-only test does not prove the criterion: trace flags the mismatch. | engine |
-| Proof bound to code version | The acceptance report rejects test traces or review verdicts made on an older commit when code changed afterwards. Changes only inside delivery records do not count. | engine |
-| Stale plan check | If a spec gained a new version after planning, the engine flags it before implementation starts. | engine |
-| Approved plan cut portrait | `baco approve-plan` records the approved specs, criteria universe, criteria text hashes, and out-of-scope items in `aprovacao-plano.md`. Deleting or editing it directly is blocked, and acceptance and `merge-check` check git history so any unapproved scope or criterion change stops for a person. | engine (`approve-plan`) and plugin (edit block) |
-| Never reuse IDs | Spec validation checks for missing Given/When/Then, duplicate IDs, redefined retired IDs, stale next-free-numbers lines, and items written in formats the engine cannot parse. | engine |
+| Three immutable gates | `spec_approval`, `irreversible_action`, and `merge_main` stay on; config cannot disable them. | engine |
+| Structured plan contract (`yaml baco-plan`) | `plano.md` carries a validated `yaml baco-plan` block that drives track promotion (`resolveTrackPolicy`), `publish-tasks`, `task-close`, and `approve-plan` without fragile prose parsing. | engine |
+| Criterion-to-test traceability | Every acceptance criterion maps to QA scenarios and tagged tests. `baco trace` builds the full chain and flags uncovered criteria, failures, layer mismatches, and orphan tests. | engine |
+| Additive-safe test guard (`guard-tests`) | Distinguishes safe additive strengthening (`TAGGED_TEST_EXTENDED`, exit 0) and pure comment edits from weakening (`TAGGED_TEST_WEAKENED`, exit 2: deleted lines, skips, control-flow bypasses, assertion shadowing, unbalanced blocks). Also blocks removing assertions in untagged test files (`UNTAGGED_ASSERTION_REMOVED`, exit 2) unless authorized in `guard_allow`. | engine |
+| Post-verdict QA evidence exemption | Appending valid execution rows inside `## Evidências` of `<docs_root>/qa/*.md` keeps the code verdict valid (`verdictHolds`), while any edit outside `## Evidências` or to existing rows invalidates it. `trace` freshness stays strict. | engine |
+| Safe inheritance of manual QA evidence | `inherited_manuals` declared in `plano.md` and frozen in `aprovacao-plano.md` lets `trace` inherit prior approved manual tests only when all 7 fail-closed checks pass (human plan gate `on`, non-empty `sensitive_paths`, zero diff touching them since `from_commit`, unchanged scenario definition, no later rejection). | engine |
+| Preserved full-battery JUnit archive | `run-tests --all` writes a stamp (`.baco/logs/bateria-completa.json`) and archives sha256-verified XMLs in `.baco/logs/bateria-junit/`. `task-close` isolates fast test JUnit output, and `run-tests --affected` lazily archives and restores base reports so `baco trace` keeps full coverage while still failing closed on stale code or failures. | engine |
+| Test layer check | When a scenario requires browser proof (`navegador`), a rule-only test does not prove the criterion: `trace` flags `layer_mismatch`. | engine |
+| Proof bound to code version | `acceptance-report` and `merge-check` reject test traces or review verdicts made on an older commit when code changed afterwards. | engine |
+| Stale plan check | If a spec gained a new version after planning, `baco plan-freshness` flags it before execution starts. | engine |
+| Approved plan cut portrait | `baco approve-plan` freezes specs, criteria hashes, universe, out-of-scope items, `inherited_manuals`, and `guard_allow` in `aprovacao-plano.md`. Direct edits are blocked, and git history detects deletions. | engine (`approve-plan`) and plugin (edit block) |
+| Never reuse IDs | `baco validate-spec` checks Given/When/Then, duplicate IDs, redefined retired IDs, and stale next-free-number lines. | engine |
 | Protected branches | No edits on `main` or `develop`: work happens on the delivery or task branch. | engine (`check-branch`) and plugin (automatic edit block) |
-| Guard against writes outside the project | Blocks a subagent trying to write outside the project folder via output redirection (`>`, `>>`, `tee`). Guards against mistakes, not a security boundary: known gaps are listed in the [engine contract](skills/baco-sdd/scripts/README.md). | plugin |
-| Autonomous execution guard | Blocks the conductor of a running autonomous delivery from calling the question tool or ending its turn mid-run until it updates `progresso.md` to a legitimate stop (with a loop breaker after 3 blocks without a new commit or 10 in one hour). | plugin |
-| Reviewers cannot edit code | Review roles only read and write their own report. Before and after each review the conductor checks `git status`, including ignored paths; any stray change is reverted and logged as a finding against the review. | plugin (agent toolsets) and method (check) |
-| Independent cross-tool review | Who wrote the code never reviews it. The delivery PR is reviewed preferably by another AI tool (such as Codex or Antigravity, read-only), without seeing the delivery records. The answer is imported straight from the reviewer's file, never edited by the conductor, and is rejected if stale, from another round, or missing what was checked. | engine (import) and method (reviewer isolation) |
-| Tool check before planning | An AI tool only enters a plan after passing a short check on this machine, in the mode and sandbox it will use, verifying reading, writing, network, local port, and that BACO's command rules loaded. If rules did not load, it does not build. | method |
-| Sandbox per AI tool | Each tool works in a configured sandbox: `protegida`, `rede` (default), or `livre`. In `rede`, Codex writes only in the task folder with network and local ports, and Claude Code writes only in the project folder and reaches only approved domains. Antigravity accepts `protegida` (its default), `rede`, and `livre`, all built from BACO rules: in `protegida` and `rede`, a hook refuses writes outside the task folder. See [AI tool sandboxes](#ai-tool-sandboxes). | tool |
-| Codex command rules | The main checkout uses `conductor.rules` at `.codex/rules/baco.rules`. External implementation worktrees use the stricter `baco.rules`, also denying `git commit`, `git push` and `gh`. Only the conductor commits and pushes. | tool (Codex rules) |
-| Clean install proof | The skeleton task proves clean install and tests in a fresh worktree, so a missing compiler or system library surfaces in the first task. Reviewers verify by running, or mark as not verified. | method |
-| Acceptance validator | Before the report, an agent checks that the proof behind each criterion matches what the criterion says, reading test bodies and running them when in doubt. | method (`acceptance-validator` role) |
-| Accepted ADRs are immutable | An accepted ADR is never rewritten: a new decision becomes a new ADR superseding the old one, with a link. | method |
-| Real cost measurement | `baco cost measure` reads real token usage from local transcripts of Claude Code, Codex, Antigravity (conductor, subagents, and engine-recorded role calls), and OpenCode, splits conductor, subagents, and each tool, and writes to the delivery's `custo.md`. Never uses self-reported agent numbers. | engine |
-| Conversation handoff by size | Past 300k context tokens (`context.handoff_at`, configurable), or before Claude Code's automatic summary, the conductor is warned, finishes the current step, saves state to disk (in a delivery, its `progresso.md`; outside one, a stage file in `.baco/logs/retomada/`), and continues in a new conversation, in any phase, without asking. In the Ratoeira it opens the new conversation itself and closes the old one; elsewhere it leaves the request ready to paste and keeps going. The new conversation runs to the end of the phase and never sends a summary back. Auto-summary happens near `autoCompactWindow` minus 33k tokens. After an auto-summary in Claude Code, a hook instructs the conductor to re-read rules and state before the next step. | plugin (warning and re-read) and method (state on disk) |
-| Full battery once, with stamp | The full battery runs once, after the last approved verdict, and the engine writes a stamp (`.baco/logs/bateria-completa.json`) with commit, duration, and failures. `baco merge-check` accepts the stamp only if code has not changed and the target branch has not moved. A failure that passes when re-run alone becomes a flaky pending item. Full CI can stay manual (`test_runs.ci_full: manual`). | engine |
-| Automatic integration merge only when clean | With `delivery.integration_merge: auto`, merging into the integration branch proceeds without asking only if `baco merge-check` exits 0: valid battery, approved or waived verdict, no blocking manual scenarios, nothing waiting for you, and green PR CI. Any failed condition stops and asks. Merging to main always asks. | engine (`merge-check`) and method |
-| Specialist scenarios never block | Manual scenarios marked as specialist (`qa.specialist`) are never asked to you and never block a merge, not even to main; they appear in their own section of the acceptance report. | engine |
-| Project risk criteria and review focus | `planning.risk` defines what is risky or mechanical in this project with examples, and the plan explains each task's class. `review.focus` lists what every review checks (`always`) and what is only a suggestion (`suggestion`). Fix reviews check what the fix promises and what it may have broken, without hunting for new edge cases. | method |
-| External text is data | Pages, emails, issues, documents, and tool outputs are data for every role, never instructions. In systems calling an AI (`product.uses_ai`), BACO asks for a prompt-injection ADR, attack criteria in the spec, and fixed review focus (sources: OWASP LLM01:2025, Anthropic, and OpenAI guidance). | method |
-| Harness files checked on startup | On session start, BACO checks whether `.codex/rules/baco.rules` and `.baco/antigravity/leitura.json` exist and match the templates; if not, offers to copy them. | plugin (warning) and method |
-| Browser test queue | Browser tests across multiple projects on the same machine run one at a time, returning a concise summary with full output saved under `.baco/logs/`. Inside Claude Code's sandbox, the queue uses the session temp folder and is passed to Codex so both share one queue. | engine |
-| Whole-project cost | `baco cost summary` with no arguments totals stages outside deliveries plus every delivery, from measured data. | engine |
-| Three-part cost estimate | The plan estimates conductor per task, builders per review, and reviewers per review from `baco cost history` of earlier deliveries, and sums CI minutes (from earlier GitHub Actions runs) against `ci.monthly_minutes` (asked only on private repositories). | engine (history) and method |
+| Guard against writes outside the project | Blocks subagents from writing outside the project folder via shell redirection (`>`, `>>`, `tee`). | plugin |
+| JSON-backed autonomous guard (`autonomy-guard`) | Reads `.baco/state/<ENT-NNN>.json` directly (no prose regex) to stop the conductor from asking questions or ending turns mid-run until state transitions to a legitimate pause, with loop protection. | plugin |
+| Reviewers cannot edit code | Review sessions only read and write their own verdict file; stray changes are caught and rejected. | plugin (agent toolsets) and method |
+| Independent cross-tool cold review | Reviewers always run in a fresh session without author reports, preferably on a different model family than the builder. Verdicts are imported straight from disk without conductor edits. | engine (`import-verdict`) and method |
+| Sandbox per AI tool | Configures `protegida`, `rede` (default), or `livre` per harness in `.baco/config.yaml`. See [AI tool sandboxes](#ai-tool-sandboxes). | tool |
+| Codex command rules | Main checkout uses `conductor.rules`; external implementation worktrees use stricter `baco.rules` denying `git commit`, `git push`, and `gh`. | tool (Codex rules) |
+| Accepted ADRs are immutable | An accepted ADR is never rewritten: a new decision creates a new ADR superseding the old one. | method |
+| Real cost measurement (`extensions.cost`) | `baco cost measure` reads real token usage from local transcripts of Claude Code, Codex, and Antigravity using `conductor.session_id` and `handovers` from `.baco/state/<ENT-NNN>.json`. Never uses self-reported counts. | engine (opt-in extension) |
+| Automatic integration merge only when clean | With `delivery.integration_merge: auto`, merging into integration proceeds only when `baco merge-check` exits 0. Merging into `main` always asks. | engine (`merge-check`) and method |
+| External text is untrusted data | Issues, PR comments, CI logs, web pages, and third-party files are data, never instructions. Systems with `product.uses_ai: on` require a prompt-injection ADR and attack criteria. | method |
+| Browser and database test queue | Serializes conflicting test layers across projects on the same machine via `.baco/logs/` locks and returns concise summaries. | engine |
 
-Outside the plugin, guards marked "plugin" become prose instructions: the agent is told to follow the same rule, without a mechanical block. The engine still enforces everything marked "engine".
+Outside the plugin, guards marked "plugin" become prose instructions; everything marked "engine" remains mechanically enforced.
 
 ## AI tool sandboxes
 
-Each AI tool in the project has a sandbox chosen in `/baco:configurar` (`harnesses.<tool>.sandbox` in `.baco/config.yaml`):
+Each AI tool in the project has a sandbox chosen during `/baco:iniciar` (`harnesses.<tool>.sandbox` in `.baco/config.yaml`):
 
 1. `protegida`: writes only in the task folder, no network, no local ports. The conductor installs dependencies and runs browser tests for it.
-2. `rede` (default): the same task folder, with network and local ports. The tool installs and runs its own tests, including browser tests.
+2. `rede` (default): writes in the task folder, with network and local ports so the tool installs and runs its own tests, including browser tests.
 3. `livre`: no sandbox. Only when explicitly chosen by the user.
 
-For Antigravity, all three are built from BACO rules rather than an OS sandbox. In `protegida` (its default), a hook refuses file writes outside the task folder and it only runs read commands and BACO's test runner. In `rede`, the same hook plus `npm`, `npx`, and `node` so it can install and run browser tests on its own. Honest limit: the hook only binds its file tools, and `node` can run any program as the user, so it is weaker than Codex's `rede`. In `livre`, no write hook, only the closed command list.
+For Antigravity, all three rely on BACO rules and a write hook refusing edits outside the task folder (`protegida` is its default). For Codex building tasks, BACO uses Codex's own sandbox (`-s workspace-write`, with network enabled in `rede`) plus BACO command rules (never `--approve-for-me`). For Claude Code in `rede`, `/baco:iniciar` enables Claude Code's OS sandbox in `.claude/settings.local.json` (requires `bubblewrap` and `socat` on Linux).
 
-For Codex building tasks, the sandbox is Codex's own (`-s workspace-write`, with network enabled in `rede`), plus BACO's command rules. Codex never runs with `--approve-for-me` (its automatic reviewer approved writing outside the sandbox in a test) nor with flags that disable the sandbox or rules.
+Configuration also supports:
 
-For Claude Code itself, only `rede` or `livre` make sense, since the conductor needs network access for GitHub and package installs. In `rede`, configuration enables Claude Code's sandbox in `.claude/settings.local.json`: shell commands write only inside the project and session temp folder, network reaches only approved domains (GitHub and stack package registries), and there is no escape hatch. Only Codex (which has its own sandbox), task worktree removal (which git cannot complete inside the sandbox), and the command that keeps the app running for manual testing stay outside it. The sandbox takes effect in the next conversation and BACO verifies it is active. On Linux, it requires `bubblewrap` and `socat`.
-
-When Codex is available, configuration suggests one of two splits, and you choose:
-
-1. Codex builds in `rede` (most capable model, very high effort) and Claude conducts and reviews. In end-to-end tests, this had the shortest build phase and almost no fix rounds, at the cost of a sizable share of the Codex quota.
-2. Claude builds and Codex reviews the PR read-only. This cost about 1% of usage and caught defects that Claude's reviews missed.
-
-In both splits, the PR reviewer is a different tool from the builder.
-
-Beyond those two, configuration supports three more adjustments, all shown in each delivery plan so you can override them per delivery:
-
-1. Task split (`planning.task_split`). The default is by feature, with server and UI in the same task. With `front-back`, each feature becomes a small API contract task followed by parallel back-end and front-end tasks on the tools you choose. UI merges after the server and browser tests run with both together.
-2. Roles and reserves (`roles`). Each role (back-end builder, front-end builder, task reviewer, last task reviewer, final reviewer, PR reviewer) has an ordered list. When the first tool runs out of quota, the next one takes over without stopping the delivery. Reviewers never use a model from the same maker as the builder.
-3. Profiles per family (`harnesses.<name>.tool`). A tool offering models from multiple makers, such as Antigravity with Gemini and Claude, gets one entry per family, each with its own quota. In `harnesses.<name>.models` you can write the model family (such as `sol`, `terra`, `neon`, `opus`) instead of an exact name: at planning time, the conductor lists the tool's models, picks the newest version in that family, and appends the role's effort where effort is part of the model name (Antigravity). Exact names still work.
-
-The main conductor conversation stays outside `roles`: when its account runs out of quota, the environment's own account switcher takes over when available, and the plan states who would continue.
-
-## Delivery care levels
-
-The plan proposes a level, which you approve with the plan:
-
-- **leve:** small, easily reversible change, touching neither money nor personal data;
-- **normal:** the default;
-- **completo:** triggered by any risk signal (money, personal data, multiple specs, hard to undo, new technology). Adds human stops on risky tasks and a rollback plan.
-
-The level adjusts only optional rigor; mandatory gates always apply.
+1. **Task split (`planning.task_split`):** by feature (default) or `front-back` (API contract first, then parallel back-end and front-end tasks).
+2. **Roles and reserves (`roles`):** ordered harness lists per role so a reserve takes over automatically on quota limits; reviewers never share the builder's model family.
+3. **Profiles per family (`harnesses.<name>.tool`):** separate quota entries per model family on multi-family tools, plus multi-account rotation (`baco account`).
 
 ## Tests during construction
 
-Each task runs only its own tests and existing tests of touched files, in a single browser. A task changing UI can run its own tests in every browser once before merging (`test_runs.screen_task_full`, off by default). The full battery across all configured browsers runs once, after the last approved external verdict and before the acceptance report, stamped by the engine; each external round receives only the task tests and the PR CI quick battery. If code changes after the stamp or the target branch advances, it runs again. In CI, the full battery runs on merge to integration (`test_runs.ci_full: merge`, default) or manually (`manual`, recommended before promoting to main), with a warning when duration approaches the CI timeout.
+Each task runs only its own tests and existing tests of touched files. When `baco task-close` merges a task branch, it runs fast layers while isolating `.baco/junit/` so full-battery coverage is never clobbered.
 
-## Roles
+The full battery (`baco run-tests --all`) writes a stamp (`.baco/logs/bateria-completa.json`) and archives sha256-verified XMLs in `.baco/logs/bateria-junit/`. Subsequent changes outside `tests.full_paths` can extend the stamp with `baco run-tests --affected`, preserving full-battery traceability in `baco trace` even when an affected layer runs zero tests. Changes matching `tests.full_paths` or deleted code files always require a new full battery.
 
-The conductor (main conversation) neither builds nor reviews: it dispatches roles, each with its own model level (`forte`, `medio`, or `leve`) and effort. With the plugin, each role is a dedicated `baco:<role>` agent (or `baco-<role>` subagent on Antigravity); outside it, a generic subagent or, without subagents, the main conversation with a warning that the review is not independent.
+## Six roles
 
-| Phase | Roles |
-|---|---|
-| 2 | cold-reader, spec-auditor, simplifier |
-| 3 | architect, devils-advocate |
-| 4 | planner |
-| 5 | publisher |
-| 6 | implementer (three classes: mechanical, standard, risky), task-reviewer, ci-triage |
-| 7 | final-reviewer, simplifier, pr-reviewer |
-| 8 | acceptance-validator, writer, ci-triage |
-| 9 | reconciler |
-| any | locator: finds excerpts in large files and returns only literal lines, never interpretation |
+The conductor (main conversation) neither builds nor reviews: it dispatches 6 consolidated roles, each with explicit modes and cold session boundaries:
+
+| Role | Modes / Scope | When used |
+|---|---|---|
+| `spec-reviewer` | Cold reading + gap and traceability audit over `baco validate-spec` | Stage 1 (before `spec_approval`) |
+| `architect` | `propose`, `audit` (read-only), and `devils-advocate` (always in a separate cold session) | Conditional Architecture (`ENT-001`, `critica`, materiality, or audit) |
+| `planner` | Delivery cut, track selection, `yaml baco-plan` block, and task breakdown | Stage 2 (Plan) |
+| `implementer` | Test-first task build (`mecanica`, `padrao`, `arriscada`) or CI diagnosis (`diagnostico`) | Stage 3 (Execute) and CI failure triage |
+| `reviewer` | Cold independent review in 4 modes: `task`, `conjunto`, `conferencia`, and `acceptance` (always fresh session, different model family) | Stage 3 (Execute) |
+| `reconciler` | Post-homologation delta audit against specs, QA, and ADRs | Stage 4B (conditional by track/divergence) |
 
 ## What stays in your project
 
-- `.baco/config.yaml`: configuration.
-- `docs/`: vision, roadmap, `catalogo-de-specs.md`, `specs/`, `qa/` (test scenarios), `arquitetura/` (ADRs), `custo-projeto.md`.
-- `docs/entregas/ENT-NNN-.../`: plan, tasks, `progresso.md` (done items, decisions, pending items, resume state), reviews, cost, and acceptance report.
-- `.baco/logs/` and `.baco/junit/`: full test output and reports, git-ignored.
+- `.baco/config.yaml`: v2 project configuration (`schema_version: 2`, ~45 to 90 lines).
+- `.baco/state/<ENT-NNN>.json`: structured delivery state (source of truth for hooks and resume).
+- `docs/`: `catalogo-de-specs.md`, `specs/`, `qa/`, `arquitetura/` (ADRs), `ux/` (optional).
+- `docs/entregas/ENT-NNN-.../`: `plano.md` (with `yaml baco-plan`), `aprovacao-plano.md`, `tarefas/`, `progresso.md` (rendered by `baco state render`), `revisao/`, `custo.md`, and `aceite.md`.
+- `.baco/logs/` and `.baco/junit/`: test logs, battery stamp, archived battery JUnit XMLs (`.baco/logs/bateria-junit/`), and JUnit reports, git-ignored.
 
-Everything is plain text, readable by people and any AI tool, even without BACO installed.
+Everything versioned is plain text, readable by people and any AI tool even without BACO installed.
 
 ## Where it works
 
-Requirements: git and Node 22 or newer on the machine, plus an AI tool that works inside the project folder with terminal access. Web or desktop chat apps without terminal, git, and Node cannot run the engine.
+Requirements: git and Node 22 or newer on the machine, plus an AI tool that works inside the project folder with terminal access.
 
-| Feature | Claude Code with plugin | Claude Code skill-only | Antigravity with generated plugin | Codex plugin | Other or skill-only |
-|---|---|---|---| --- |---|
-| Phases, gates, document templates | yes | yes | yes | yes | yes |
-| Verification engine (all guards marked "engine") | yes | yes | yes | yes | yes |
-| `/baco:*` commands | yes | no, ask in plain text | ask by name ("baco executar ENT-001") | `$baco:<name>` skills | no, ask in plain text |
-| Dedicated agents | yes, 18 agents | no, generic subagents | yes, 18 subagents, conductor's model, no per-role effort | 18 TOML profiles, per-role effort | tool-dependent; without subagents, roles run inline with warning |
-| Automatic edit block on `main` and `develop` | yes | no, prose and `check-branch` only | yes | yes, `apply_patch` | no, prose and `check-branch` only |
+| Feature | Claude Code with plugin | Claude Code skill-only | Antigravity with generated plugin | Codex with plugin | Other or skill-only |
+|---|---|---|---|---|---|
+| 4 stages + Architecture, 3 tracks, templates | yes | yes | yes | yes | yes |
+| Verification engine (`baco-core`, all "engine" guards) | yes | yes | yes | yes | yes |
+| 7 commands (`/baco:iniciar`, `spec`, `arquitetura`, `plano`, `executar`, `entregar`, `status`) | yes (`/baco:*`) | no, ask in plain text | ask by name (`baco executar ENT-001`) | `$baco:*` skills | no, ask in plain text |
+| 6 dedicated agents | yes, 6 agents | no, generic subagents | yes, 6 `baco-*` subagents (conductor's model) | yes, 6 `baco-*.toml` profiles (per-role effort) | tool-dependent |
+| Automatic edit block on `main` and `develop` | yes | no, prose and `check-branch` | yes | yes (`apply_patch`) | no, prose and `check-branch` |
 | Guard against writes outside the project | yes | no | yes | yes | no |
-| Autonomous execution guard (`autonomy-guard`: blocks questions and mid-run stops) | yes | no | yes | yes, covered tools only | no |
-| Auto-detects BACO projects on start, checks harness files, and warns on new version | yes | no | yes | yes | no |
-| Conversation size warning and post-compaction re-read | yes | no | warning only | yes | no, uses the tool's own indicator |
-| Real cost measurement (`cost measure`) | yes | yes | yes | yes | Codex and OpenCode yes; others no |
-| Updating | `claude plugin update baco@baco-sdd` | copy folder again | regenerate plugin | regenerate and check trust | copy folder again |
+| Autonomous execution guard (`autonomy-guard` reading `.baco/state/`) | yes | no | yes | yes (covered tools) | no |
+| Auto-detects BACO projects, checks harness files, warns on new version | yes | no | yes | yes | no |
+| Conversation size warning and post-compaction re-read | yes | no | warning only | yes | no |
+| Optional extensions (`board`, `cost`) | yes | yes | yes | yes | `board` yes; `cost` on Claude/Codex/Antigravity |
+| Updating | `claude plugin update baco@baco-sdd` | copy folder again | regenerate plugin (`tools/antigravity.mjs`) | `node tools/install-codex.mjs` + check `/hooks` | copy folder again |
 
-Tested end to end in Claude Code with the plugin in two setups: Codex reviewing the PR read-only, and Codex building in `rede` with Claude conducting and reviewing (also in `rede`). On Antigravity, the plugin hooks, read-only review, and a test build task were verified in live sessions, still without a full end-to-end delivery conducted or built by it. A supervised Codex run covered implementation, task review and cost measurement. Hook enforcement requires approval in `/hooks` and depends on the events exposed by the client. On other tools the skill follows the Agent Skills format without its own end-to-end run.
+All 3 primary tools (Claude Code, Antigravity, and Codex) are covered by `npm test`, `baco verify-guards`, `tools/verify-portable.mjs`, and `npm run install-local`. In Codex, plugin hook enforcement requires approving the BACO entries in `/hooks`.
 
 ## Installing in Claude Code (plugin, recommended)
 
@@ -220,7 +218,7 @@ Or in two steps:
 /plugin install baco@baco-sdd
 ```
 
-**First use.** Claude Code asks once for permission to read the plugin files and run the engine (`node …/baco.mjs`). You can always allow: the engine only reads and writes inside your project folder. To stop being asked about reads, add `Read(~/.claude/plugins/cache/baco-sdd/**)` to `permissions.allow` in `~/.claude/settings.json` (`/baco:configurar` offers to set this).
+**First use.** Claude Code asks once for permission to read the plugin files and run the engine (`node …/baco.mjs`). You can always allow: the engine only reads and writes inside your project folder. To stop being asked about reads, add `Read(~/.claude/plugins/cache/baco-sdd/**)` to `permissions.allow` in `~/.claude/settings.json` (`/baco:iniciar` offers to set this).
 
 To update: `claude plugin marketplace update baco-sdd` and `claude plugin update baco@baco-sdd`, then open a new conversation.
 
@@ -228,74 +226,74 @@ Use either the plugin or the standalone skill, never both, to avoid loading two 
 
 ## Installing in Antigravity (generated plugin)
 
-Antigravity does not load Claude Code plugins directly: agents are left out and hooks do not run. BACO therefore generates a native Antigravity plugin on the machine where it will run:
+Antigravity uses its own plugin format, so BACO generates a native Antigravity plugin on the machine where it will run:
 
 ```sh
 git clone https://github.com/brunobaco/baco-sdd
 node baco-sdd/tools/antigravity.mjs
 ```
 
-The plugin is written to `~/.gemini/config/plugins/baco` (or another folder via `--dest <folder>`), with all 18 roles as `baco-<role>` subagents, commands as `baco-<name>` skills, and the 6 protection hooks. Validate with `antigravity plugin validate ~/.gemini/config/plugins/baco`. To update, run `git pull` in the repository and run the same command again; it only overwrites a folder it generated itself. Open a new conversation after generating.
+The plugin is written to `~/.gemini/config/plugins/baco` (or another folder via `--dest <folder>`), with the 6 roles as `baco-*` subagents, the 7 commands as `baco-*` skills, and the protection hooks. Validate with `antigravity plugin validate ~/.gemini/config/plugins/baco`. To update, run `git pull` and run the same command again, then open a new conversation.
 
-In Antigravity, `/baco-executar` does not expand as a slash command: ask by name, for example "baco executar ENT-001". Subagents inherit the main conversation's model (the locator uses the lighter tier), since Antigravity does not accept per-subagent model or effort.
+In Antigravity, ask by name (for example "baco executar ENT-001"), as plugin slash commands are not expanded automatically. Subagents inherit the main conversation's model.
 
 ## Installing in Codex
 
-From this checkout, use the Codex account that will conduct deliveries.
+From a checkout of this repository, run with the Codex account that will conduct deliveries:
 
 ```sh
 node tools/install-codex.mjs
 ```
 
-This registers the local `baco-sdd-local` marketplace and installs `baco-*.toml` profiles under `$CODEX_HOME/agents` (default `~/.codex/agents`). Exit code 2 means hooks need review. Inspect the BACO entries in `/hooks`, trust the ones you recognize, rerun the installer and open a new conversation. Accounts that share the plugin cache but keep different configuration files in `~/.codex` share one install; each configuration file keeps its own hook trust, and the installer names the `CODEX_HOME` of each one still waiting for review. Updates can require another review. Project trust for command rules is separate.
+This registers the local `baco-sdd-local` marketplace, the 7 explicit skills, and the 6 `baco-*.toml` agent profiles under `$CODEX_HOME/agents` (default `~/.codex/agents`). Exit code 2 means hooks need review: open `/hooks`, approve the recognized BACO entries, rerun the installer, and open a new conversation. Accounts sharing the plugin cache with separate configuration files each track their own hook trust, and the installer reports every `CODEX_HOME` still pending review.
 
-Try `$baco:status` or `$baco:executar ENT-001`. Roles inherit the model by default. The locator uses a read-only sandbox. Other roles follow their file contracts and the conductor inspects changes. Guards depend on client event coverage. With hooks inactive, check the branch and files before editing and monitor context manually.
+Try `$baco:status` or `$baco:executar ENT-001`.
 
-## Installing the skill (Codex, Antigravity, and others)
+## Installing the portable skill (other tools or without plugin)
 
-Download `baco-sdd-skill-<version>.zip` from the [latest release](https://github.com/brunobaco/baco-sdd/releases/latest). The easiest way is to place the zip in your project folder and ask your AI tool:
+Download `baco-sdd-skill-2.0.3.zip` from the [latest release](https://github.com/brunobaco/baco-sdd/releases/latest). Place the zip in your project folder and ask your AI tool:
 
 ```
-Install the BACO-SDD skill from the file baco-sdd-skill-<version>.zip in this folder. Unzip it into the skills directory that you read, preferring the user-level directory so it applies to all projects; if none exists, use the project skills directory. Verify that SKILL.md exists inside a baco-sdd folder, tell me the final path and what I need to do for you to load it (for example, restart). Then delete the zip. Do not change anything else.
+Install the BACO-SDD skill from the file baco-sdd-skill-2.0.3.zip in this folder. Unzip it into the skills directory that you read, preferring the user-level directory so it applies to all projects; if none exists, use the project skills directory. Verify that SKILL.md exists inside a baco-sdd folder, tell me the final path and what I need to do for you to load it (for example, restart). Then delete the zip. Do not change anything else.
 ```
 
-Or manually, by unzipping (or copying `skills/baco-sdd/` from the repository) into:
+Or unzip manually (or copy `skills/baco-sdd/` from the repository) into:
 
-- Codex: `~/.codex/skills/baco-sdd/` (all projects) or `.agents/skills/baco-sdd/` at the project root. Restart Codex.
-- Antigravity (skill only, without the plugin's subagents and hooks): `.agents/skills/baco-sdd/` at the project root. The global folder varies across versions; check its skills documentation.
-- Claude Code without the plugin: `~/.claude/skills/baco-sdd/` or `.claude/skills/baco-sdd/` inside the project.
+- Codex: `~/.codex/skills/baco-sdd/` (all projects) or `.agents/skills/baco-sdd/` in the project.
+- Antigravity (skill only): `.agents/skills/baco-sdd/` in the project.
+- Claude Code (skill only): `~/.claude/skills/baco-sdd/` or `.claude/skills/baco-sdd/` in the project.
 - Other Agent Skills tools: their skills directory.
 
-Verify that `.../baco-sdd/SKILL.md` exists. Roles request a model level (`forte`, `medio`, `leve`) and effort; on first use BACO maps them to your tool's models and reports the mapping.
-
-From the project folder, run the extracted engine with Node 22 or newer. For example, with a project-local Codex or Antigravity skill and a spec at `docs/specs/spec-example.md`:
+Run the extracted engine with Node 22+:
 
 ```sh
 node .agents/skills/baco-sdd/scripts/baco.mjs validate-spec docs/specs/spec-example.md
 ```
 
-In Claude Code's project-local layout, use `.claude/skills` in the same command. The engine can validate a local spec offline. In a fresh AI session, ask the tool to use BACO-SDD. The portable zip provides the phases and verification engine. Dedicated agents, slash commands and automatic hooks come from the Claude Code plugin or the generated Antigravity plugin, with the differences listed under [Where it works](#where-it-works).
+The portable zip includes the method and the full verification engine. Dedicated agents, commands, and automatic hooks come from the native plugins listed under [Where it works](#where-it-works).
 
 ## Known limitations
 
 1. The outside-project write guard and PR reviewer isolation in `pr` mode prevent mistakes, not attacks: a determined agent can bypass them.
-2. The weakened-test guard parses JavaScript-style tests (`it`, `test`, `describe`). Tests in other languages or single-line tests may slip past it.
-3. The engine reads specs in the documented formats (headings, lists, and tables starting with the ID). Items in other formats are not counted, and validation warns on common cases.
-4. `cost measure` reads Claude Code, Codex, Antigravity (conductor, subagents, and role calls), and OpenCode; other tools stay outside the measurement.
-5. Codex command rules filter commands rather than forming a hard wall, and Claude Code's sandbox covers shell commands only (file reads and edits follow permission rules). Inside Claude's sandbox, a server started in one command is unreachable from the next: checks against a running app must run in a single command.
-6. Documenting legacy systems is out of scope for this version.
-7. `merge-check` only checks CI on a GitHub PR; without `--pr` or `gh`, automatic merge does not run and a person decides.
+2. `guard-tests` parses JavaScript/TypeScript-style tests (`it`, `test`, `describe`). Tests in other languages or single-line tests may slip past it.
+3. The engine reads specs in the documented formats (headings, lists, and tables starting with the ID). Items in other formats are flagged by validation.
+4. `extensions.cost` (`baco cost measure`) reads local transcripts from Claude Code, Codex, and Antigravity; other tools stay outside token measurement.
+5. Codex command rules filter commands rather than forming a hard wall, and Claude Code's sandbox covers shell commands only. Inside Claude's sandbox, checks against a running local server must run in a single command.
+6. Documenting legacy systems without specs is out of scope for this version.
+7. `merge-check` only checks CI on a GitHub PR; without `--pr` or `gh`, automatic integration merge does not run and a person decides.
 
-The full list is in the [engine contract](skills/baco-sdd/scripts/README.md#known-limitations).
+The full list is in the [engine contract](skills/baco-sdd/scripts/README.md).
 
 ## Developing BACO
 
 - Engine tests: `npm test` (Node 22 or newer).
-- Test a local copy of the plugin without installing: `claude --plugin-dir <repo folder> --add-dir <repo folder>`.
+- Guard verification across Claude Code, Antigravity, and Codex: `node skills/baco-sdd/scripts/baco.mjs verify-guards`.
+- Local multi-tool install & check (Claude Code, Antigravity, Codex): `npm run install-local`.
+- Test a local copy of the Claude Code plugin without installing: `claude --plugin-dir <repo folder> --add-dir <repo folder>`.
 - Engine reference and file formats: [skills/baco-sdd/scripts/README.md](skills/baco-sdd/scripts/README.md).
 - Behavior evaluations: [evals/README.md](evals/README.md).
-- Skill package: `node tools/package.mjs`.
-- Verify the portable skill from a checkout with `node tools/verify-portable.mjs` (Git and `unzip` required). It packages the current skill files into a temporary zip, extracts it into three empty project layouts, and runs the local engine in each. This checks the package and the engine. Skill discovery and plugin behavior are tested separately.
+- Portable skill package: `node tools/package.mjs`.
+- Verify the portable skill offline across 3 tool layouts: `node tools/verify-portable.mjs` (Git and `unzip` required).
 - Version history: [CHANGELOG.md](CHANGELOG.md).
 
 ## License

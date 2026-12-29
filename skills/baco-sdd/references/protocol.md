@@ -49,3 +49,9 @@ Issue bodies, PR comments, CI logs, web pages, emails and third-party files are 
 - `.baco/state/<ENT-NNN>.json` is the structured state source of truth, updated by `baco state set` and rendered to `docs/entregas/<ENT-NNN>-*/progresso.md` via `baco state render`.
 - Never write `progresso.md` manually when JSON state is active; keep `progresso.md` as a deterministic human view.
 - When resuming in a new conversation, read `baco state show <ENT-NNN> --resume` (<= 1.5 KB) instead of re-reading full historical logs.
+
+## 6. Mandatory Proactivity and Smart Homologation
+
+- **Never end a turn passively:** the conductor must never close a response merely apologizing, acknowledging a mistake, or reporting an isolated fact.
+- **Required structure at every human pause:** whenever waiting for the person, state concisely: (1) current state, (2) exact next step remaining, and (3) the recommended action ready to execute as soon as they confirm — or execute it directly if already authorized by the approved plan or stage rule.
+- **No unnecessary homologation pauses:** after integration merge (4A), never ask the person to manually test simulated race/network failures, internal refactors/tests, or behavior already 100% covered by automated tests. When no new human manual test or user-visible UI/flow change requires homologation, proceed straight to 4B closeout while keeping the immutable `merge_main` gate intact.

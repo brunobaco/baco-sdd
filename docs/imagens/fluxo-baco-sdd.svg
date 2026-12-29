@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1210" viewBox="0 0 1000 1210" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="1040" viewBox="0 0 1040 1040" font-family="Segoe UI, Helvetica, Arial, sans-serif">
   <defs>
     <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
@@ -8,125 +8,122 @@
     </marker>
   </defs>
 
-  <rect width="1000" height="1210" fill="#ffffff"/>
+  <rect width="1040" height="1040" fill="#ffffff"/>
 
-  <text x="40" y="52" font-size="28" font-weight="700" fill="#0f172a">BACO-SDD: da ideia à entrega verificada</text>
-  <text x="40" y="82" font-size="16" fill="#475569">Você decide e aprova. O BACO escreve, constrói, testa, revisa e mostra a prova.</text>
+  <text x="40" y="50" font-size="27" font-weight="700" fill="#0f172a">BACO-SDD v2.0: da ideia à entrega verificada</text>
+  <text x="40" y="78" font-size="15" fill="#475569">4 estágios fixos + Arquitetura condicional, 3 trilhos proporcionais ao risco e 6 agentes independentes.</text>
 
   <g font-size="13" fill="#334155">
-    <rect x="40" y="102" width="14" height="14" rx="3" fill="#dc2626"/><text x="60" y="114">Parada obrigatória (nunca desliga)</text>
-    <rect x="290" y="102" width="14" height="14" rx="3" fill="#2563eb"/><text x="310" y="114">Você aprova ou decide</text>
-    <rect x="470" y="102" width="14" height="14" rx="3" fill="#16a34a"/><text x="490" y="114">O BACO faz sozinho</text>
-    <rect x="640" y="102" width="14" height="14" rx="3" fill="#94a3b8"/><text x="660" y="114">Opcional</text>
+    <rect x="40" y="98" width="14" height="14" rx="3" fill="#dc2626"/><text x="60" y="110">Portão imutável (nunca desliga)</text>
+    <rect x="285" y="98" width="14" height="14" rx="3" fill="#2563eb"/><text x="305" y="110">Você aprova ou confirma</text>
+    <rect x="485" y="98" width="14" height="14" rx="3" fill="#16a34a"/><text x="505" y="110">O BACO executa sozinho</text>
+    <rect x="680" y="98" width="14" height="14" rx="3" fill="#94a3b8"/><text x="700" y="110">Opcional / condicional</text>
   </g>
 
-  <g font-size="12" font-weight="700" fill="#475569">
-    <rect x="44" y="140" width="6" height="285" rx="3" fill="#cbd5e1"/>
-    <text transform="translate(32,282) rotate(-90)" text-anchor="middle">DEFINIR O QUÊ</text>
-    <rect x="44" y="440" width="6" height="280" rx="3" fill="#cbd5e1"/>
-    <text transform="translate(32,580) rotate(-90)" text-anchor="middle">DEFINIR O COMO</text>
-    <rect x="44" y="735" width="6" height="270" rx="3" fill="#cbd5e1"/>
-    <text transform="translate(32,870) rotate(-90)" text-anchor="middle">CONSTRUIR E PROVAR</text>
-    <rect x="44" y="1025" width="6" height="80" rx="3" fill="#cbd5e1"/>
-    <text transform="translate(32,1065) rotate(-90)" text-anchor="middle">FECHAR</text>
+  <g font-size="11.5" font-weight="700" fill="#475569">
+    <rect x="44" y="136" width="6" height="186" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(31,229) rotate(-90)" text-anchor="middle">CONTRATO</text>
+    <rect x="44" y="338" width="6" height="186" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(31,431) rotate(-90)" text-anchor="middle">DESENHO</text>
+    <rect x="44" y="540" width="6" height="202" rx="3" fill="#cbd5e1"/>
+    <text transform="translate(31,641) rotate(-90)" text-anchor="middle">ENTREGA</text>
   </g>
 
-  <g transform="translate(70,140)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#94a3b8"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">0</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Configurar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:configurar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Idioma, paradas, comandos de teste, regras de permissão. Sem ela, vale o padrão.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#94a3b8"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Opcional</text>
+  <g transform="translate(70,136)">
+    <rect width="790" height="84" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="42" r="22" fill="#94a3b8"/><text x="40" y="48" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">P</text>
+    <text x="78" y="33" font-size="18" font-weight="700" fill="#0f172a">Preparação <tspan font-size="14" font-weight="400" fill="#64748b">/baco:iniciar</tspan></text>
+    <text x="78" y="57" font-size="13.5" fill="#334155">baco init (detecta stack, testes e CLIs) ou migrate-config para .baco/config.yaml v2.</text>
+    <rect x="655" y="28" width="118" height="28" rx="14" fill="#94a3b8"/><text x="714" y="46" text-anchor="middle" font-size="12.5" fill="#fff">Opcional</text>
   </g>
-  <g transform="translate(70,235)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">1</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Iniciar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:iniciar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Entrevista e visão do produto, navegadores e restrições técnicas já conhecidas.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
+
+  <g transform="translate(70,238)">
+    <rect width="790" height="84" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="40" cy="42" r="22" fill="#dc2626"/><text x="40" y="49" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">1</text>
+    <text x="78" y="33" font-size="18" font-weight="700" fill="#0f172a">Especificar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:spec</tspan></text>
+    <text x="78" y="57" font-size="13.5" fill="#334155">Regras, critérios (CA-) e QA (CT-) conferidos por validate-spec e spec-reviewer frio.</text>
+    <rect x="655" y="28" width="118" height="28" rx="14" fill="#dc2626"/><text x="714" y="46" text-anchor="middle" font-size="12.5" fill="#fff">Obrigatória</text>
   </g>
-  <g transform="translate(70,345)">
-    <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
-    <circle cx="40" cy="40" r="22" fill="#dc2626"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">2</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Spec <tspan font-size="14" font-weight="400" fill="#64748b">/baco:spec</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">O contrato: regras e critérios de aceite, conferidos por um leitor sem contexto.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#dc2626"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Obrigatória</text>
+
+  <g transform="translate(70,338)">
+    <rect width="790" height="84" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="6 4" stroke-width="1.5"/>
+    <circle cx="40" cy="42" r="22" fill="#94a3b8"/><text x="40" y="48" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">C</text>
+    <text x="78" y="33" font-size="18" font-weight="700" fill="#0f172a">Arquitetar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:arquitetura</tspan></text>
+    <text x="78" y="57" font-size="13.5" fill="#334155">Condicional (ENT-001, crítica, materialidade ou auditoria): architect + devils-advocate frio.</text>
+    <rect x="655" y="28" width="118" height="28" rx="14" fill="#2563eb"/><text x="714" y="46" text-anchor="middle" font-size="12.5" fill="#fff">Você aprova</text>
   </g>
+
   <g transform="translate(70,440)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">3</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Arquitetura <tspan font-size="14" font-weight="400" fill="#64748b">/baco:arquitetura</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Stack com fronteiras, custo e risco, ADRs e auditoria de código; crítico ataca antes.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
+    <rect width="790" height="84" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+    <circle cx="40" cy="42" r="22" fill="#2563eb"/><text x="40" y="49" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">2</text>
+    <text x="78" y="33" font-size="18" font-weight="700" fill="#0f172a">Planejar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:plano</tspan></text>
+    <text x="78" y="57" font-size="13.5" fill="#334155">Trilho (direta, padrao, critica), bloco yaml baco-plan, aprovacao-plano.md e publish-tasks.</text>
+    <rect x="655" y="28" width="118" height="28" rx="14" fill="#2563eb"/><text x="714" y="46" text-anchor="middle" font-size="12.5" fill="#fff">Você aprova</text>
   </g>
-  <g transform="translate(70,535)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">4</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Plano <tspan font-size="14" font-weight="400" fill="#64748b">/baco:plano</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Uma entrega (ENT-001, 002...): tarefas, nível de cuidado, paradas, agentes e modelos.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
+
+  <g transform="translate(70,540)">
+    <rect width="790" height="92" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+    <circle cx="40" cy="46" r="22" fill="#16a34a"/><text x="40" y="53" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">3</text>
+    <text x="78" y="32" font-size="18" font-weight="700" fill="#0f172a">Executar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:executar</tspan></text>
+    <text x="78" y="54" font-size="13.5" fill="#334155">Estado em .baco/state/*.json: implementer test-first, guard-tests aditivo, task-close rápido,</text>
+    <text x="78" y="74" font-size="13.5" fill="#334155">revisão fria de conjunto (1 ou 2 passadas), fix-wave agrupada e conferência focada.</text>
+    <rect x="655" y="32" width="118" height="28" rx="14" fill="#16a34a"/><text x="714" y="50" text-anchor="middle" font-size="12.5" fill="#fff">Autônomo</text>
   </g>
-  <g transform="translate(70,640)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">5</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Publicar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:publicar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Grava as tarefas em arquivos do projeto (e issues/quadro do GitHub, se configurado).</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você aprova</text>
-  </g>
-  <g transform="translate(70,735)">
-    <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
-    <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">6</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Executar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:executar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Teste primeiro, cada tarefa revisada por outro agente. Segue sozinho até testar.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Sozinho</text>
-  </g>
-  <g transform="translate(70,830)">
-    <rect width="760" height="80" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
-    <circle cx="40" cy="40" r="22" fill="#16a34a"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">7</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Revisar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:revisar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Revisão final, PR por outra IA (ou pessoa/dispensa) e bateria após aprovar.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#16a34a"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Sozinho</text>
-  </g>
-  <g transform="translate(70,925)">
-    <rect width="760" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
-    <circle cx="40" cy="40" r="22" fill="#dc2626"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">8</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Entregar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:entregar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Relatório de aceite com a prova de cada critério. Junção na linha principal do código.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#dc2626"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Obrigatória</text>
-  </g>
-  <g transform="translate(70,1025)">
-    <rect width="760" height="80" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
-    <circle cx="40" cy="40" r="22" fill="#2563eb"/><text x="40" y="47" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">9</text>
-    <text x="80" y="33" font-size="18" font-weight="700" fill="#0f172a">Reconciliar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:reconciliar</tspan></text>
-    <text x="80" y="58" font-size="14" fill="#334155">Código entregue contra a spec inteira; catálogo atualizado. Diferenças: você decide.</text>
-    <rect x="640" y="26" width="105" height="28" rx="14" fill="#2563eb"/><text x="692" y="45" text-anchor="middle" font-size="13" fill="#fff">Você decide</text>
+
+  <g transform="translate(70,648)">
+    <rect width="790" height="94" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="40" cy="47" r="22" fill="#dc2626"/><text x="40" y="54" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">4</text>
+    <text x="78" y="32" font-size="18" font-weight="700" fill="#0f172a">Entregar e Reconciliar <tspan font-size="14" font-weight="400" fill="#64748b">/baco:entregar</tspan></text>
+    <text x="78" y="54" font-size="13.5" fill="#334155">4A: bateria única (--all ou --affected), trace, aceite, CI e merge-check (main sempre pergunta).</text>
+    <text x="78" y="74" font-size="13.5" fill="#334155">4B: segue direto para reconcile-close + reconciler delta quando não há teste manual humano.</text>
+    <rect x="655" y="33" width="118" height="28" rx="14" fill="#dc2626"/><text x="714" y="51" text-anchor="middle" font-size="12.5" fill="#fff">Main obrigatória</text>
   </g>
 
   <g stroke="#64748b" stroke-width="2" marker-end="url(#seta)">
-    <line x1="110" y1="220" x2="110" y2="233"/>
-    <line x1="110" y1="315" x2="110" y2="343"/>
-    <line x1="110" y1="425" x2="110" y2="438"/>
-    <line x1="110" y1="520" x2="110" y2="533"/>
-    <line x1="110" y1="615" x2="110" y2="638"/>
-    <line x1="110" y1="720" x2="110" y2="733"/>
-    <line x1="110" y1="815" x2="110" y2="828"/>
-    <line x1="110" y1="910" x2="110" y2="923"/>
-    <line x1="110" y1="1005" x2="110" y2="1023"/>
+    <line x1="110" y1="220" x2="110" y2="236"/>
+    <line x1="110" y1="322" x2="110" y2="336"/>
+    <line x1="110" y1="422" x2="110" y2="438"/>
+    <line x1="110" y1="524" x2="110" y2="538"/>
+    <line x1="110" y1="632" x2="110" y2="646"/>
   </g>
 
-  <path d="M830,1065 C940,1065 940,385 833,385" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#setaVolta)"/>
+  <path d="M860,695 C975,695 975,280 863,280" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#setaVolta)"/>
   <g fill="#6d28d9" text-anchor="middle">
-    <rect x="852" y="682" width="110" height="112" rx="10" fill="#ffffff"/>
-    <text x="907" y="702" font-size="13" font-weight="700">Mudou a regra?</text>
-    <text x="907" y="724" font-size="12">nova versão</text>
-    <text x="907" y="740" font-size="12">da spec e nova</text>
-    <text x="907" y="756" font-size="12">entrega só com</text>
-    <text x="907" y="772" font-size="12">a diferença</text>
+    <rect x="884" y="438" width="124" height="106" rx="10" fill="#ffffff"/>
+    <text x="946" y="458" font-size="13" font-weight="700">Mudou a regra?</text>
+    <text x="946" y="478" font-size="12">nova versão</text>
+    <text x="946" y="494" font-size="12">da spec e nova</text>
+    <text x="946" y="510" font-size="12">entrega só com</text>
+    <text x="946" y="526" font-size="12">a diferença</text>
+  </g>
+
+  <g transform="translate(70,768)">
+    <text x="0" y="16" font-size="14" font-weight="700" fill="#0f172a">3 trilhos proporcionais ao risco (promoção automática pelo motor)</text>
+    <rect x="0" y="28" width="252" height="122" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="12" y="40" width="76" height="22" rx="11" fill="#16a34a"/><text x="50" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">direta</text>
+    <text x="12" y="80" font-size="12.5" fill="#334155">Ajuste local (até 4 tarefas),</text>
+    <text x="12" y="97" font-size="12.5" fill="#334155">task_reviewer off (até 3),</text>
+    <text x="12" y="114" font-size="12.5" fill="#334155">1 passada fria, --affected,</text>
+    <text x="12" y="131" font-size="12.5" fill="#334155">reconcilia só se mudou.</text>
+
+    <rect x="269" y="28" width="252" height="122" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="281" y="40" width="76" height="22" rx="11" fill="#2563eb"/><text x="319" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">padrao</text>
+    <text x="281" y="80" font-size="12.5" fill="#334155">Funcionalidade ou spec nova,</text>
+    <text x="281" y="97" font-size="12.5" fill="#334155">task_reviewer on, aceite delta,</text>
+    <text x="281" y="114" font-size="12.5" fill="#334155">1 passada fria unificada,</text>
+    <text x="281" y="131" font-size="12.5" fill="#334155">reconcile-close + delta.</text>
+
+    <rect x="538" y="28" width="252" height="122" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
+    <rect x="550" y="40" width="76" height="22" rx="11" fill="#dc2626"/><text x="588" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">critica</text>
+    <text x="550" y="80" font-size="12.5" fill="#334155">ENT-001, arriscada, ADR, IA</text>
+    <text x="550" y="97" font-size="12.5" fill="#334155">ou focus.always / full_paths:</text>
+    <text x="550" y="114" font-size="12.5" fill="#334155">2 passadas frias, aceite total,</text>
+    <text x="550" y="131" font-size="12.5" fill="#334155">bateria completa e reconciler.</text>
   </g>
 
   <g font-size="13" fill="#475569">
-    <text x="40" y="1145">Também obrigatório em toda entrega: testes ligados aos critérios, revisão por quem não escreveu o código</text>
-    <text x="40" y="1164">e nenhuma ação sem volta sem o seu ok.</text>
-    <text x="40" y="1190">Fora do fluxo: /baco:status mostra o estado; /baco:issue trata issues do GitHub; /baco:roteiro-negocio gera roteiro de teste.</text>
+    <text x="40" y="960">Portões imutáveis em qualquer trilho: aprovação de spec, ação irreversível/produção e junção na branch main.</text>
+    <text x="40" y="982">Apoio fora do fluxo: /baco:status mostra catálogo, estado (.baco/state/), fila de testes e próximo passo.</text>
+    <text x="40" y="1004">6 papéis: spec-reviewer, architect, planner, implementer, reviewer e reconciler · Extensões opcionais: board e cost.</text>
   </g>
 </svg>
