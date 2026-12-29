@@ -224,17 +224,22 @@ function readClaudeFile(path, who, main, ledger, opts, stats, { conv, side = fal
   }
 }
 
+function isStateConductor(opts, harness, id) {
+  if (opts.stateConductorSessions?.has(`${harness}:${id}`)) return true;
+  if (opts.stateConductorIds?.has(id) && (!opts.stateConductorSessions || opts.stateConductorSessions.size === 0)) return true;
+  return false;
+}
+
 function mainRole(opts, harness, id) {
-  const chosen = opts.conductorSessions
-    ? opts.conductorSessions.has(`${harness}:${id}`)
-    : opts.conductorHarness === harness;
-  return chosen ? 'condutor' : 'avulsa';
+  if (opts.conductorSessions) return opts.conductorSessions.has(`${harness}:${id}`) ? 'condutor' : 'avulsa';
+  if (isStateConductor(opts, harness, id)) return 'condutor';
+  return opts.conductorHarness === harness ? 'condutor' : 'avulsa';
 }
 
 // The role of a conversation `baco harness-run` opened (`opts.roleCalls`: `<tool>:<id>` -> { agent,
-// effort }), or null. A conversation named by --conductor-session stays the conductor.
+// effort }), or null. A conversation named by --conductor-session or delivery state stays the conductor.
 function roleCall(opts, key, stats = null) {
-  if (opts.conductorSessions?.has(key)) return null;
+  if (opts.conductorSessions?.has(key) || opts.stateConductorSessions?.has(key)) return null;
   const role = opts.roleCalls?.get(key) ?? null;
   if (role && stats) stats.roleCalls.add(key);
   return role;
@@ -248,21 +253,25 @@ function readClaude(dirs, ledger, opts, stats) {
         const id = e.name.slice(0, -'.jsonl'.length);
         if (opts.recorded.has(`claude-code:${id}`)) continue;
         if (opts.sessions && !opts.sessions.includes(id)) continue;
-        if (staleFile(p, opts.since)) continue;
+        const openState = opts.stateConductorWindowOpen && isStateConductor(opts, 'claude-code', id);
+        if (!openState && staleFile(p, opts.since)) continue;
         stats.claudeConductor++;
         const conv = `claude-code:${id}`;
         const role = roleCall(opts, conv, stats);
+        const fileOpts = openState ? { ...opts, since: null } : opts;
         ledger.conversation(conv, role ? 'run' : 'main', role);
-        if (role) { readClaudeFile(p, role.agent, null, ledger, opts, stats, { conv, effort: role.effort ?? null }); continue; }
+        if (role) { readClaudeFile(p, role.agent, null, ledger, fileOpts, stats, { conv, effort: role.effort ?? null }); continue; }
         const who = mainRole(opts, 'claude-code', id);
-        readClaudeFile(p, who, { session: conv }, ledger, opts, stats, { conv });
+        readClaudeFile(p, who, { session: conv }, ledger, fileOpts, stats, { conv });
       } else if (e.isDirectory() && existsSync(join(p, 'subagents'))) {
         if (opts.sessions && !opts.sessions.includes(e.name)) continue;
+        const openState = opts.stateConductorWindowOpen && isStateConductor(opts, 'claude-code', e.name);
+        const fileOpts = openState ? { ...opts, since: null } : opts;
         for (const f of listJsonl(join(p, 'subagents'))) {
-          if (staleFile(f, opts.since)) continue;
+          if (!openState && staleFile(f, opts.since)) continue;
           stats.claudeSubagents++;
           const meta = agentMetaOf(f);
-          readClaudeFile(f, meta.type ?? 'subagente', null, ledger, opts, stats, { conv: `claude-code:${e.name}`, side: true, metaEffort: meta.effort });
+          readClaudeFile(f, meta.type ?? 'subagente', null, ledger, fileOpts, stats, { conv: `claude-code:${e.name}`, side: true, metaEffort: meta.effort });
         }
       }
     }
@@ -346,8 +355,12 @@ function codexThreads(dirs, opts) {
       children.get(parent).push(id);
       parents.set(id, parent);
     }
-    // A role call this project's runs named belongs to it wherever it ran.
-    if (!opts.sessions && (inside(meta.cwd, opts.roots) || opts.roleCalls?.has(`codex:${id}`))) selected.add(id);
+    // A role call or state-recorded conductor session belongs to this delivery wherever it ran.
+    if (!opts.sessions && (
+      inside(meta.cwd, opts.roots) ||
+      opts.roleCalls?.has(`codex:${id}`) ||
+      isStateConductor(opts, 'codex', id)
+    )) selected.add(id);
     files.push({ path, id, source: meta.source, model: meta.model });
   }
   // Set iteration visits newly added descendants and terminates even on cycles.
@@ -370,7 +383,16 @@ function readCodex(files, ledger, opts, stats, parents = new Map()) {
   const ids = new Set();
   for (const { path, id, source, model: initialModel } of files) {
     if (opts.recorded.has(`codex:${id}`)) continue;
-    if (staleFile(path, opts.since)) continue;
+    const session = `codex:${id}`;
+    const own = roleCall(opts, session);
+    let conv = session;
+    if (!own) {
+      const visited = new Set([id]);
+      for (let cur = parents.get(id); cur && !visited.has(cur); cur = parents.get(cur)) { visited.add(cur); conv = `codex:${cur}`; }
+    }
+    const rootId = conv.slice('codex:'.length);
+    const openState = opts.stateConductorWindowOpen && (isStateConductor(opts, 'codex', id) || isStateConductor(opts, 'codex', rootId));
+    if (!openState && staleFile(path, opts.since)) continue;
     const lines = readLines(path, () => stats.skippedLines++);
     ids.add(id);
     stats.codexSessions = ids.size;
@@ -379,21 +401,12 @@ function readCodex(files, ledger, opts, stats, parents = new Map()) {
     // of its own) counts as that role.
     const role = roleCall(opts, `codex:${id}`, stats) ?? (who === 'subagente' ? inheritedRole(id, parents, opts) : null);
     // A Codex session that is no role of the conductor counts as the conductor only when Codex is
-    // the conductor's harness; otherwise it is someone else's work (a file written in a session
-    // opened for that), kept apart as 'avulsa'.
+    // the conductor's harness (or recorded in state); otherwise it is someone else's work ('avulsa').
     if (role) who = role.agent;
-    else if (who === 'condutor' || (source === 'exec' && opts.conductorSessions?.has(`codex:${id}`))) {
+    else if (who === 'condutor' || (source === 'exec' && (opts.conductorSessions?.has(`codex:${id}`) || isStateConductor(opts, 'codex', id)))) {
       who = mainRole(opts, 'codex', id);
     }
-    const session = `codex:${id}`;
     const tracked = who === 'condutor' || who === 'avulsa';
-    // A subagent thread follows the conversation that opened it; a role call is its own.
-    const own = roleCall(opts, session);
-    let conv = session;
-    if (!own) {
-      const visited = new Set([id]);
-      for (let cur = parents.get(id); cur && !visited.has(cur); cur = parents.get(cur)) { visited.add(cur); conv = `codex:${cur}`; }
-    }
     const side = conv !== session;
     if (!side && (own || !source?.subagent)) ledger.conversation(conv, own ? 'run' : source === 'exec' ? 'loose' : 'main', own);
     // token_count events count only before the first record, once per move of the running total.
@@ -439,7 +452,7 @@ function readCodex(files, ledger, opts, stats, parents = new Map()) {
       pending = [];
       // A copied rollout may have a different file name. Legacy events lack a response id.
       key ??= `${session}:line:${i}`;
-      const inside = inWindow(o.timestamp, opts.since, opts.until);
+      const inside = inWindow(o.timestamp, openState ? null : opts.since, opts.until);
       if (tracked) ledger.seen(session, 'codex', who, key, inside);
       if (!inside) continue;
       const at = Date.parse(o.timestamp ?? '');
@@ -598,15 +611,19 @@ function inheritedAgyRole(conv, byId, opts) {
 function readAntigravity(dir, ledger, opts, stats) {
   const dbFile = join(dir, 'conversation_summaries.db');
   if (!existsSync(dbFile)) {
-    if (!opts.sessions) return;
-    for (const id of opts.sessions) {
+    const directIds = opts.sessions ?? (opts.stateConductorIds ? [...opts.stateConductorIds] : null);
+    if (!directIds?.length) return;
+    for (const id of directIds) {
       if (opts.recorded.has(`antigravity:${id}`)) continue;
+      if (!opts.sessions && !isStateConductor(opts, 'antigravity', id)) continue;
       const file = antigravityTranscriptPath(dir, id);
-      if (!file || staleFile(file, opts.since)) continue;
+      const openState = opts.stateConductorWindowOpen && isStateConductor(opts, 'antigravity', id);
+      if (!file || (!openState && staleFile(file, opts.since))) continue;
       stats.antigravitySessions++;
       const role = roleCall(opts, `antigravity:${id}`, stats);
-      if (role) readAntigravityFile(file, id, role.agent, false, ledger, opts, stats);
-      else readAntigravityFile(file, id, mainRole(opts, 'antigravity', id), true, ledger, opts, stats);
+      const fileOpts = openState ? { ...opts, since: null } : opts;
+      if (role) readAntigravityFile(file, id, role.agent, false, ledger, fileOpts, stats);
+      else readAntigravityFile(file, id, mainRole(opts, 'antigravity', id), true, ledger, fileOpts, stats);
     }
     return;
   }
@@ -641,7 +658,7 @@ function readAntigravity(dir, ledger, opts, stats) {
       visited.add(cur.id);
       if (opts.sessions) {
         if (opts.sessions.includes(cur.id)) return true;
-      } else if (cur.paths.some((p) => inside(p, opts.roots))) {
+      } else if (cur.paths.some((p) => inside(p, opts.roots)) || isStateConductor(opts, 'antigravity', cur.id)) {
         return true;
       }
       cur = cur.parent ? byId.get(cur.parent) : null;
@@ -669,22 +686,25 @@ function readAntigravity(dir, ledger, opts, stats) {
       continue;
     }
     const file = antigravityTranscriptPath(dir, conv.id);
-    if (!file || staleFile(file, opts.since)) continue;
+    const rootId = rootOf(conv);
+    const openState = opts.stateConductorWindowOpen && (isStateConductor(opts, 'antigravity', conv.id) || isStateConductor(opts, 'antigravity', rootId));
+    if (!file || (!openState && staleFile(file, opts.since))) continue;
+    const fileOpts = openState ? { ...opts, since: null } : opts;
     // A conversation `baco harness-run` opened that harness-answer did not record (the call died
     // before its envelope) is its role, never the conductor; an unnamed subagent of it follows it.
     const role = roleCall(opts, `antigravity:${conv.id}`, stats);
     if (conv.parent) {
       stats.antigravitySubagents++;
-      readAntigravityFile(file, conv.id, conv.agent || inheritedAgyRole(conv, byId, opts)?.agent || 'subagente', false, ledger, opts, stats, `antigravity:${rootOf(conv)}`);
+      readAntigravityFile(file, conv.id, conv.agent || inheritedAgyRole(conv, byId, opts)?.agent || 'subagente', false, ledger, fileOpts, stats, `antigravity:${rootId}`);
     } else if (role) {
       stats.antigravitySessions++;
       ledger.conversation(key, 'run', role);
-      readAntigravityFile(file, conv.id, role.agent, false, ledger, opts, stats);
+      readAntigravityFile(file, conv.id, role.agent, false, ledger, fileOpts, stats);
     } else {
       stats.antigravitySessions++;
       const who = mainRole(opts, 'antigravity', conv.id);
       ledger.conversation(key, 'main');
-      readAntigravityFile(file, conv.id, who, true, ledger, opts, stats);
+      readAntigravityFile(file, conv.id, who, true, ledger, fileOpts, stats);
     }
   }
 }
@@ -894,7 +914,7 @@ export function measureUsage(given) {
   let separation = 'off';
   let left = [];
   if (opts.delivery && !opts.sessions) {
-    const s = separateStages({ ...opts.delivery, chosen: opts.conductorSessions }, ledger.conversations, ledger.all(), ledger.notes);
+    const s = separateStages({ ...opts.delivery, chosen: opts.conductorSessions ?? opts.stateConductorSessions }, ledger.conversations, ledger.all(), ledger.notes);
     separation = s.state;
     left = ledger.drop(s.outside);
   }

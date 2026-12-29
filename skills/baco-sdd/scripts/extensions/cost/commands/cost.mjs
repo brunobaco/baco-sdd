@@ -2,6 +2,7 @@ import { join, relative } from 'node:path';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { deliveryDir, ENT_ID } from '../../../core/lib/delivery.mjs';
+import { readState } from '../../../core/lib/state.mjs';
 import { tables, fold } from '../../../core/lib/markdown.mjs';
 import { formatLocal, personZone, readEvents, wallTime, withZoneLine, zoneLine, zoneWarning } from '../../../core/lib/events.mjs';
 import { addMetric, deliveryMetrics, pairMetrics, snapshot, taskId } from '../lib/metrics.mjs';
@@ -375,6 +376,61 @@ function deliveryStart(ctx, dir) {
 const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const list = (v) => (v === undefined ? [] : [].concat(v)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
 
+const VALID_CONDUCTOR_HARNESSES = new Set(['claude-code', 'codex', 'antigravity']);
+function normalizeConductorHarness(raw) {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (s === 'claude' || s === 'claude-code') return 'claude-code';
+  if (VALID_CONDUCTOR_HARNESSES.has(s)) return s;
+  return null;
+}
+
+// Reads `.baco/state/<ENT-NNN>.json` (from checkout or main worktree) and extracts the conductor's
+// harness, primary `session_id`, and any `handovers` so `cost measure` does not depend on time-window
+// heuristics during reconciliation (Stage 4B).
+export function stateConductorInfo(root, ent) {
+  let state = null;
+  for (const dir of [root, mainCheckout(root)].filter((d, i, a) => d && a.indexOf(d) === i)) {
+    try {
+      state = readState(dir, ent);
+      if (state) break;
+    } catch { /* ignore unreadable state */ }
+  }
+  const c = state?.conductor;
+  if (!c || typeof c !== 'object') return null;
+  const defaultHarness = normalizeConductorHarness(c.harness);
+  const keys = [];
+  const ids = [];
+  const add = (entry, fallbackHarness = defaultHarness) => {
+    let rawId = null;
+    let h = fallbackHarness;
+    if (typeof entry === 'string') {
+      const trimmed = entry.trim();
+      if (!trimmed) return;
+      const sep = trimmed.indexOf(':');
+      if (sep > 0) {
+        const prefix = normalizeConductorHarness(trimmed.slice(0, sep));
+        if (prefix) { h = prefix; rawId = trimmed.slice(sep + 1).trim(); }
+        else rawId = trimmed;
+      } else rawId = trimmed;
+    } else if (entry && typeof entry === 'object') {
+      h = normalizeConductorHarness(entry.harness) ?? fallbackHarness;
+      rawId = typeof entry.session_id === 'string' ? entry.session_id.trim() : (typeof entry.id === 'string' ? entry.id.trim() : null);
+    }
+    if (!rawId) return;
+    if (!ids.includes(rawId)) ids.push(rawId);
+    if (h) {
+      const key = `${h}:${rawId}`;
+      if (!keys.includes(key)) keys.push(key);
+    }
+  };
+  add(c.session_id, defaultHarness);
+  if (Array.isArray(c.handovers)) {
+    for (const h of c.handovers) add(h, defaultHarness);
+  }
+  if (!ids.length && !defaultHarness) return null;
+  return { harness: defaultHarness, keys, ids };
+}
+
 // The folders whose conversations belong to the project: the repo, its worktrees now, and every
 // worktree seen by an earlier measurement, kept in a git-ignored file of this machine, so a
 // measurement after the branch cleanup still finds the tasks' conversations. The file holds only
@@ -433,8 +489,11 @@ async function measure(args, ctx) {
       || (f['conductor-harness'] !== undefined && !['claude-code', 'codex', 'antigravity'].includes(f['conductor-harness']))) {
     return bad('cli.usage', { usage });
   }
+  const stateCond = dir ? stateConductorInfo(ctx.root, ent) : null;
+  const explicitWindow = f.since !== undefined || f.until !== undefined;
+  const explicitConductor = selected.length > 0 || f['conductor-harness'] !== undefined;
   if (time.since === null && dir && !sessions.length) time.since = deliveryStart(ctx, dir);
-  if (time.since === null && !sessions.length) return bad('cost.measure_need_window', {});
+  if (time.since === null && !sessions.length && !stateCond?.ids.length) return bad('cost.measure_need_window', {});
   const write = f.write === true;
   const label = typeof f.label === 'string' && f.label.trim() ? f.label.trim() : (dir ? 'entrega' : null);
   if (write && !label) return bad('cost.measure_need_label', {});
@@ -475,7 +534,12 @@ async function measure(args, ctx) {
 
   // A window with a start ends now unless --until says otherwise; chosen sessions alone have no window.
   const until = time.until ?? (time.since === null ? null : (ctx.now ? ctx.now() : new Date()).getTime());
-  const conductorHarness = typeof f['conductor-harness'] === 'string' && f['conductor-harness'].trim() ? f['conductor-harness'].trim() : 'claude-code';
+  const conductorHarness = typeof f['conductor-harness'] === 'string' && f['conductor-harness'].trim()
+    ? f['conductor-harness'].trim()
+    : (stateCond?.harness ?? 'claude-code');
+  const stateConductorSessions = !explicitConductor && stateCond?.keys.length ? new Set(stateCond.keys) : null;
+  const stateConductorIds = !explicitConductor && stateCond?.ids.length ? new Set(stateCond.ids) : null;
+  const stateConductorWindowOpen = Boolean(!explicitWindow && !sessions.length && (stateConductorSessions || stateConductorIds));
   // Phases the conductor's responses fall in: from the rows of `cost add` (phase, local time) and the
   // events of the delivery. A response belongs to the first recorded run at or after it (a row is
   // written when the work ends; the row's time has minute precision); after the last one it is unknown.
@@ -499,14 +563,24 @@ async function measure(args, ctx) {
     markers.sort((a, b) => a.at - b.at);
   }
   const phaseAt = (at) => (at === null || at === undefined ? null : markers.find((m) => m.at + 60000 >= at)?.phase ?? null);
+  const recorded = dir ? recordedConversations(readIf(join(dir, 'progresso.md'))) : null;
+  if (recorded && stateCond?.ids.length) {
+    for (const id of stateCond.ids) recorded.add(id.toLowerCase());
+  }
   const result = measureUsage({ claudeDirs, codexDirs, antigravityDir, toolLedger, config: ctx.config, opencodeDb, since: time.since, until, sessions: sessions.length ? sessions : null, roots, conductorHarness, phaseAt,
-    conductorSessions: selected.length ? new Set(selected) : null, roleCalls: runs.calls,
-    delivery: dir ? { ent, recorded: recordedConversations(readIf(join(dir, 'progresso.md'))) } : null });
+    conductorSessions: selected.length ? new Set(selected) : null,
+    stateConductorSessions, stateConductorIds, stateConductorWindowOpen,
+    roleCalls: runs.calls,
+    delivery: dir ? { ent, recorded } : null });
   result.effective = compareEffective(result.effective, planned);
   const iso = (t) => (t === null ? null : new Date(t).toISOString());
   const data = { ent: ent ?? null, since: iso(time.since), until: iso(until), sessions, ...result };
   // Session ids stay out of the written file: the window names only how many were chosen.
-  const window = sessions.length && time.since === null ? `${sessions.length} sessão(ões) escolhida(s)` : `${formatLocal(new Date(time.since), zone).stamp} a ${formatLocal(new Date(until), zone).stamp}`;
+  const window = sessions.length && time.since === null
+    ? `${sessions.length} sessão(ões) escolhida(s)`
+    : time.since === null && stateCond?.ids.length
+      ? `${stateCond.ids.length} sessão(ões) do estado`
+      : `${formatLocal(new Date(time.since), zone).stamp} a ${formatLocal(new Date(until), zone).stamp}`;
   const messages = [...warnings, ...zoneWarning(ctx.root), { key: 'cost.measure_title', params: { window } },
     { key: 'cost.measure_sources', params: { conductor: result.sources.claude.conductorFiles, subagents: result.sources.claude.subagentFiles, codex: result.sources.codex.sessions } },
     {

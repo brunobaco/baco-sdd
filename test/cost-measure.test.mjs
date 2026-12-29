@@ -888,3 +888,67 @@ test('measure CLI: --antigravity-dir, --no-antigravity, --conductor-harness anti
   assert.equal(costGroupOf('baco-final-reviewer'), 'reviewers');
   assert.equal(costGroupOf('baco-locator'), 'others');
 });
+
+test('measure CLI: reads conductor.session_id and handovers from .baco/state/<ENT>.json during reconciliation without time-window heuristics', async (t) => {
+  const base = tmp(t);
+  const dir = await makeRepo({
+    '.gitignore': '.baco/logs/\n.baco/state/\n',
+    [`${ENT}/plano.md`]: '# Plano | ENT-001\n',
+  }, t);
+  // Create a Codex conductor session (primary + handover) whose timestamps predate the git commit
+  // of plano.md (reproducing Stage 4B reconciliation where default deliveryStart window misses them).
+  const codexDir = join(base, 'codex-state');
+  const day = join(codexDir, '2026', '01', '05');
+  put(join(day, 'rollout-handover-h0.jsonl'), [
+    { timestamp: '2026-01-05T10:00:00.000Z', type: 'session_meta', payload: { id: 'sess-handover-0', cwd: dir, source: 'vscode' } },
+    { timestamp: '2026-01-05T10:00:01.000Z', type: 'turn_context', payload: { model: 'gpt-6.3-astra' } },
+    { timestamp: '2026-01-05T10:00:02.000Z', type: 'token_usage_record', payload: { response_id: 'r-h0', usage: usage(500, 100, 40) } },
+  ]);
+  put(join(day, 'rollout-main-s1.jsonl'), [
+    { timestamp: '2026-01-05T11:00:00.000Z', type: 'session_meta', payload: { id: 'sess-main-1', cwd: dir, source: 'vscode' } },
+    { timestamp: '2026-01-05T11:00:01.000Z', type: 'turn_context', payload: { model: 'gpt-6.3-astra' } },
+    { timestamp: '2026-01-05T11:00:02.000Z', type: 'token_usage_record', payload: { response_id: 'r-s1', usage: usage(1200, 300, 80) } },
+  ]);
+  // Subagent spawned by sess-main-1
+  put(join(day, 'rollout-sub-1.jsonl'), [
+    { timestamp: '2026-01-05T11:05:00.000Z', type: 'session_meta', payload: { id: 'sess-sub-1', cwd: dir, source: { subagent: { thread_spawn: { parent_thread_id: 'sess-main-1', agent_role: 'baco-planner' } } } } },
+    { timestamp: '2026-01-05T11:05:01.000Z', type: 'turn_context', payload: { model: 'gpt-6.3-astra' } },
+    { timestamp: '2026-01-05T11:05:02.000Z', type: 'token_usage_record', payload: { response_id: 'r-sub1', usage: usage(200, 0, 20) } },
+  ]);
+  // Write .baco/state/ENT-001.json with Codex conductor + handover
+  mkdirSync(join(dir, '.baco', 'state'), { recursive: true });
+  writeFileSync(join(dir, '.baco', 'state', 'ENT-001.json'), JSON.stringify({
+    schema_version: 2,
+    delivery: 'ENT-001',
+    slug: 'a',
+    track: 'padrao',
+    stage: 'reconcile',
+    status: 'done',
+    branch: 'baco/ENT-001',
+    base_sha: null,
+    plan_approved: null,
+    conductor: {
+      harness: 'codex',
+      session_id: 'sess-main-1',
+      handovers: ['sess-handover-0'],
+    },
+    tasks: {},
+    reviews: { acceptance_validation: null, rounds: [] },
+    pending_human: [],
+    updated_at: '2026-01-05T12:00:00Z',
+  }, null, 2));
+
+  const emptyClaude = join(base, 'empty-claude');
+  mkdirSync(emptyClaude);
+
+  // Measure ENT-001 WITHOUT --since, --conductor-harness, --conductor-session or --session!
+  const r = await call(dir, 'cost', 'measure', 'ENT-001', '--claude-dir', emptyClaude, '--codex-dir', codexDir, '--no-antigravity', '--no-opencode', '--json');
+  assert.equal(r.code, 0, r.stderr);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.conductorHarness, 'codex');
+  // Both sess-handover-0 (540) and sess-main-1 (1280) are captured as condutor = 1820!
+  assert.equal(d.conductor.total, 540 + 1280);
+  // Subagent spawned by sess-main-1 (220) is also captured!
+  assert.equal(d.total.total, 540 + 1280 + 220);
+  assert.equal(d.conductorSessions.length, 2);
+});
