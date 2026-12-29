@@ -9,6 +9,7 @@ import { readText, headings, tables, fold } from '../lib/markdown.mjs';
 import { readWaiver } from '../lib/waiver.mjs';
 import { combineDecision, freshnessCheck, mergeDecision, mergeTraces, pendingItems, planApprovalInputs, planScopeBlockers, provenanceBlockers, ProvenanceIgnoreError, verdictHolds } from './acceptance-report.mjs';
 import { getAdapter } from '../lib/extensions.mjs';
+import { readState } from '../lib/state.mjs';
 import { STAMP_FILE, classifyFailures, codePathspecs, extensionChain } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
@@ -55,6 +56,10 @@ export function waitingState(md) {
     if (l.trim()) content.push(n);
   }
   if (!content.length) return NO_ITEMS;
+  // Backward compatibility with v2.0.0/v2.0.1 state-rendered progresso.md before table output.
+  if (content.length === 1 && String(md).includes('<!-- baco:generated-from-state -->') && /^nenhum item pendente\.?$/i.test(lines[content[0] - 1].trim())) {
+    return NO_ITEMS;
+  }
   const tb = tables(md).find((x) => x.line > s.start && x.line <= last);
   if (!tb) return { readable: false };
   const col = (name) => tb.headers.findIndex((h) => fold(h).trim() === name);
@@ -78,15 +83,45 @@ export function waitingState(md) {
   };
 }
 
+// Extracts open items from `.baco/state/<ENT-NNN>.json` `pending_human` list.
+function stateWaitingItems(state) {
+  const pending = Array.isArray(state?.pending_human) ? state.pending_human : [];
+  const items = [];
+  const blocking = [];
+  const endList = [];
+  for (const entry of pending) {
+    const text = typeof entry === 'string' ? entry.trim() : String(entry?.text ?? '').trim();
+    if (!text) continue;
+    const status = typeof entry === 'object' && entry !== null ? String(entry.status ?? '') : '';
+    if (/^resolvid[oa](?![a-z0-9])/.test(fold(status).replace(/^[\s`*_]+/, ''))) continue;
+    const type = typeof entry === 'object' && entry !== null ? String(entry.type ?? '') : '';
+    items.push(text);
+    if (/\bno fim\b/.test(fold(type))) endList.push(text);
+    else blocking.push(text);
+  }
+  return { items, blocking, endList };
+}
+
 // Items for the end-of-delivery list never hold the merge into the integration branch (the person
 // tests there); for any other target every open item counts.
-function waitingCondition(progress, { integration = false } = {}) {
-  if (progress === null) return { reason: 'no_progress' };
+function waitingCondition(progress, { integration = false, state = null } = {}) {
+  if (progress === null) {
+    if (state === null) return { reason: 'no_progress' };
+    const sw = stateWaitingItems(state);
+    const holding = integration ? sw.blocking : sw.items;
+    if (holding.length) return { reason: 'open', params: { items: holding.join(', ') } };
+    return sw.endList.length ? { ok: true, reason: 'end_list', params: { items: sw.endList.join(', ') } } : { ok: true, reason: 'ok' };
+  }
   const w = waitingState(progress);
   if (!w.readable) return { reason: 'unreadable' };
-  const holding = integration ? w.blocking : w.items;
+  const sw = state ? stateWaitingItems(state) : { items: [], blocking: [], endList: [] };
+  const mergeUnique = (a, b) => [...new Set([...a, ...b])];
+  const allItems = mergeUnique(w.items, sw.items);
+  const allBlocking = mergeUnique(w.blocking, sw.blocking);
+  const allEndList = mergeUnique(w.endList, sw.endList);
+  const holding = integration ? allBlocking : allItems;
   if (holding.length) return { reason: 'open', params: { items: holding.join(', ') } };
-  return w.endList.length ? { ok: true, reason: 'end_list', params: { items: w.endList.join(', ') } } : { ok: true, reason: 'ok' };
+  return allEndList.length ? { ok: true, reason: 'end_list', params: { items: allEndList.join(', ') } } : { ok: true, reason: 'ok' };
 }
 
 // The person's choice to proceed at exit 3 for this verdict: a line of `## Decisões registradas` that
@@ -414,7 +449,9 @@ export async function run(args, ctx) {
   }
   const branches = ctx.config.branches ?? {};
   const toIntegration = !hasEmptyMain(ctx.config) && !isMainTarget(target, branches) && branches.integration !== branches.main && target === branches.integration;
-  results.waiting = waitingCondition(progress, { integration: toIntegration });
+  let deliveryState = null;
+  try { deliveryState = readState(ctx.root, entId); } catch { deliveryState = null; }
+  results.waiting = waitingCondition(progress, { integration: toIntegration, state: deliveryState });
   results.ci = ciCondition({ root: ctx.root, pr, tip, branch, target });
   results.policy = policyCondition({ config: ctx.config, target });
 

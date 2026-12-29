@@ -457,6 +457,37 @@ test('waiting: fails closed: no progresso.md, or a section that is not a readabl
   }
 });
 
+test('waiting: state render output and JSON state pending_human work cleanly with merge-check without manual edits', async () => {
+  const env = await setup({ progress: null });
+  assert.equal(await main(['state', 'init', 'ENT-001', '--track', 'padrao', '--stage', 'deliver', '--status', 'running', '--cwd', env.dir], capture().io), 0);
+  // Even without progresso.md on disk, JSON state with empty pending_human is accepted.
+  let r = await check(env);
+  assert.equal(r.cond('waiting').ok, true, r.cond('waiting').detail);
+
+  // Rendering progresso.md produces standard | Pedido | Situação | table accepted by merge-check.
+  assert.equal(await main(['state', 'render', 'ENT-001', '--cwd', env.dir], capture().io), 0);
+  const rendered = readFileSync(join(env.dir, ENT, 'progresso.md'), 'utf8');
+  assert.match(rendered, /\| Pedido \| Situação \|/);
+  r = await check(env);
+  assert.equal(r.cond('waiting').ok, true, r.cond('waiting').detail);
+
+  // Legacy v2.0.0/v2.0.1 state-rendered progresso.md ("Nenhum item pendente.") is also accepted.
+  writeFileSync(join(env.dir, ENT, 'progresso.md'), '# Progresso | ENT-001\n\n<!-- baco:generated-from-state -->\n\n## Esperando a pessoa\n\nNenhum item pendente.\n');
+  r = await check(env);
+  assert.equal(r.cond('waiting').ok, true, r.cond('waiting').detail);
+
+  // Open pending_human item in JSON state blocks merge-check fail-closed.
+  const statePath = join(env.dir, '.baco/state/ENT-001.json');
+  const st = JSON.parse(readFileSync(statePath, 'utf8'));
+  st.pending_human = [{ text: 'Aprovar chave externa', status: 'pendente' }];
+  writeFileSync(statePath, JSON.stringify(st, null, 2));
+  assert.equal(await main(['state', 'render', 'ENT-001', '--cwd', env.dir], capture().io), 0);
+  r = await check(env);
+  assert.equal(r.cond('waiting').ok, false);
+  assert.equal(r.cond('waiting').reason, 'open');
+  assert.match(r.cond('waiting').detail, /Aprovar chave externa/);
+});
+
 test('ci: without --pr, with gh missing or failing, on another head, running or failed checks: not ok, never a crash', async () => {
   const env = await setup();
   const saved = process.env.BACO_GH;

@@ -44,6 +44,7 @@ export function createInitialState({
   status = 'waiting_human',
   branch = null,
   baseSha = null,
+  parentIssue = null,
   now = new Date(),
 }) {
   return {
@@ -55,6 +56,7 @@ export function createInitialState({
     status,
     branch: branch ?? `baco/${delivery}`,
     base_sha: baseSha,
+    parent_issue: parentIssue,
     plan_approved: null,
     conductor: { harness: null, session_id: null, handovers: [] },
     tasks: {},
@@ -63,6 +65,8 @@ export function createInitialState({
     updated_at: formatZoned(now),
   };
 }
+
+const escCell = (v) => String(v ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
 
 // Deterministically renders human-readable `progresso.md` from `.baco/state/<ENT-NNN>.json`.
 export function renderProgressMd(state) {
@@ -76,6 +80,7 @@ export function renderProgressMd(state) {
     `# Progresso | ${state.delivery}${state.slug ? ` ${state.slug}` : ''}`,
     '',
     '<!-- baco:generated-from-state -->',
+    ...(state.parent_issue ? ['', `- **Issue mãe:** ${state.parent_issue}`] : []),
     '',
     '## Retomada',
     '',
@@ -114,8 +119,25 @@ export function renderProgressMd(state) {
   }
   lines.push('', '## Esperando a pessoa', '');
   const pending = Array.isArray(state.pending_human) ? state.pending_human : [];
-  if (!pending.length) lines.push('Nenhum item pendente.');
-  else for (const item of pending) lines.push(`- ${typeof item === 'string' ? item : item.text ?? JSON.stringify(item)}`);
+  const hasType = pending.some((item) => item && typeof item === 'object' && typeof item.type === 'string' && item.type.trim() !== '');
+  if (hasType) {
+    lines.push('| Pedido | Tipo | Situação |');
+    lines.push('|---|---|---|');
+    for (const item of pending) {
+      const text = typeof item === 'string' ? item : item?.text ?? JSON.stringify(item);
+      const type = typeof item === 'object' && item?.type ? item.type : '-';
+      const st = typeof item === 'object' && item?.status ? item.status : 'pendente';
+      lines.push(`| ${escCell(text)} | ${escCell(type)} | ${escCell(st)} |`);
+    }
+  } else {
+    lines.push('| Pedido | Situação |');
+    lines.push('|---|---|');
+    for (const item of pending) {
+      const text = typeof item === 'string' ? item : item?.text ?? JSON.stringify(item);
+      const st = typeof item === 'object' && item?.status ? item.status : 'pendente';
+      lines.push(`| ${escCell(text)} | ${escCell(st)} |`);
+    }
+  }
   lines.push('');
   return lines.join('\n');
 }
