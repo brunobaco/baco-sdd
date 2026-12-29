@@ -1,5 +1,14 @@
 # Histórico de mudanças
 
+## 2.0.3 (2026-12-29)
+
+Ajustes cirúrgicos após o primeiro ciclo real na Trilha Direta e atualização integral da documentação pública e dos diagramas de fluxo para a v2.0, válidos igualmente para Claude Code, Antigravity e Codex.
+
+- `baco task-close` respeitando `review.task_reviewer: off` (`plan-yaml.mjs`, `task-close.mjs`): dispensa a exigência de parecer individual por tarefa quando o plano aprovado na branch da entrega declara `review.task_reviewer: off` ou quando a política efetiva do trilho desliga `task_reviewer` (como Trilha Direta com até 3 tarefas), ignorando edições no `plano.md` dentro do worktree da tarefa, mantendo intactas as verificações de branch, regras do Codex, árvore limpa, rejeição de parecer negativo existente, testes rápidos pós-junção e revisão fria de conjunto posterior.
+- `baco task-close`, `baco run-tests --affected` e `baco trace` preservando cobertura JUnit base (`task-close.mjs`, `run-tests.mjs`, `battery.mjs`): `task-close` passa a isolar os relatórios JUnit das camadas rápidas (`preserveJunit: true`) sem sobrescrever `.baco/junit/` no commit recém-juntado; `ensureBatteryArchive` arquiva de forma preguiçosa em `.baco/logs/bateria-junit/` os relatórios base conferidos por `sha256` antes de qualquer execução `--quick`, filtrada ou `--affected` (cobrindo também carimbos gravados antes da criação do arquivo); `--affected` restaura os relatórios base ao confirmar código inalterado e `withArchivedBatteryReports` cobre carimbos válidos sem mascarar relatórios com falhas reais nem perder o comportamento fail-closed.
+- Homologação inteligente e proatividade obrigatória (`references/stages/05-deliver.md`, `references/protocol.md`, `SKILL.md`, `commands/entregar.md`): após a junção na integração (Marco 4A), quando não há cenário manual humano novo pendente (fora `inherited_manuals` e `qa.specialist`) nem mudança visual ou de fluxo que exija validação humana em homologação, o fluxo segue automaticamente para o fechamento no Marco 4B sem abrir parada desnecessária (mantendo imutável o portão `merge_main`); em toda parada que aguarda a pessoa, o condutor declara estado atual, próxima etapa exata e ação recomendada pronta para executar.
+- Documentação pública e diagramas atualizados 100% para a v2.0.3 (`README.md`, `README.pt-BR.md`, `AGENTS.md` e `docs/imagens/fluxo-baco-sdd*.{svg,png}`): removidos todos os resquícios da v1 (fases 0 a 9, `/baco:configurar`, níveis `leve`/`normal`/`completo`, 18 agentes) e alinhados integralmente aos 4 estágios + Arquitetura condicional, 3 trilhos, 6 papéis, 7 comandos, arquitetura em duas camadas e proteções de proveniência da v2.0.3.
+
 ## 2.0.2 (2026-12-29)
 
 Correções levantadas na primeira entrega real com a v2.0, válidas igualmente para Claude Code, Antigravity e Codex.
