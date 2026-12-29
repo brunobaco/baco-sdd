@@ -479,3 +479,96 @@ test('L3: qa-evidence appended post-verdict preserves code verdict and passes (e
     assert.equal(acc.data.allowed, true);
   } finally { rmSync(fx.root, { recursive: true, force: true }); }
 });
+
+test('L4: pure comment edit (// or self-contained /* ... */) inside tagged test passes (exit 0) and holds verdict', async () => {
+  const fx = makeFixtureRepo();
+  try {
+    // Seed a pure comment and a multi-line block comment in baseline test before verdict.
+    const withComments = [
+      "import { test, expect } from '@playwright/test';",
+      '',
+      "test('[CT-284] Home widget shows team counts', async ({ page }) => {",
+      '  // old note about widget',
+      '  /* single block note */',
+      '  /*',
+      '   * old multi-line note',
+      '   */',
+      "  const widget = page.getByTestId('teams-widget');",
+      "  await expect(widget.getByText('Alpha')).toBeVisible();",
+      '});',
+    ].join('\n') + '\n';
+    writeRel(fx.root, 'tests/e2e/home.spec.ts', withComments);
+    git(fx.root, 'add', '-A');
+    git(fx.root, 'commit', '-m', 'seed comments');
+    const baseSha = git(fx.root, 'rev-parse', 'HEAD');
+
+    // Edit ONLY pure comments (no code, assertions, control flow or [CT-*] tags touched).
+    const updatedComments = [
+      "import { test, expect } from '@playwright/test';",
+      '',
+      "test('[CT-284] Home widget shows team counts', async ({ page }) => {",
+      '  // clarified note about widget',
+      '  /* clarified block note */',
+      '  /*',
+      '   * clarified multi-line note',
+      '   */',
+      "  const widget = page.getByTestId('teams-widget');",
+      "  await expect(widget.getByText('Alpha')).toBeVisible();",
+      '});',
+    ].join('\n') + '\n';
+    writeRel(fx.root, 'tests/e2e/home.spec.ts', updatedComments);
+    git(fx.root, 'add', '-A');
+    git(fx.root, 'commit', '-m', 'test: clarify comments');
+    const head = git(fx.root, 'rev-parse', 'HEAD');
+
+    const g = await runGuardTests({ _: [], flags: { base: baseSha, head } }, fx.ctx);
+    assert.equal(g.code, 0, JSON.stringify(g.data));
+    assert.equal(g.data.blocking.length, 0);
+    assert.equal(verdictHolds({ verdict: { verdict: 'aprovado', reviewedHead: baseSha }, isCurrent: () => false, head, root: fx.root, config: fx.config }).holds, true);
+  } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('A11: comment-bypass attacks (code+comment edit, unbalanced /* removal, // inside template literal, comment with tag) all block (exit 2)', async () => {
+  const cases = [
+    {
+      name: 'code with trailing comment weakened',
+      base: "test('[CT-284] t', () => {\n  expect(1).toBe(1); // check\n});\n",
+      head: "test('[CT-284] t', () => {\n  expect(1).toBeTruthy(); // check\n});\n",
+    },
+    {
+      name: 'removing closing */ of block comment',
+      base: "test('[CT-284] t', () => {\n  /* note\n  */\n  expect(1).toBe(1);\n  /* tail */\n});\n",
+      head: "test('[CT-284] t', () => {\n  /* note\n  expect(1).toBe(1);\n  /* tail */\n});\n",
+    },
+    {
+      name: 'editing // line inside a template literal assertion',
+      base: "test('[CT-284] t', () => {\n  const s = `\n    // expected output\n  `;\n  expect(s).toContain('expected');\n});\n",
+      head: "test('[CT-284] t', () => {\n  const s = `\n    // different\n  `;\n  expect(s).toContain('expected');\n});\n",
+    },
+    {
+      name: 'editing comment that carries a [CT-*] tag',
+      base: "test('[CT-284] t', () => {\n  // [CT-284] important\n  expect(1).toBe(1);\n});\n",
+      head: "test('[CT-284] t', () => {\n  // note\n  expect(1).toBe(1);\n});\n",
+    },
+    {
+      name: 'replacing pure comment with early return',
+      base: "test('[CT-284] t', () => {\n  // note\n  expect(1).toBe(1);\n});\n",
+      head: "test('[CT-284] t', () => {\n  return;\n  expect(1).toBe(1);\n});\n",
+    },
+  ];
+  for (const c of cases) {
+    const fx = makeFixtureRepo();
+    try {
+      writeRel(fx.root, 'tests/e2e/home.spec.ts', c.base);
+      git(fx.root, 'add', '-A');
+      git(fx.root, 'commit', '-m', `base ${c.name}`);
+      const baseSha = git(fx.root, 'rev-parse', 'HEAD');
+      writeRel(fx.root, 'tests/e2e/home.spec.ts', c.head);
+      git(fx.root, 'add', '-A');
+      git(fx.root, 'commit', '-m', `attack ${c.name}`);
+      const head = git(fx.root, 'rev-parse', 'HEAD');
+      const g = await runGuardTests({ _: [], flags: { base: baseSha, head } }, fx.ctx);
+      assert.equal(g.code, 2, `must block: ${c.name}`);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+  }
+});

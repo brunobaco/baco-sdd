@@ -32,6 +32,110 @@ export const BLOCKING_CODES = new Set([
   'CONFIG_PROVENANCE_CHANGED',
 ]);
 
+// Lexical state at column 0 of each 0-based line: 'code', 'tpl' (inside template literal),
+// or 'block' (inside a /* ... */ block comment). Used to verify pure comment edits fail-closed.
+function lineLexStates(content) {
+  if (content === null || content === undefined) return null;
+  const lines = content.split('\n').map((l) => l.replace(/\r$/, ''));
+  const states = [];
+  const stack = [];
+  let block = false;
+  for (let li = 0; li < lines.length; li++) {
+    states[li] = block ? 'block' : stack[stack.length - 1] === 'tpl' ? 'tpl' : 'code';
+    const l = lines[li];
+    let quote = null;
+    for (let i = 0; i < l.length; i++) {
+      const c = l[i];
+      const top = stack[stack.length - 1];
+      if (block) { if (c === '*' && l[i + 1] === '/') { block = false; i++; } continue; }
+      if (top === 'tpl') {
+        if (c === '\\') i++;
+        else if (c === '`') stack.pop();
+        else if (c === '$' && l[i + 1] === '{') { stack.push(0); i++; }
+        continue;
+      }
+      if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+      if (c === '\\') { i++; continue; }
+      if (c === '/' && l[i + 1] === '/') break;
+      if (c === '/' && l[i + 1] === '*') { block = true; i++; continue; }
+      if (c === '/' && simpleRegexStart(l, i)) {
+        const end = regexEnd(l, i);
+        if (end < l.length) { i = end; continue; }
+      }
+      if (c === "'" || c === '"') { quote = c; continue; }
+      if (c === '`') { stack.push('tpl'); continue; }
+      if (typeof top === 'number') {
+        if (c === '{') stack[stack.length - 1]++;
+        else if (c === '}') { if (top === 0) stack.pop(); else stack[stack.length - 1]--; }
+      }
+    }
+  }
+  return states;
+}
+
+// True strictly for a self-contained pure comment line (either `// ...` or single-line `/* ... */`
+// starting in normal code state, or an interior line inside an existing `/* ... */` block comment
+// that contains neither `/*` nor `*/`), touching zero executable code, zero assertions,
+// zero [CT-*]/[CA-*] tags and zero skip markers.
+function isPureSingleCommentLine(raw, stateAtStart) {
+  if (idsInTitle(raw).length > 0 || SKIP_RES.some((re) => re.test(raw))) return false;
+  if (stateAtStart === 'block') {
+    return !raw.includes('/*') && !raw.includes('*/');
+  }
+  if (stateAtStart !== 'code') return false;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('//')) {
+    return !trimmed.includes('/*') && !trimmed.includes('*/');
+  }
+  if (trimmed.startsWith('/*') && trimmed.endsWith('*/') && trimmed.length >= 4) {
+    const inner = trimmed.slice(2, -2);
+    return !inner.includes('/*') && !inner.includes('*/');
+  }
+  return false;
+}
+
+// True strictly when every line in a contiguous block (all '-' or all '+') consists exclusively
+// of self-contained pure `//` lines or complete, balanced, self-contained `/* ... */` blocks,
+// starting in 'code' state with zero tags and zero skip markers. Fails closed on any ambiguity.
+function isPureCommentBlock(entries) {
+  if (!entries.length) return true;
+  let i = 0;
+  while (i < entries.length) {
+    const cur = entries[i];
+    if (cur.stateAtStart === null || cur.stateAtStart === undefined) return false;
+    if (idsInTitle(cur.code).length > 0 || SKIP_RES.some((re) => re.test(cur.code))) return false;
+    if (isPureSingleCommentLine(cur.code, cur.stateAtStart)) { i++; continue; }
+    const trimmed = cur.code.trim();
+    if (cur.stateAtStart === 'code' && trimmed.startsWith('/*')) {
+      const rest = trimmed.slice(2);
+      if (rest.includes('/*') || rest.includes('*/')) return false;
+      let j = i + 1;
+      let closed = false;
+      while (j < entries.length) {
+        const next = entries[j];
+        if (next.lineNo !== entries[j - 1].lineNo + 1) return false;
+        if (next.stateAtStart !== 'block') return false;
+        if (idsInTitle(next.code).length > 0 || SKIP_RES.some((re) => re.test(next.code))) return false;
+        const nt = next.code.trim();
+        if (nt.includes('/*')) return false;
+        if (nt.endsWith('*/')) {
+          if (nt.slice(0, -2).includes('*/')) return false;
+          closed = true;
+          j++;
+          break;
+        }
+        if (nt.includes('*/')) return false;
+        j++;
+      }
+      if (!closed) return false;
+      i = j;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 // Checks one contiguous run of added lines inside a tagged test: block comments, strings, template
 // literals, braces and parens must be balanced, and no short-circuiting control flow or assertion
 // shadowing may appear in executable code. Fails closed on any ambiguity.
@@ -283,17 +387,25 @@ export function scanTestDiff(patch, isTestFile, allowedIds, getContent = null, {
   const deletedSeen = new Set();
   const addedLines = new Set();
   const cache = new Map();
+  const stateCache = new Map();
   let oldPath = null;
   let hunk = 0;
   let fileTaggedEvents = new Map();
   let blockAddedById = new Map();
-  let blockHasRemovalById = new Set();
+  let blockRemovedById = new Map();
+  let blockForcedWeakById = new Set();
   const untaggedSeen = new Set();
 
   const content = (side, p) => {
     const key = `${side}\0${p}`;
     if (!cache.has(key)) cache.set(key, getContent ? getContent(side, p) : null);
     return cache.get(key);
+  };
+  const lexStateAt = (side, p, lineNo) => {
+    const key = `${side}\0${p}`;
+    if (!stateCache.has(key)) stateCache.set(key, lineLexStates(content(side, p)));
+    const states = stateCache.get(key);
+    return states ? (states[lineNo - 1] ?? null) : null;
   };
   const ensureTagged = (id) => {
     if (!fileTaggedEvents.has(id)) fileTaggedEvents.set(id, { weakened: false, firstWeakLine: null, firstExtLine: null });
@@ -304,25 +416,40 @@ export function scanTestDiff(patch, isTestFile, allowedIds, getContent = null, {
     const rec = ensureTagged(id);
     rec.weakened = true;
     if (rec.firstWeakLine === null) rec.firstWeakLine = line;
-    blockHasRemovalById.add(id);
+    blockForcedWeakById.add(id);
   };
-  const recordBlockAdd = (id, line, code) => {
+  const recordBlockRemove = (id, lineNo, code, stateAtStart) => {
     if (allowedIds.has(id)) return;
-    const rec = ensureTagged(id);
-    if (rec.firstExtLine === null) rec.firstExtLine = line;
+    ensureTagged(id);
+    if (!blockRemovedById.has(id)) blockRemovedById.set(id, []);
+    blockRemovedById.get(id).push({ lineNo, code, stateAtStart });
+  };
+  const recordBlockAdd = (id, lineNo, code, stateAtStart) => {
+    if (allowedIds.has(id)) return;
+    ensureTagged(id);
     if (!blockAddedById.has(id)) blockAddedById.set(id, []);
-    blockAddedById.get(id).push(code);
+    blockAddedById.get(id).push({ lineNo, code, stateAtStart });
   };
   const flushBlock = () => {
-    for (const [id, lines] of blockAddedById.entries()) {
-      if (blockHasRemovalById.has(id) || !isSafeAdditiveBlock(lines)) {
+    const ids = new Set([...blockAddedById.keys(), ...blockRemovedById.keys()]);
+    for (const id of ids) {
+      const removed = blockRemovedById.get(id) ?? [];
+      const added = blockAddedById.get(id) ?? [];
+      const removedIsCommentOnly = isPureCommentBlock(removed);
+      const addedIsCommentOnly = isPureCommentBlock(added);
+      const addedSafe = !added.length || addedIsCommentOnly || isSafeAdditiveBlock(added.map((a) => a.code));
+      if (blockForcedWeakById.has(id) || !removedIsCommentOnly || !addedSafe) {
         const rec = ensureTagged(id);
         rec.weakened = true;
-        if (rec.firstWeakLine === null) rec.firstWeakLine = rec.firstExtLine;
+        if (rec.firstWeakLine === null) rec.firstWeakLine = removed[0]?.lineNo ?? added[0]?.lineNo ?? null;
+      } else if (added.length && !addedIsCommentOnly) {
+        const rec = ensureTagged(id);
+        if (rec.firstExtLine === null) rec.firstExtLine = added[0].lineNo;
       }
     }
     blockAddedById = new Map();
-    blockHasRemovalById = new Set();
+    blockRemovedById = new Map();
+    blockForcedWeakById = new Set();
   };
   const flushFile = () => {
     flushBlock();
@@ -392,7 +519,8 @@ export function scanTestDiff(patch, isTestFile, allowedIds, getContent = null, {
       addedLines.add(newLine);
       if (active && SKIP_RES.some((re) => re.test(code))) findings.push({ code: 'SKIP_ADDED', path, line: newLine });
       if (active && !deleted && !skipOnly) {
-        for (const id of enclosingIds(content('head', path), newLine, addedLines)) recordBlockAdd(id, newLine, code);
+        const st = lexStateAt('head', path, newLine);
+        for (const id of enclosingIds(content('head', path), newLine, addedLines)) recordBlockAdd(id, newLine, code, st);
       }
       newLine++;
     } else if (sign === '-') {
@@ -408,7 +536,8 @@ export function scanTestDiff(patch, isTestFile, allowedIds, getContent = null, {
           } else markWeakened(id, oldLine);
         }
         const enc = !deleted ? enclosingIds(content('base', oldPath), oldLine, new Set()) : [];
-        for (const id of enc) markWeakened(id, oldLine);
+        const st = enc.length ? lexStateAt('base', oldPath, oldLine) : null;
+        for (const id of enc) recordBlockRemove(id, oldLine, code, st);
         if (!lineIds.length && !enc.length && !allowUntagged.has(path) && lineHasAssertion(code)) {
           const key = `${path}\0${hunk}`;
           if (!untaggedSeen.has(key)) {
