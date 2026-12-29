@@ -524,3 +524,95 @@ test('task-close uses tests.affected instead of full layer when tests_quick is a
   assert.match(ran, /^AFFECTED:a\.js b\.js$/);
   assert.doesNotMatch(ran, /FULL_UNIT_RAN|TEMPO_RAN/);
 });
+
+function yamlPlan({ delivery = 'ENT-001', track = 'direta', taskReviewer, tasks: taskList = [
+  { id: 'T-001', risk: 'mecanica' },
+  { id: 'T-002', risk: 'mecanica' },
+  { id: 'T-003', risk: 'mecanica' },
+], base }) {
+  const reviewBlock = taskReviewer === undefined
+    ? 'review:\n  passes: 1\n'
+    : `review:\n  passes: 1\n  task_reviewer: ${taskReviewer}\n`;
+  const taskLines = taskList.map(t => `  - id: ${t.id}\n    title: Task ${t.id}\n    risk: ${t.risk}\n    files: [${t.file ?? 'a.js'}]\n`).join('');
+  return `# Plano ${delivery}\n\n\`\`\`yaml baco-plan\nschema_version: 2\ndelivery: ${delivery}\nslug: x\ntrack: ${track}\nbase: ${base}\nspecs:\n  - path: docs/specs/spec-a.md\n    version: "1.0"\n${reviewBlock}tasks:\n${taskLines}\`\`\`\n`;
+}
+
+test('task-close skips individual task review when plan declares review.task_reviewer: off and keeps all other guards', async t => {
+  const cfg = 'tests:\n  unit: exit 7\ntests_quick:\n  unit: "mkdir -p .baco/junit && cp result.xml .baco/junit/u.xml"\n';
+  const root = await project(t, cfg);
+  const base = revParse('HEAD', root);
+  commit(root, { [dir + '/plano.md']: yamlPlan({ track: 'direta', taskReviewer: 'off', base }) }, 'yaml plan off');
+
+  const wt = join(root, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wt], root);
+  commit(wt, { 'a.js': 'task without review', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+
+  // Dirty task tree is still refused even with task_reviewer: off.
+  write(wt, 'untracked.js', 'dirty');
+  assert.equal((await cli(root, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 5);
+  commit(wt, { 'untracked.js': 'clean' }, 'commit extra');
+
+  // Clean task branch with no T-001-revisao-01.md merges cleanly and runs quick tests.
+  const r = await cli(root, 'task-close', 'T-001', '--ent', 'ENT-001');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.data.report, null);
+  assert.equal(r.data.taskReviewerSkipped, true);
+  assert.equal(r.data.removed, true);
+  assert.equal(existsSync(wt), false);
+  assert.deepEqual(r.data.runs.map(x => [x.layer, x.quick]), [['unit', true]]);
+  assert.equal(read(root, 'a.js'), 'task without review');
+});
+
+test('task-close respects review.task_reviewer: on, track policy defaults, and ignores worktree tampering', async t => {
+  const cfg = 'tests:\n  unit: exit 7\ntests_quick:\n  unit: "mkdir -p .baco/junit && cp result.xml .baco/junit/u.xml"\n';
+
+  // 1. Explicit review.task_reviewer: on requires individual review report even on direta (<=3 tasks).
+  const rootOn = await project(t, cfg);
+  commit(rootOn, { [dir + '/plano.md']: yamlPlan({ track: 'direta', taskReviewer: 'on', base: revParse('HEAD', rootOn) }) }, 'plan on');
+  const wtOn = join(rootOn, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wtOn], rootOn);
+  commit(wtOn, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+  assert.equal((await cli(rootOn, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 4);
+
+  // Tampering with plano.md inside the task worktree cannot disable task_reviewer.
+  commit(wtOn, { [dir + '/plano.md']: yamlPlan({ track: 'direta', taskReviewer: 'off', base: revParse('HEAD', rootOn) }) }, 'tamper plan');
+  assert.equal((await cli(rootOn, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 4);
+
+  // 2. Omitted review.task_reviewer follows effective track policy:
+  //    - ENT-002 direta (<=3 tasks) -> off
+  //    - ENT-001 (foundation -> promoted to critica) -> on
+  //    - ENT-002 padrao -> on
+  const rootDefaultOff = await project(t, cfg);
+  git(['switch', '-q', '-c', 'baco/ENT-002'], rootDefaultOff);
+  commit(rootDefaultOff, { 'docs/entregas/ENT-002-x/plano.md': yamlPlan({ delivery: 'ENT-002', track: 'direta', base: revParse('HEAD', rootDefaultOff) }) }, 'plan default off');
+  const wtDefOff = join(rootDefaultOff, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-002-T-001', wtDefOff], rootDefaultOff);
+  commit(wtDefOff, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+  const rOff = await cli(rootDefaultOff, 'task-close', 'T-001', '--ent', 'ENT-002');
+  assert.equal(rOff.code, 0, rOff.err);
+  assert.equal(rOff.data.taskReviewerSkipped, true);
+
+  const rootFoundation = await project(t, cfg);
+  commit(rootFoundation, { [dir + '/plano.md']: yamlPlan({ delivery: 'ENT-001', track: 'direta', base: revParse('HEAD', rootFoundation) }) }, 'plan foundation');
+  const wtFound = join(rootFoundation, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wtFound], rootFoundation);
+  commit(wtFound, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+  assert.equal((await cli(rootFoundation, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 4);
+
+  const rootPadrao = await project(t, cfg);
+  git(['switch', '-q', '-c', 'baco/ENT-002'], rootPadrao);
+  commit(rootPadrao, { 'docs/entregas/ENT-002-x/plano.md': yamlPlan({ delivery: 'ENT-002', track: 'padrao', base: revParse('HEAD', rootPadrao) }) }, 'plan padrao');
+  const wtPad = join(rootPadrao, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-002-T-001', wtPad], rootPadrao);
+  commit(wtPad, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+  assert.equal((await cli(rootPadrao, 'task-close', 'T-001', '--ent', 'ENT-002')).code, 4);
+
+  // 3. Even with task_reviewer: off, an explicit rejected review report still blocks closing.
+  const rootRej = await project(t, cfg);
+  commit(rootRej, { [dir + '/plano.md']: yamlPlan({ track: 'direta', taskReviewer: 'off', base: revParse('HEAD', rootRej) }) }, 'plan off');
+  const wtRej = join(rootRej, '.worktrees', 'T-001');
+  git(['worktree', 'add', '-q', '-b', 'baco/ENT-001-T-001', wtRej], rootRej);
+  commit(wtRej, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
+  write(wtRej, report, 'Veredito: ajustes\n## Achados\n- [crítico] bug\n');
+  assert.equal((await cli(rootRej, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 4);
+});
