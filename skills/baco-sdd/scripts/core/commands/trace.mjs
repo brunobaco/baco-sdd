@@ -11,7 +11,7 @@ import { readText } from '../lib/markdown.mjs';
 import { readSpec } from '../lib/spec.mjs';
 import { readQa } from '../lib/qa.mjs';
 import { caseFile, normFile, parseJUnit, idsInTitle, mergeReportCases } from '../lib/junit.mjs';
-import { acceptFlaky, FLAKY_PASSES } from '../lib/battery.mjs';
+import { acceptFlaky, FLAKY_PASSES, withArchivedBatteryReports } from '../lib/battery.mjs';
 
 export { caseFile };
 
@@ -283,7 +283,10 @@ export async function run(args, ctx) {
   let head = null;
   if (ctx.root) { try { head = revParse('HEAD', ctx.root); } catch { head = null; } }
   // A battery failure that passed in the re-runs of only what failed counts as passed, always marked.
-  const read = junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) }));
+  const rawRead = junitFiles(args, ctx).map((f) => ({ file: f, cases: parseJUnit(readText(f)) }));
+  const read = ctx.root && args.flags.junit === undefined
+    ? withArchivedBatteryReports(rawRead, { root: ctx.root, config: ctx.config, head })
+    : rawRead;
   const { reports, flaky } = ctx.root ? acceptFlaky(read, { root: ctx.root, config: ctx.config, head }) : { reports: read, flaky: [] };
   // A test re-run by an extension of the battery (run-tests --affected) counts by its latest result.
   const cases = mergeReportCases(reports);

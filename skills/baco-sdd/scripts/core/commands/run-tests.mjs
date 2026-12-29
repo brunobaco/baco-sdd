@@ -7,8 +7,9 @@ import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
 import { caseFile, caseKey, mergeReportCases, normFile, parseJUnit } from '../lib/junit.mjs';
 import {
-  classifyFailures, codePathspecs, codeChanges, currentCode, extensionChain, FLAKY_PASSES, fullPathMatches, gitText, LOGS_DIR,
-  matchesBattery, readStamp, resolvedByExtensions, SHA_RE, sha256, STAMP_FILE, treeDirty,
+  archiveBatteryReports, BATTERY_JUNIT_DIR, classifyFailures, codePathspecs, codeChanges, currentCode, extensionChain,
+  FLAKY_PASSES, fullPathMatches, gitText, LOGS_DIR, matchesBattery, readStamp, resolvedByExtensions, restoreBatteryReports,
+  SHA_RE, sha256, STAMP_FILE, treeDirty,
 } from '../lib/battery.mjs';
 import { t } from '../lib/messages.mjs';
 
@@ -345,6 +346,9 @@ function recordExtension({ ctx, extension, runs, proofs, code, junitDir, started
     say('runtests.stamp_failed', { path: STAMP_FILE, message: error.message });
     return notRecorded();
   }
+  // Ensure full-battery base reports remain intact beside the extension reports even if an
+  // intermediate `--quick` or filtered run overwrote `.baco/junit/` after the full battery.
+  restoreBatteryReports(ctx.root, junitDir, stamp);
   for (const r of runs) {
     const p = proofs.get(r.layer);
     r.junitReports = saveReports(p.stage, p.written, junitDir, tag + `${encodeURIComponent(r.layer)}@`).map((file) => relative(ctx.root, file));
@@ -680,7 +684,12 @@ export async function run(args, ctx) {
       const missing = affected.expected.filter(f => f.file ? !keys.has(caseKey(f)) : !passed.includes(f.name))
         .map(f => f.file ? f.name + ' (' + f.file + ')' : f.name);
       const skipped = cases.filter((c) => c.status === 'skipped');
-      const earlier = skipped.length ? junitCases(junitDir, [...before.keys()]) : [];
+      const earlier = skipped.length ? [
+        ...junitCases(junitDir, [...before.keys()]),
+        ...(existsSync(join(ctx.root, BATTERY_JUNIT_DIR))
+          ? junitCases(join(ctx.root, BATTERY_JUNIT_DIR), [...junitSnapshot(join(ctx.root, BATTERY_JUNIT_DIR)).keys()])
+          : []),
+      ] : [];
       const lost = [...new Set(skipped.filter((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname)).map((c) => c.name))];
       const proven = r.exit === 0 && written.length > 0 && !failures.length && !missing.length && !lost.length;
       const exit = proven ? 0 : (r.exit === 0 ? 1 : r.exit);
@@ -850,6 +859,7 @@ export async function run(args, ctx) {
             at: new Date().toISOString(), head: stampBase.head, branch: stampBase.branch, dirty: stampBase.dirty,
             seconds: round1(Date.now() - batteryStart), passed: layers.every((l) => l.exit === 0), layers, reruns: [],
           });
+          archiveBatteryReports(ctx.root, junitDir, layers);
           for (const file of junitSnapshot(junitDir).keys()) {
             if (file.startsWith(FILTERED_PREFIX)) rmSync(join(junitDir, file), { force: true });
           }

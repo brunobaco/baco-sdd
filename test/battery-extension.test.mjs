@@ -516,3 +516,86 @@ test('merge-check: without extensions the battery reading is unchanged', async (
   assert.equal(b.reason, 'ok');
   assert.equal(b.data.batteryExtension, undefined);
 });
+
+test('trace preserves full battery coverage after --quick overwrite and --affected extension (and fails closed if stamp is broken)', async () => {
+  const specMd = `# Spec Calc
+
+| Campo | Valor |
+|---|---|
+| Código | CAL |
+| Versão | 1.0 |
+
+## Histórico
+
+| Versão | Data | Alteração |
+|---|---|---|
+| 1.0 | 2026-01-01 | inicial |
+
+## Critérios de aceite
+
+- **CA-001 | Somar:** Dado dois números, quando somar, então retorna soma.
+- **CA-002 | Outro:** Dado valor, quando outro, então funciona.
+`;
+  const qaMd = `# QA Calc
+
+| Campo | Valor |
+|---|---|
+| Versão da spec | 1.0 |
+
+## Cenários
+
+### CT-001 | Somar
+- **Contratos:** CA-001
+- **Automação:** automatizado (\`tests/soma.test.js\`, regra)
+
+### CT-002 | Outro
+- **Contratos:** CA-002
+- **Automação:** automatizado (\`tests/outro.test.js\`, regra)
+
+## Evidências
+
+| CT | Resultado | Data | Onde | Entrega |
+|---|---|---|---|---|
+`;
+  const dir = await repo(CONFIG(), {
+    'fx/t.sh': SCRIPT.replaceAll('[CA-001] soma', '[CT-001] [CA-001] soma').replaceAll('[CA-002] outro', '[CT-002] [CA-002] outro'),
+    'docs/specs/spec-calc.md': specMd,
+    'docs/qa/qa-calc.md': qaMd,
+  });
+  // 1. Run full battery -> writes unit.xml + api.xml (both CA-001 and CA-002) and archives them.
+  assert.equal((await cli(dir, ['--all'])).code, 0);
+  // 2. Make a test-only fix commit outside full_paths.
+  commit(dir, { 'tests/soma.test.js': 'corrigido\n' }, 'test: stabilize soma');
+  // 3. Simulate an intermediate partial run (e.g. task-close quick / manual partial run) overwriting api.xml and unit.xml with only CA-001!
+  writeFileSync(join(dir, '.baco/junit/unit.xml'), '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>\n');
+  writeFileSync(join(dir, '.baco/junit/api.xml'), '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>\n');
+  // 4. Run --affected -> passes, records extension, and restores full battery base reports beside the extension!
+  const aff = await cli(dir, ['--affected']);
+  assert.equal(aff.code, 0, aff.stderr + aff.stdout);
+  // 5. Run baco trace -> BOTH CA-001 (from extension) AND CA-002 (preserved from full battery) must be proven!
+  const runTraceCli = async () => {
+    const out = { stdout: '', stderr: '' };
+    const code = await main(
+      ['trace', '--spec', 'docs/specs/spec-calc.md', '--qa', 'docs/qa/qa-calc.md', '--json', '--cwd', dir],
+      { stdout: { write: (s) => { out.stdout += s; } }, stderr: { write: (s) => { out.stderr += s; } } },
+    );
+    return { code, data: JSON.parse(out.stdout) };
+  };
+  let tr = await runTraceCli();
+  assert.equal(tr.code, 0, JSON.stringify(tr.data));
+  assert.equal(tr.data.summary.proven, 2);
+  assert.equal(tr.data.cas.find((c) => c.ca === 'CA-001').status, 'proven');
+  assert.equal(tr.data.cas.find((c) => c.ca === 'CA-002').status, 'proven');
+
+  // 6. Even if api.xml/unit.xml in .baco/junit are later overwritten again while the extended stamp is still valid, trace reads the verified archive!
+  writeFileSync(join(dir, '.baco/junit/unit.xml'), '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>\n');
+  writeFileSync(join(dir, '.baco/junit/api.xml'), '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>\n');
+  tr = await runTraceCli();
+  assert.equal(tr.code, 0);
+  assert.equal(tr.data.summary.proven, 2);
+
+  // 7. Fail-closed: if code changes AFTER the extension (invalidating matchesBattery), trace must NOT trust the archive!
+  commit(dir, { 'src/app.js': 'changed after extension\n' }, 'feat: unverified change');
+  tr = await runTraceCli();
+  assert.equal(tr.data.cas.find((c) => c.ca === 'CA-002').status, 'pending');
+});

@@ -3,16 +3,19 @@
 // Shared by run-tests (writes and reuses the stamp), merge-check and trace.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { globToRegExp } from './glob.mjs';
-import { caseKey, normFile } from './junit.mjs';
+import { caseKey, normFile, parseJUnit } from './junit.mjs';
 
 export const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 // Battery stamp: written by a full `run-tests --all` (no --quick, no extra args).
 export const LOGS_DIR = '.baco/logs';
 export const STAMP_FILE = `${LOGS_DIR}/bateria-completa.json`;
+// Protected copy of the full battery's canonical JUnit XML files (verified by sha256 against the stamp)
+// so intermediate `--quick` or filtered runs before `--affected` never destroy full battery traceability.
+export const BATTERY_JUNIT_DIR = `${LOGS_DIR}/bateria-junit`;
 
 export function readStamp(root) {
   try { return JSON.parse(readFileSync(join(root, STAMP_FILE), 'utf8')); } catch { return null; }
@@ -243,4 +246,105 @@ export function acceptFlaky(reports, { root, config, head }) {
   }
   if (!flaky.length) return none;
   return { reports: reports.map((r) => ({ ...r, cases: r.cases.map((c) => marked.get(c) ?? c) })), flaky };
+}
+
+// Snapshots the full battery's verified JUnit XML reports into `.baco/logs/bateria-junit/`
+// so a later `--quick` or filtered run cannot erase full-battery traceability before `--affected`.
+export function archiveBatteryReports(root, junitDir, layers) {
+  const dest = join(root, BATTERY_JUNIT_DIR);
+  const items = [];
+  for (const l of Array.isArray(layers) ? layers : []) {
+    for (const r of Array.isArray(l?.reports) ? l.reports : []) {
+      if (typeof r?.file === 'string' && r.file && typeof r?.sha256 === 'string' && r.sha256) items.push(r);
+    }
+  }
+  if (!items.length) {
+    rmSync(dest, { recursive: true, force: true });
+    return;
+  }
+  const logsAbs = join(root, LOGS_DIR);
+  mkdirSync(logsAbs, { recursive: true });
+  const scratch = mkdtempSync(join(logsAbs, '.bateria-junit-'));
+  try {
+    for (const r of items) {
+      const src = join(junitDir, r.file);
+      if (!existsSync(src)) continue;
+      const buf = readFileSync(src);
+      if (sha256(buf) !== r.sha256) continue;
+      copyFileSync(src, join(scratch, r.file));
+    }
+    rmSync(dest, { recursive: true, force: true });
+    renameSync(scratch, dest);
+  } catch (e) {
+    rmSync(scratch, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+// Restores any full-battery base JUnit report that is missing or was overwritten in `junitDir`
+// from the sha256-verified archive `.baco/logs/bateria-junit/`.
+export function restoreBatteryReports(root, junitDir, stamp) {
+  const archiveDir = join(root, BATTERY_JUNIT_DIR);
+  if (!existsSync(archiveDir) || !Array.isArray(stamp?.layers)) return [];
+  const restored = [];
+  mkdirSync(junitDir, { recursive: true });
+  for (const l of stamp.layers) {
+    for (const r of Array.isArray(l?.reports) ? l.reports : []) {
+      if (typeof r?.file !== 'string' || !r.file || typeof r?.sha256 !== 'string' || !r.sha256) continue;
+      const target = join(junitDir, r.file);
+      let intact = false;
+      if (existsSync(target)) {
+        try { intact = sha256(readFileSync(target)) === r.sha256; } catch { intact = false; }
+      }
+      if (intact) continue;
+      const src = join(archiveDir, r.file);
+      if (!existsSync(src)) continue;
+      try {
+        if (sha256(readFileSync(src)) !== r.sha256) continue;
+        copyFileSync(src, target);
+        restored.push(r.file);
+      } catch { /* ignore unreadable archive entry */ }
+    }
+  }
+  return restored;
+}
+
+// For `baco trace` (when `--junit` was not explicitly passed): if a valid full battery stamp with
+// valid `--affected` extension(s) covers `head` (clean tree, unbroken chain, zero adverse reruns),
+// ensures every base battery report is read with its verified sha256 contents from `.baco/logs/bateria-junit/`
+// whenever the copy in `junitDir` is missing or was overwritten by a partial run. Fail-closed otherwise.
+export function withArchivedBatteryReports(reports, { root, config, head }) {
+  const stamp = readStamp(root);
+  if (!stamp || !Array.isArray(stamp.layers) || !Array.isArray(stamp.extensions) || !stamp.extensions.length) return reports;
+  const code = currentCode(root, config);
+  if (!head || code.head !== head || !matchesBattery(root, code, stamp, config)) return reports;
+  const chain = extensionChain(root, stamp, config);
+  if (!chain.ok) return reports;
+  if (classifyFailures(stamp, chain.extensions).adverse.length) return reports;
+  const archiveDir = join(root, BATTERY_JUNIT_DIR);
+  if (!existsSync(archiveDir)) return reports;
+  const junitDir = resolve(root, config?.tests?.junit_dir ?? '.baco/junit');
+  const out = [...reports];
+  const indexByFile = new Map(out.map((r, i) => [resolve(r.file), i]));
+  for (const l of stamp.layers) {
+    for (const r of Array.isArray(l?.reports) ? l.reports : []) {
+      if (typeof r?.file !== 'string' || !r.file || typeof r?.sha256 !== 'string' || !r.sha256) continue;
+      const dest = resolve(junitDir, r.file);
+      let intact = false;
+      if (existsSync(dest)) {
+        try { intact = sha256(readFileSync(dest)) === r.sha256; } catch { intact = false; }
+      }
+      if (intact && indexByFile.has(dest)) continue;
+      const src = join(archiveDir, r.file);
+      if (!existsSync(src)) continue;
+      try {
+        const buf = readFileSync(src);
+        if (sha256(buf) !== r.sha256) continue;
+        const entry = { file: dest, cases: parseJUnit(buf.toString('utf8')) };
+        if (indexByFile.has(dest)) out[indexByFile.get(dest)] = entry;
+        else { indexByFile.set(dest, out.length); out.push(entry); }
+      } catch { /* ignore unreadable archive entry */ }
+    }
+  }
+  return out;
 }
