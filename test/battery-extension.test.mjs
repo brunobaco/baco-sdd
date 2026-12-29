@@ -600,7 +600,7 @@ test('trace preserves full battery coverage after --quick overwrite and --affect
   assert.equal(tr.data.cas.find((c) => c.ca === 'CA-002').status, 'pending');
 });
 
-test('e2e ENT-022 cycle: run-tests --all -> task-close (quick empty XML) -> run-tests --affected (0 affected) -> trace preserves all criteria', async () => {
+test('e2e direct-track cycle: run-tests --all -> task-close (quick empty XML) -> run-tests --affected (0 affected) -> trace preserves all criteria', async () => {
   const specMd = `# Spec Flow
 
 | Campo | Valor |
