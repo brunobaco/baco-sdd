@@ -6,8 +6,10 @@ import { createIssue, cutTitle, findIssue, gh, ISSUE_URL, issueKey, issueMarker,
 import { fold, headings, readText, tables } from '../lib/markdown.mjs';
 import { taskIssue, taskIssues, withRow, writeAtomic, writeIssueRow } from '../lib/task-file.mjs';
 import { parentIssue } from '../lib/progress-parse.mjs';
-import { getAdapter } from '../lib/extensions.mjs';
+import { githubProject } from '../lib/config.mjs';
+import { getAdapter, isExtensionEnabled } from '../lib/extensions.mjs';
 import { readPlanYamlHeader } from '../lib/plan-yaml.mjs';
+import { readState, writeState } from '../lib/state.mjs';
 
 export const usage = 'baco publish-tasks ENT-NNN [--apply] [--no-github] [--json] [--cwd <dir>]';
 
@@ -48,6 +50,23 @@ function taskDetails(md) {
   return map;
 }
 
+function formatYamlImplementer(raw) {
+  if (typeof raw?.harness === 'string' && raw.harness.trim()) return raw.harness.trim();
+  const impl = raw?.implementer;
+  if (impl && typeof impl === 'object') {
+    const h = typeof impl.harness === 'string' ? impl.harness.trim() : '';
+    const m = typeof impl.model === 'string' ? impl.model.trim() : '';
+    const e = typeof impl.effort === 'string' ? impl.effort.trim() : '';
+    if (h || m || e) return `${h}${h && m ? ': ' : ''}${m}${(h || m) && e ? ', ' : ''}${e}`;
+  }
+  return 'conforme tabela de agentes do plano';
+}
+
+function joinYamlList(v) {
+  if (Array.isArray(v)) return v.filter((x) => x !== null && x !== undefined).map((x) => String(x).trim()).filter(Boolean).join(', ');
+  return String(v ?? '').trim();
+}
+
 export function parsePlanTasks(planMd) {
   const details = taskDetails(planMd);
   const titleLine = /^#\s+Plano\s*\|\s*(.+)$/m.exec(planMd)?.[1]?.trim() ?? '';
@@ -59,23 +78,27 @@ export function parsePlanTasks(planMd) {
       const id = strip(raw?.id).toUpperCase();
       if (!TASK_ID.test(id) || tasks.some((t) => t.id === id)) continue;
       const det = details.get(id) ?? {};
-      const cas = Array.isArray(raw.cas) ? raw.cas.join(', ') : String(raw.cas ?? '').trim();
-      const files = Array.isArray(raw.files) ? raw.files.join(', ') : String(raw.files ?? '').trim();
-      const deps = Array.isArray(raw.depends_on) ? raw.depends_on.join(', ') : String(raw.depends_on ?? '').trim();
+      const cas = joinYamlList(raw.cas);
+      const files = joinYamlList(raw.files);
+      const tests = joinYamlList(raw.tests);
+      const deps = joinYamlList(raw.depends_on);
+      const risk = typeof raw.risk === 'string' && raw.risk.trim() ? raw.risk.trim() : 'padrão';
+      const level = typeof raw.level === 'string' && raw.level.trim() ? raw.level.trim() : 'medio/medio';
+      const part = typeof raw.part === 'string' && raw.part.trim() ? raw.part.trim() : null;
       tasks.push({
         id,
         cas: cas || 'nenhum',
         resultado: det.resultado || String(raw.title ?? '').trim() || 'a definir conforme plano.md',
         files: files || 'a definir pelo implementador',
-        classe: String(raw.risk ?? 'padrão').trim(),
-        level: String(raw.level ?? 'medio/medio').trim(),
-        harness: String(raw.harness ?? 'conforme tabela de agentes do plano').trim(),
-        parte: raw.part ? String(raw.part).trim() : null,
+        classe: risk,
+        level,
+        harness: formatYamlImplementer(raw),
+        parte: part,
         lane: String(raw.lane ?? 'A').trim(),
         deps: deps || 'nenhuma',
         parada: det.parada || (raw.human_stop ? 'sim' : 'não'),
         criterio: det.criterio || 'todos os CAs e testes da tarefa passando',
-        testes: det.testes || 'a definir pelo implementador',
+        testes: tests || det.testes || 'a definir pelo implementador',
         consome: det.consome || 'código existente e tarefas predecessoras',
         produz: det.produz || 'comportamento descrito no resultado esperado',
         origens: det.origens ?? [],
@@ -196,7 +219,10 @@ function ensureParentLine(progressFile, url) {
 function publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data }) {
   const auth = gh(['auth', 'status'], root);
   const progressFile = join(dir, 'progresso.md');
-  let parentUrl = existsSync(progressFile) ? parentIssue(readText(progressFile)) : null;
+  let deliveryState = null;
+  try { deliveryState = readState(root, ent); } catch { deliveryState = null; }
+  const stateParent = typeof deliveryState?.parent_issue === 'string' ? ISSUE_URL.exec(deliveryState.parent_issue)?.[0] ?? null : null;
+  let parentUrl = stateParent ?? (existsSync(progressFile) ? parentIssue(readText(progressFile)) : null);
   // The parent issue names the repository; without one yet, it is the repository of this folder.
   const view = auth.ok && !parentUrl ? gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], root) : null;
   const repo = auth.ok ? repoOf(parentUrl) ?? view.stdout.trim() : null;
@@ -212,6 +238,10 @@ function publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data 
   }
   if (parentUrl) {
     data.parentIssue = parentUrl;
+    if (deliveryState && deliveryState.parent_issue !== parentUrl) {
+      deliveryState.parent_issue = parentUrl;
+      writeState(root, deliveryState);
+    }
     ensureParentLine(progressFile, parentUrl);
   }
   for (const t of planned) {
@@ -305,7 +335,7 @@ export async function run(args, ctx) {
       try { reason = publishIssues({ ent, root, dir, planPath, deliveryTitle, planned, data }); } finally { lock.release(); } // board takes it too
     }
     if (reason) messages.push({ key: 'publish.gh_fallback', params: { reason } });
-    if (lock && !reason && config.github?.project && boardExt?.run) {
+    if (lock && !reason && isExtensionEnabled(config, 'board') && githubProject(config) && boardExt?.run) {
       try {
         const b = await boardExt.run({ _: [ent], flags: { apply: true } }, ctx);
         data.board = { code: b.code };

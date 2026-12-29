@@ -822,3 +822,180 @@ test('board-sync hook derives root from edited filePath (not cwd), enforces shor
   assert.equal(r.status, 0);
   assert.match(r.stderr, /baco board-sync:/);
 });
+
+test('v2 board sync: publish-tasks syncs via extensions.board, persists parent_issue in state JSON, board reads state statuses, and state set/render triggers board sync', async (t) => {
+  const v2Config = `schema_version: 2
+tracker: [files, github]
+gates:
+  plan: false
+branches:
+  main: main
+  integration: develop
+extensions:
+  board:
+    enabled: true
+    owner: acme
+    number: 9
+`;
+  const repo = await makeRepo({
+    '.gitignore': '.baco/logs/\n.baco/state/\n',
+    '.baco/config.yaml': v2Config,
+    'docs/entregas/ENT-002-v2/plano.md': `# Plano | ENT-002 Demo v2
+
+\`\`\`yaml baco-plan
+schema_version: 2
+delivery: ENT-002
+slug: v2
+track: padrao
+base: "1234567"
+specs:
+  - path: docs/specs/spec-a.md
+    version: "1.0"
+tasks:
+  - id: T-001
+    title: Primeira tarefa
+    part: backend
+    risk: padrao
+    lane: A
+    cas: [CA-001]
+    files: [src/a.js]
+    tests: [tests/a.test.js]
+  - id: T-002
+    title: Segunda tarefa
+    part: frontend
+    risk: mecanica
+    lane: B
+    cas: [CA-002]
+    files: [src/b.js]
+    tests: [tests/b.test.js]
+  - id: T-003
+    title: Terceira tarefa
+    part: teste
+    risk: mecanica
+    lane: C
+    cas: [CA-003]
+    files: [tests/c.test.js]
+    tests: [tests/c.test.js]
+\`\`\`
+`,
+  });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+
+  const stateFile = join(repo, '.baco/logs/fake-gh-v2.json');
+  const { bin } = makeFakeGh(t, `
+    const fs = require('fs');
+    const path = ${JSON.stringify(stateFile)};
+    const args = process.argv.slice(2);
+    fs.mkdirSync(${JSON.stringify(join(repo, '.baco/logs'))}, { recursive: true });
+    const db = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, 'utf8')) : { next: 10, issues: [], board: {} };
+    const save = () => fs.writeFileSync(path, JSON.stringify(db));
+    if (args[0] === 'auth') process.exit(0);
+    if (args[0] === 'repo' && args[1] === 'view') { process.stdout.write('acme/app\\n'); process.exit(0); }
+    if (args[0] === 'issue' && args[1] === 'list') { process.stdout.write(JSON.stringify(db.issues)); process.exit(0); }
+    if (args[0] === 'issue' && args[1] === 'create') {
+      const n = db.next++;
+      const url = 'https://github.com/acme/app/issues/' + n;
+      const title = args[args.indexOf('--title') + 1];
+      const body = args[args.indexOf('--body') + 1];
+      db.issues.push({ url, title, body });
+      save();
+      process.stdout.write(url + '\\n');
+      process.exit(0);
+    }
+    if (args[0] === 'api') { process.stdout.write('100\\n'); process.exit(0); }
+    if (args[0] === 'project' && args[1] === 'item-edit') {
+      const url = args[args.indexOf('--url') + 1];
+      const val = args[args.indexOf('--value') + 1];
+      db.board[url] = val;
+      save();
+      process.exit(0);
+    }
+    if (args[0] === 'project' && args[1] === 'item-list') {
+      const items = Object.entries(db.board).map(([url, status]) => ({ content: { url }, status }));
+      process.stdout.write(JSON.stringify({ items }));
+      process.exit(0);
+    }
+    process.exit(1);
+  `);
+  const prevGh = process.env.BACO_GH;
+  process.env.BACO_GH = bin;
+  t.after(() => { if (prevGh === undefined) delete process.env.BACO_GH; else process.env.BACO_GH = prevGh; });
+
+  // 1. Initialize v2 JSON state and render progresso.md
+  assert.equal(await main(['state', 'init', 'ENT-002', '--track', 'padrao', '--stage', 'plan', '--status', 'waiting_human', '--cwd', repo], capture().io), 0);
+  assert.equal(await main(['state', 'render', 'ENT-002', '--cwd', repo], capture().io), 0);
+
+  // 2. publish-tasks --apply creates parent + task issues, saves parent_issue in state JSON, and syncs extensions.board!
+  const pub = capture();
+  assert.equal(await main(['publish-tasks', 'ENT-002', '--apply', '--json', '--cwd', repo], pub.io), 0, pub.out.stderr);
+  const pubData = JSON.parse(pub.out.stdout);
+  assert.equal(pubData.parentIssue, 'https://github.com/acme/app/issues/10');
+  assert.equal(pubData.board?.code, 0, 'publish-tasks must sync extensions.board in v2');
+  const st1 = JSON.parse(readFileSync(join(repo, '.baco/state/ENT-002.json'), 'utf8'));
+  assert.equal(st1.parent_issue, 'https://github.com/acme/app/issues/10');
+
+  // 3. state set updates tasks (running, reviewing, merged) and triggers board sync directly
+  const setRes = capture();
+  assert.equal(await main(['state', 'set', 'ENT-002', '--stage', 'execute', '--status', 'running', '--task', 'T-001:merged', '--task', 'T-002:running', '--task', 'T-003:reviewing', '--json', '--cwd', repo], setRes.io), 0, setRes.out.stderr);
+  const setData = JSON.parse(setRes.out.stdout);
+  assert.equal(setData.boardSync?.ok, true);
+  const boardAfterSet = JSON.parse(readFileSync(stateFile, 'utf8')).board;
+  assert.equal(boardAfterSet['https://github.com/acme/app/issues/10'], 'In progress');
+  assert.equal(boardAfterSet['https://github.com/acme/app/issues/11'], 'Done');
+  assert.equal(boardAfterSet['https://github.com/acme/app/issues/12'], 'In progress');
+  assert.equal(boardAfterSet['https://github.com/acme/app/issues/13'], 'In review');
+
+  // 4. state render preserves `- **Issue mãe:**` in progresso.md
+  assert.equal(await main(['state', 'render', 'ENT-002', '--cwd', repo], capture().io), 0);
+  const rendered = readFileSync(join(repo, 'docs/entregas/ENT-002-v2/progresso.md'), 'utf8');
+  assert.match(rendered, /- \*\*Issue mãe:\*\* https:\/\/github\.com\/acme\/app\/issues\/10/);
+});
+
+test('board-sync hook detects baco state set/render CLI calls and cd-prefixed commands across Codex, Claude Code and Antigravity', async (t) => {
+  const repo = await makeRepo({
+    '.baco/config.yaml': `schema_version: 2\ntracker: [files, github]\nextensions:\n  board:\n    enabled: true\n    owner: acme\n    number: 9\n`,
+    'docs/entregas/ENT-005-app/plano.md': '# Plano\n',
+  });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+
+  const spawned = [];
+  const spawnFn = (_cmd, args) => { spawned.push(args); return { unref() {} }; };
+
+  // Codex Bash running `cd <repo> && baco state set ENT-005 --task T-001:running`
+  const okCodex = maybeSyncBoard({
+    host: 'codex',
+    tool: 'Bash',
+    cwd: '/tmp',
+    command: `cd ${repo} && node /opt/baco/baco.mjs state set ENT-005 --task T-001:running`,
+    subagent: () => false,
+  }, { spawnFn, nowFn: () => 1_000 });
+  assert.equal(okCodex, true);
+  assert.equal(spawned.at(-1)[2], 'ENT-005');
+  assert.equal(spawned.at(-1)[3], repo);
+
+  // Clean lock between host checks
+  rmSync(join(repo, '.baco/logs/quadro-sync-ENT-005.lock'), { force: true });
+
+  // Antigravity run_command with `--cwd`
+  const okAgy = maybeSyncBoard({
+    host: 'antigravity',
+    tool: 'run_command',
+    cwd: '/tmp',
+    command: `baco state render ENT-005 --cwd ${repo}`,
+    subagent: () => false,
+  }, { spawnFn, nowFn: () => 2_000 });
+  assert.equal(okAgy, true);
+  assert.equal(spawned.at(-1)[2], 'ENT-005');
+
+  rmSync(join(repo, '.baco/logs/quadro-sync-ENT-005.lock'), { force: true });
+
+  // Claude Code Bash with `baco state set`
+  const okClaude = maybeSyncBoard({
+    host: 'claude',
+    tool: 'Bash',
+    cwd: repo,
+    command: 'baco state set ENT-005 --stage deliver',
+    subagent: () => false,
+  }, { spawnFn, nowFn: () => 3_000 });
+  assert.equal(okClaude, true);
+});

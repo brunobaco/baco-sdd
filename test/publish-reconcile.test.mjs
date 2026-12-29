@@ -316,3 +316,70 @@ process.exit(0);
   assert.equal(board.data.items.some(it => it.task === 'INT-02'), false);
   assert.equal(board.data.items.some(it => it.kind === 'task' && it.task === 'INT-01' && it.url === 'https://github.com/acme/demo/issues/42'), true);
 });
+
+test('publish-tasks reads files, tests, part, risk, harness and level directly from yaml baco-plan without prose duplication', async (t) => {
+  const root = await makeRepo({
+    '.gitignore': '.baco/logs/\n',
+    '.baco/config.yaml': 'schema_version: 2\ntracker: [files]\ngates:\n  plan: false\n',
+    'docs/specs/spec-demo.md': SPEC,
+  }, t);
+  git(['switch', '-q', '-c', 'baco/ENT-001'], root);
+  const base = revParse('HEAD', root);
+  const yamlPlan = `# Plano | ENT-001 Demo v2
+
+\`\`\`yaml baco-plan
+schema_version: 2
+delivery: ENT-001
+slug: demo-v2
+track: padrao
+base: ${base}
+specs:
+  - path: docs/specs/spec-demo.md
+    version: "1.0"
+tasks:
+  - id: T-001
+    title: Criar endpoint de itens
+    part: backend
+    risk: padrao
+    level: medio/alto
+    harness: "codex: gpt-6.3-astra, high"
+    lane: A
+    depends_on: []
+    cas: [CA-001]
+    files: [src/server/items.ts, src/server/routes.ts]
+    tests: [tests/unit/items.test.ts, tests/integration/items.spec.ts]
+  - id: T-002
+    title: Listar itens na tela
+    part: frontend
+    risk: mecanica
+    lane: B
+    depends_on: [T-001]
+    cas: [CA-002]
+    files:
+      - src/web/ItemsList.tsx
+    tests:
+      - tests/e2e/items.spec.ts
+    implementer: { harness: claude-code, model: claude-sonnet-5-6, effort: medium }
+\`\`\`
+`;
+  commit(root, { [`${ENT}/plano.md`]: yamlPlan }, 'add yaml plan');
+
+  const applied = await cli(root, 'publish-tasks', 'ENT-001', '--apply', '--no-github');
+  assert.equal(applied.code, 0, applied.err);
+  assert.deepEqual(applied.data.created, ['T-001', 'T-002']);
+
+  const t1 = read(root, `${ENT}/tarefas/T-001.md`);
+  assert.match(t1, /\| Parte \| `backend` \|/);
+  assert.match(t1, /\| Classe \| `padrao` \|/);
+  assert.match(t1, /\| Nível\/esforço \| `medio\/alto` \|/);
+  assert.match(t1, /\| Harness e modelo \| `codex: gpt-6\.3-astra, high` \|/);
+  assert.match(t1, /\| Arquivos prováveis \| `src\/server\/items\.ts, src\/server\/routes\.ts` \|/);
+  assert.match(t1, /## Testes da tarefa\n\n- tests\/unit\/items\.test\.ts, tests\/integration\/items\.spec\.ts/);
+
+  const t2 = read(root, `${ENT}/tarefas/T-002.md`);
+  assert.match(t2, /\| Parte \| `frontend` \|/);
+  assert.match(t2, /\| Classe \| `mecanica` \|/);
+  assert.match(t2, /\| Harness e modelo \| `claude-code: claude-sonnet-5-6, medium` \|/);
+  assert.match(t2, /\| Arquivos prováveis \| `src\/web\/ItemsList\.tsx` \|/);
+  assert.match(t2, /## Testes da tarefa\n\n- tests\/e2e\/items\.spec\.ts/);
+});

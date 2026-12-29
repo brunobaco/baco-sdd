@@ -7,6 +7,7 @@ import { fold, headings, readText, tables } from '../../../core/lib/markdown.mjs
 import { isAncestor, refExists, showFile } from '../../../core/lib/git.mjs';
 import { correctionTitle, createCorrectionIssue, findIssue, gh, ISSUE_URL, issueKey, listIssues, repoOf } from '../../../core/lib/github-issues.mjs';
 import { clean, CORRECTION, landedTasks, skipBoard, targetRefs, taskIssue, taskIssues, testOnlyCorrection, writeIssueRow } from '../../../core/lib/task-file.mjs';
+import { readState } from '../../../core/lib/state.mjs';
 import { acquireBoardLock, envMs, linkAndNote, lockError, needsLink, readRecord, recordedIssue, recordRel, rememberIssue, saveRecord } from '../lib/board-state.mjs';
 
 export { taskIssue, taskIssues };
@@ -84,10 +85,20 @@ export function readProgress(md) {
 // started (building, fix round). Out of the table, merged when its last log row starts with FEITO or
 // FEITO_COM_RESSALVAS (a note may follow the state), started for any other logged state, published
 // otherwise. States are read by their leading word, so a note after them never holds the board back.
+// Maps a task status stored in `.baco/state/<ENT-NNN>.json` to a board column state.
+export function stateTaskStatus(raw) {
+  const s = fold(String(raw ?? '')).trim().replace(/[\s-]+/g, '_');
+  if (!s || s === 'pending' || s === 'backlog' || s === 'published' || s === 'aguardando') return 'published';
+  if (s === 'merged' || s === 'done' || s === 'concluido' || s === 'concluida' || s === 'feito' || s === 'juntada') return 'merged';
+  if (s === 'reviewing' || s === 'review' || s === 'in_review' || s === 'revisao' || s === 'waiting_human' || s === 'esperando') return 'review';
+  return 'started';
+}
+
 const MERGED_STEP = /^(juntad|feito|merged|done)/;
 const MERGED_LOG = /^FEITO(_COM_RESSALVAS)?(?![A-Z_])/;
-function taskState(id, andamento, registro, gitMerged = new Set()) {
+function taskState(id, andamento, registro, gitMerged = new Set(), stateTasks = new Map()) {
   if (gitMerged.has(id)) return 'merged';
+  if (stateTasks.has(id)) return stateTasks.get(id);
   if (andamento.has(id)) {
     const step = andamento.get(id);
     if (MERGED_STEP.test(step)) return 'merged';
@@ -125,15 +136,15 @@ export function gitMergedTasks(root, entId, ids) {
 // a task is merged when its file is already in the target branch (`landed`); one that is not there yet
 // (an adjustment asked for after the merge) follows its own state, and the parent stays merged.
 // `closed` marks delivered work: its card is never added to the board again.
-export function boardItems({ parentUrl, tasks, started, reviewing, merged, andamento, registro, status, gitMerged = new Set() }) {
+export function boardItems({ parentUrl, tasks, started, reviewing, merged, andamento, registro, status, gitMerged = new Set(), stateTasks = new Map() }) {
   const items = [];
-  const anyTask = tasks.some((t) => andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id));
+  const anyTask = tasks.some((t) => andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id) || (stateTasks.has(t.id) && stateTasks.get(t.id) !== 'published'));
   if (parentUrl) {
     const state = merged ? 'merged' : reviewing ? 'review' : started || anyTask ? 'started' : 'published';
     items.push({ kind: 'parent', task: null, url: parentUrl, state, status: status[state], closed: merged });
   }
   for (const t of tasks) {
-    const state = merged && t.landed ? 'merged' : taskState(t.id, andamento, registro, gitMerged);
+    const state = merged && t.landed ? 'merged' : taskState(t.id, andamento, registro, gitMerged, stateTasks);
     for (const url of t.urls ?? [t.url]) {
       if (items.some((it) => it.url === url)) continue;
       items.push({ kind: 'task', task: t.id, url, state, status: status[state], closed: t.landed === true && state === 'merged' });
@@ -406,9 +417,30 @@ function readDelivery(ctx, entId, dir, project, record) {
   const { root, config } = ctx;
   const progressPath = join(dir, 'progresso.md');
   const progressMd = existsSync(progressPath) ? readText(progressPath) : '';
-  const parentUrl = parentIssue(progressMd);
-  const { andamento, registro, started } = readProgress(progressMd);
-  const reviewing = /^\s*[-*]\s+\*\*revisao da entrega:\*\*\s+`?em andamento`?\s*$/m.test(fold(progressMd));
+  let state = null;
+  try { state = readState(root, entId); } catch { state = null; }
+  const stateParent = typeof state?.parent_issue === 'string' ? ISSUE_URL.exec(state.parent_issue)?.[0] ?? null : null;
+  const parentUrl = stateParent || parentIssue(progressMd);
+  const { andamento, registro, started: progressStarted } = readProgress(progressMd);
+  const stateTasks = new Map();
+  if (state?.tasks && typeof state.tasks === 'object') {
+    for (const [id, info] of Object.entries(state.tasks)) {
+      if (info && typeof info === 'object' && typeof info.status === 'string') {
+        stateTasks.set(id, stateTaskStatus(info.status));
+      }
+    }
+  }
+  const stateStarted = Boolean(state && (
+    state.status === 'running' ||
+    ['execute', 'deliver', 'reconcile'].includes(state.stage) ||
+    [...stateTasks.values()].some((v) => v !== 'published')
+  ));
+  const stateReviewing = Boolean(state && (
+    state.stage === 'deliver' ||
+    (Array.isArray(state.reviews?.rounds) && state.reviews.rounds.length > 0 && state.stage !== 'reconcile')
+  ));
+  const started = progressStarted || stateStarted;
+  const reviewing = stateReviewing || /^\s*[-*]\s+\*\*revisao da entrega:\*\*\s+`?em andamento`?\s*$/m.test(fold(progressMd));
   const taskDir = join(dir, 'tarefas');
   const names = existsSync(taskDir) ? readdirSync(taskDir).filter((n) => TASK_FILE.test(n)) : [];
   names.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -434,12 +466,13 @@ function readDelivery(ctx, entId, dir, project, record) {
   const relOf = (name) => relative(root, join(dir, name)).split(sep).join('/');
   const merged = deliveryMerged(root, config, entId, relOf('plano.md')) || recordsLanded(root, config, entId, relOf('progresso.md'));
   const gitMerged = gitMergedTasks(root, entId, tasks.filter((t) => !(merged && t.landed)).map((t) => t.id));
-  const noIssue = tasks.filter((t) => !t.urls.length && (andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id)));
+  const activeInState = (id) => stateTasks.has(id) && stateTasks.get(id) !== 'published';
+  const noIssue = tasks.filter((t) => !t.urls.length && (activeInState(t.id) || andamento.has(t.id) || registro.has(t.id) || gitMerged.has(t.id)));
   const toCreate = parentUrl ? noIssue : [];
-  for (const t of toCreate) t.state = taskState(t.id, andamento, registro, gitMerged);
+  for (const t of toCreate) t.state = taskState(t.id, andamento, registro, gitMerged, stateTasks);
   const items = () => boardItems({
     parentUrl, tasks: tasks.filter((t) => t.urls.length), started: started || toCreate.length > 0,
-    reviewing, merged, andamento, registro, status: project.status, gitMerged,
+    reviewing, merged, andamento, registro, status: project.status, gitMerged, stateTasks,
   });
   return { parentUrl, tasks, missing, restore, toCreate, noParent: parentUrl ? [] : noIssue.map((t) => t.id), items };
 }

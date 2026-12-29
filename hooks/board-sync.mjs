@@ -50,6 +50,7 @@ function bacoRootFromDir(startDir) {
     if (parent === cur) break;
     cur = parent;
   }
+  if (!existsSync(startDir)) return null;
   try {
     const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: startDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return top !== '' && hasConfig(top) ? top : null;
@@ -175,13 +176,48 @@ export function runBoardSyncWorker({ entId, root, execFn = spawnSync, maxRounds 
   return rounds;
 }
 
+const CD_LITERAL_RE = /(?:^|[;&|]\s*)cd\s+(?:"([^"$`]+)"|'([^']+)'|([^\s;&|"$`~]+))/g;
+const STATE_CLI_RE = /\b(?:baco(?:\.mjs)?)\s+state\s+(?:set|render)\s+(ENT-\d{3})\b([^\n;&|]*)/g;
+const CWD_FLAG_RE = /--cwd(?:=|\s+)(?:"([^"$`]+)"|'([^']+)'|([^\s;&|"$`~]+))/;
+
+// Extracts synthetic `.baco/state/<ENT-NNN>.json` targets from shell invocations of
+// `baco state set|render <ENT-NNN>` (with optional `cd <dir> &&` or `--cwd <dir>`),
+// and resolves relative `shellWrites` paths after a literal `cd <dir>`.
+export function extractShellBoardPaths(command, fallbackCwd = '') {
+  if (typeof command !== 'string' || !command.trim()) return [];
+  let cdDir = null;
+  for (const m of command.matchAll(CD_LITERAL_RE)) {
+    const raw = m[1] ?? m[2] ?? m[3];
+    if (raw && !raw.startsWith('-')) cdDir = isAbsolute(raw) ? raw : resolve(cdDir || fallbackCwd || process.cwd(), raw);
+  }
+  const out = [];
+  for (const m of command.matchAll(STATE_CLI_RE)) {
+    const entId = m[1];
+    const rest = m[2] ?? '';
+    const cwdMatch = CWD_FLAG_RE.exec(rest);
+    const flagDir = cwdMatch ? (cwdMatch[1] ?? cwdMatch[2] ?? cwdMatch[3]) : null;
+    const base = flagDir
+      ? (isAbsolute(flagDir) ? flagDir : resolve(cdDir || fallbackCwd || process.cwd(), flagDir))
+      : (cdDir || fallbackCwd || process.cwd());
+    out.push(join(base, '.baco', 'state', `${entId}.json`));
+  }
+  const writes = shellWrites(command).targets
+    .filter((t) => !t.expands && !t.glob && !t.tilde)
+    .map((t) => {
+      if (!t.afterCd || isAbsolute(t.value)) return t.value;
+      return cdDir ? resolve(cdDir, t.value) : null;
+    })
+    .filter(Boolean);
+  out.push(...writes);
+  return out;
+}
+
 export function maybeSyncBoard(hook, options) {
   if (!hook || hook.subagent()) return false;
   let paths = hook.patchPaths ?? [hook.filePath];
-  if (hook.host === 'codex' && hook.tool === 'Bash' && hook.command) {
-    paths = shellWrites(hook.command).targets
-      .filter(t => !t.expands && !t.glob && !t.tilde && (!t.afterCd || isAbsolute(t.value)))
-      .map(t => t.value);
+  if (hook.command && (hook.tool === 'Bash' || hook.tool === 'run_command' || hook.host === 'codex')) {
+    const fromShell = extractShellBoardPaths(hook.command, hook.cwd);
+    paths = hook.host === 'codex' && hook.tool === 'Bash' ? fromShell : [...paths, ...fromShell];
   }
   let scheduled = false;
   for (const filePath of new Set(paths)) {
@@ -198,7 +234,7 @@ function syncFile(hook, { spawnFn = spawn, nowFn = () => Date.now(), ttlMs = DEF
     ? hook.filePath
     : resolve(hook.cwd || process.cwd(), hook.filePath);
   const startDir = dirname(absFile);
-  const root = bacoRootFromDir(existsSync(startDir) ? startDir : (hook.cwd || process.cwd()));
+  const root = bacoRootFromDir(startDir) ?? bacoRootFromDir(hook.cwd || process.cwd());
   if (!root) return false;
   const config = loadConfig(root);
   if (!isExtensionEnabled(config, 'board') || !githubProject(config)) return false;

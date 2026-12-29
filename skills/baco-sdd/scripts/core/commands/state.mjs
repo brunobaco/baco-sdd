@@ -2,12 +2,30 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
+import { githubProject } from '../lib/config.mjs';
+import { getAdapter, isExtensionEnabled } from '../lib/extensions.mjs';
 import { createInitialState, readState, renderProgressMd, renderResumeSummary, STAGES, statePath, STATUSES, TRACKS, writeState } from '../lib/state.mjs';
 import { formatZoned } from '../lib/time.mjs';
 
-export const usage = 'baco state init|show|set|render <ENT-NNN> [--track direta|padrao|critica] [--stage <stage>] [--status <status>] [--base <sha>] [--slug <slug>] [--branch <branch>] [--conductor <id>] [--task <ID>:<status>]... [--resume] [--json] [--cwd <dir>]';
+export const usage = 'baco state init|show|set|render <ENT-NNN> [--track direta|padrao|critica] [--stage <stage>] [--status <status>] [--base <sha>] [--slug <slug>] [--branch <branch>] [--parent-issue <url>] [--conductor <id>] [--task <ID>:<status>]... [--no-board] [--resume] [--json] [--cwd <dir>]';
 
 const bad = () => ({ code: 64, data: {}, messages: [{ key: 'cli.usage', params: { usage } }] });
+
+// Best-effort GitHub Project board sync when extensions.board is enabled and configured.
+// Never fails `baco state set|render`; idempotent (`board --apply` makes zero gh calls when unchanged).
+async function syncBoardBestEffort(ent, args, ctx) {
+  if (args.flags['no-board'] === true) return null;
+  if (!isExtensionEnabled(ctx.config, 'board') || !githubProject(ctx.config)) return null;
+  const boardExt = getAdapter(ctx, 'board');
+  if (!boardExt?.run) return null;
+  try {
+    const b = await boardExt.run({ _: [ent], flags: { apply: true } }, ctx);
+    const failed = (b.data?.applyFailed?.length ?? 0) + (b.data?.issueFailed?.length ?? 0);
+    return { ok: b.code === 0, applied: b.data?.applied?.length ?? 0, failed: b.code === 0 ? failed : Math.max(1, failed) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
 
 export async function run(args, ctx) {
   const [sub, ent] = args._;
@@ -28,6 +46,7 @@ export async function run(args, ctx) {
       status,
       branch: typeof args.flags.branch === 'string' ? args.flags.branch : `baco/${ent}`,
       baseSha: typeof args.flags.base === 'string' ? args.flags.base : null,
+      parentIssue: typeof args.flags['parent-issue'] === 'string' && args.flags['parent-issue'].trim() ? args.flags['parent-issue'].trim() : null,
       now,
     });
     const saved = writeState(root, initial);
@@ -63,6 +82,9 @@ export async function run(args, ctx) {
       if (!STATUSES.includes(args.flags.status)) return bad();
       next.status = args.flags.status;
     }
+    if (typeof args.flags['parent-issue'] === 'string' && args.flags['parent-issue'].trim()) {
+      next.parent_issue = args.flags['parent-issue'].trim();
+    }
     if (typeof args.flags.conductor === 'string') {
       const [h, sid] = args.flags.conductor.includes(':') ? args.flags.conductor.split(':', 2) : [null, args.flags.conductor];
       next.conductor = { ...(next.conductor ?? { handovers: [] }), harness: h || next.conductor?.harness || null, session_id: sid };
@@ -74,14 +96,18 @@ export async function run(args, ctx) {
     }
     next.updated_at = formatZoned(now);
     const saved = writeState(root, next);
-    return { code: 0, data: saved.state, messages: [{ key: 'state.updated', params: { ent, path: saved.rel, stage: next.stage, status: next.status } }] };
+    const boardSync = await syncBoardBestEffort(ent, args, ctx);
+    const data = boardSync ? { ...saved.state, boardSync } : saved.state;
+    return { code: 0, data, messages: [{ key: 'state.updated', params: { ent, path: saved.rel, stage: next.stage, status: next.status } }] };
   }
 
   if (sub === 'render') {
     const dir = deliveryDir(root, config, ent);
     const out = join(dir, 'progresso.md');
     writeFileSync(out, renderProgressMd(current));
-    return { code: 0, data: { file: out, delivery: ent }, messages: [{ key: 'state.rendered', params: { path: out, state: statePath(root, ent) } }] };
+    const boardSync = await syncBoardBestEffort(ent, args, ctx);
+    const data = { file: out, delivery: ent, ...(boardSync ? { boardSync } : {}) };
+    return { code: 0, data, messages: [{ key: 'state.rendered', params: { path: out, state: statePath(root, ent) } }] };
   }
 
   return bad();
