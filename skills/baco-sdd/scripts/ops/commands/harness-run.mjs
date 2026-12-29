@@ -47,7 +47,7 @@ export const RESUME_PROMPT = {
   reader: 'Esse comando foi negado e não será liberado: aqui você só lê. Siga a instrução original sem ele.',
   implementer: 'Esse comando foi negado e não será liberado. Siga a tarefa sem ele.',
 };
-const EFFORT = { alto: 'high', medio: 'medium', baixo: 'low', high: 'high', medium: 'medium', low: 'low' };
+const EFFORT = { alto: 'high', medio: 'medium', baixo: 'low', high: 'high', medium: 'medium', low: 'low', xhigh: 'xhigh', max: 'max' };
 const CLAUDE_TOOLS = 'Read,Glob,Grep,Bash';
 const CLAUDE_ALLOWED = 'Read,Glob,Grep,Bash(git diff *),Bash(git show *),Bash(git log *),Bash(git blame *),Bash(git status*),Bash(git rev-parse *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(pwd)';
 // A Claude Code builder (another tool conducting): the edit tools, reading, `node` for the test
@@ -130,7 +130,10 @@ function listStates(dir) {
 function argvOf(st) {
   if (st.tool === 'antigravity') {
     const resume = st.conversation ? ['--conversation', st.conversation] : [];
-    const rest = st.mode === 'implementer' ? st.callArgs : ['--settings', READ_RULES, '--model', st.model, '--output-format', 'json'];
+    const effortArg = st.effort && EFFORT[st.effort] ? ['--effort', EFFORT[st.effort]] : [];
+    const rest = st.mode === 'implementer'
+      ? (Array.isArray(st.callArgs) && st.callArgs.includes('--effort') ? st.callArgs : [...st.callArgs, ...effortArg])
+      : ['--settings', READ_RULES, '--model', st.model, ...effortArg, '--output-format', 'json'];
     return ['-p', st.currentPrompt, ...resume, ...rest];
   }
   if (st.tool === 'codex') {
@@ -284,7 +287,7 @@ async function startOne(c, ctx, root) {
 
   let picked;
   try {
-    picked = pickAccount({ config: ctx.config, harness: v.harness, model: v.model, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date() });
+    picked = pickAccount({ config: ctx.config, harness: v.harness, model: v.model, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date(), noMcp: tool === 'antigravity' && !implementer });
   } catch (e) {
     return refuse('account.mirror_failed', { harness: v.harness, message: e?.message ?? String(e) });
   }
@@ -555,7 +558,7 @@ async function settle(st, ctx) {
     st.tried = [...(st.tried ?? []), st.account];
     let next;
     try {
-      next = pickAccount({ config: ctx.config, harness: st.harness, model: st.model, root: ctx.root, env, now, tried: st.tried });
+      next = pickAccount({ config: ctx.config, harness: st.harness, model: st.model, root: ctx.root, env, now, tried: st.tried, noMcp: st.tool === 'antigravity' && st.mode !== 'implementer' });
     } catch (e) {
       notes.push({ key: 'account.mirror_failed', params: { harness: st.harness, message: e.message } });
       next = { code: 1 };

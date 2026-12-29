@@ -237,5 +237,6 @@ test('compareEffort: refuses only when both efforts are known and differ', () =>
   assert.equal(compareEffort({ planned: null, tool: 'codex', model: 'm', effort: 'low' }).ok, true);
   assert.equal(compareEffort({ planned: { model: 'gemini-4-neon-high', effort: 'high' }, tool: 'antigravity', model: 'gemini-4-neon-medium', effort: 'alto' }).ok, false, 'the model name decides on Antigravity');
   assert.equal(compareEffort({ planned: { model: 'gemini-4-neon-high', effort: 'high' }, tool: 'antigravity', model: 'gemini-4-neon-high', effort: 'baixo' }).ok, true);
-  assert.equal(compareEffort({ planned: { model: 'gemini-4-neon-high', effort: 'high' }, tool: 'antigravity', model: 'gemini-4-neon', effort: 'baixo' }).ok, true, 'a model with no suffix proves nothing');
+  assert.equal(compareEffort({ planned: { model: 'gemini-4-neon-high', effort: 'high' }, tool: 'antigravity', model: 'gemini-4-neon', effort: 'baixo' }).ok, false, 'a model with no suffix uses explicit --effort');
+  assert.equal(compareEffort({ planned: { model: 'gemini-4-neon-high', effort: 'high' }, tool: 'antigravity', model: 'gemini-4-neon', effort: undefined }).ok, true, 'neither suffix nor --effort proves nothing');
 });

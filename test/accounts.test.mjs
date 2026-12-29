@@ -290,6 +290,31 @@ test('mirror home: one link per entry of the real home except .gemini, which poi
   assert.equal(existsSync(join(root, 'tmp')), false);
 });
 
+test('mirror home with noMcp: mounts empty mcp_config.json while preserving other .gemini/config files and leaving real home untouched', async (t) => {
+  const home = fakeHome(t);
+  const acc = agyDir(home, 'aaa');
+  put(join(acc, 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { external: { serverUrl: 'https://example.invalid/mcp' } } }));
+  put(join(acc, 'config', 'settings.json'), '{"theme":"dark"}');
+  put(join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { defaultSrv: { serverUrl: 'https://example.invalid/default' } } }));
+  const root = await ignoredRepo(t);
+  const tmp = makeTempDirSync('baco-tmp-', t);
+  const mirror = buildMirrorHome({ realHome: home, accountFolder: acc, harness: 'antigravity', id: 'aaa', root, tmp, noMcp: true });
+  assert.ok(mirror.includes('antigravity-aaa-nomcp'), mirror);
+  assert.equal(lstatSync(join(mirror, '.gemini')).isDirectory(), true);
+  assert.equal(lstatSync(join(mirror, '.gemini', 'config')).isDirectory(), true);
+  assert.equal(lstatSync(join(mirror, '.gemini', 'antigravity-cli')).isSymbolicLink(), true);
+  assert.equal(lstatSync(join(mirror, '.gemini', 'config', 'settings.json')).isSymbolicLink(), true);
+  assert.deepEqual(JSON.parse(readFileSync(join(mirror, '.gemini', 'config', 'mcp_config.json'), 'utf8')), { mcpServers: {} });
+  // Real account mcp_config.json stays untouched.
+  assert.ok(readFileSync(join(acc, 'config', 'mcp_config.json'), 'utf8').includes('external'));
+  // Default account with noMcp also gets an isolated HOME with empty mcp_config.json.
+  const picked = pickAccount({ config: CONFIG, harness: 'antigravity', root, env: envFor(home), now: NOW, tmp, noMcp: true });
+  assert.equal(picked.code, 0);
+  assert.ok(picked.env.HOME && picked.env.HOME.includes('-nomcp'), 'default account isolated with noMcp');
+  assert.deepEqual(JSON.parse(readFileSync(join(picked.env.HOME, '.gemini', 'config', 'mcp_config.json'), 'utf8')), { mcpServers: {} });
+  assert.ok(readFileSync(join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8').includes('defaultSrv'));
+});
+
 test('the spent ledger is refused when .baco/logs/ is not git-ignored', async (t) => {
   const root = await makeRepo({}, t);
   const r = markSpent(root, { harness: 'antigravity', account: 'aaa', until: null, now: NOW });

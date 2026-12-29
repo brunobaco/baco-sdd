@@ -1064,3 +1064,19 @@ test('harness-run wait: a --max below the floor becomes the default wait and say
     assert.equal(ok.data.maxRaisedFrom, undefined);
   } finally { process.env.BACO_MIN_WAIT_SECONDS = '0'; }
 });
+
+test('harness-run: Antigravity reader isolates empty mcp_config.json and forwards --effort when supplied', async () => {
+  resetCalls();
+  const dir = await project();
+  const args = reader(['--effort', 'alto']);
+  args[args.indexOf('gemini-x-high')] = 'gemini-x';
+  const s = await baco(dir, args);
+  assert.equal(s.code, 0, s.text);
+  await wait(dir);
+  const call = calls().at(-1);
+  assert.ok(call.home && call.home.includes('-nomcp'), `expected -nomcp HOME, got ${call.home}`);
+  const mcpCfg = JSON.parse(readFileSync(join(call.home, '.gemini', 'config', 'mcp_config.json'), 'utf8'));
+  assert.deepEqual(mcpCfg, { mcpServers: {} });
+  const effIdx = call.args.indexOf('--effort');
+  assert.ok(effIdx > -1 && call.args[effIdx + 1] === 'high', `expected --effort high in ${JSON.stringify(call.args)}`);
+});
