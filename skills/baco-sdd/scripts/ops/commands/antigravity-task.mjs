@@ -5,7 +5,7 @@ import { currentBranch, git, repoRoot } from '../../core/lib/git.mjs';
 import { loadConfig, protectedBranches } from '../../core/lib/config.mjs';
 
 export const needsRepo = false;
-export const usage = 'baco antigravity-task <pasta da tarefa> [--sandbox protegida|rede|livre] [--model <modelo>] [--harness <entrada>] [--clean] [--json] [--cwd <dir>]';
+export const usage = 'baco antigravity-task <pasta da tarefa> [--sandbox protegida|rede|livre] [--model <modelo>] [--effort low|medium|high|xhigh|max] [--harness <entrada>] [--clean] [--json] [--cwd <dir>]';
 
 export const SANDBOXES = ['protegida', 'rede', 'livre'];
 
@@ -79,7 +79,12 @@ function taskSettings(sandbox) {
 
 // The implementer call's arguments after `-p "<prompt>"`, run from the task folder with stdin from
 // /dev/null. `--mode accept-edits` approves the file edits headless; never --dangerously-skip-permissions.
-const callArgs = (model) => ['--settings', SETTINGS.split('\\').join('/'), '--model', model, '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json'];
+const EFFORTS = { alto: 'high', medio: 'medium', baixo: 'low', high: 'high', medium: 'medium', low: 'low', xhigh: 'xhigh', max: 'max' };
+const callArgs = (model, effort = null) => [
+  '--settings', SETTINGS.split('\\').join('/'), '--model', model,
+  ...(effort ? ['--effort', effort] : []),
+  '--mode', 'accept-edits', '--print-timeout', '0', '--output-format', 'json',
+];
 
 // Prepares a task folder for an Antigravity implementer, or (--clean) takes the preparation out.
 // The folder must be the top of a git working tree (a task worktree) on a branch that is not
@@ -95,6 +100,9 @@ export async function run(args, ctx) {
     return { code: 64, data: {}, messages: [{ key: 'agytask.bad_sandbox', params: { value: String(sandbox), usage } }] };
   }
   const model = typeof args.flags.model === 'string' && args.flags.model.trim() ? args.flags.model.trim() : '<model>';
+  const rawEffort = typeof args.flags.effort === 'string' ? args.flags.effort.trim().toLowerCase() : '';
+  const effort = rawEffort ? (EFFORTS[rawEffort] ?? null) : null;
+  if (rawEffort && !effort) return usageError();
   // The harness entry whose account the call uses (`baco account pick <harness>` prints the prefix).
   const harness = args.flags.harness === undefined ? 'antigravity' : args.flags.harness;
   if (typeof harness !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(harness)) return usageError();
@@ -154,7 +162,7 @@ export async function run(args, ctx) {
     code: 0,
     data: {
       folder, branch, sandbox, hooks: guarded ? hooksFile : null, settings: settingsFile, settingsArg: SETTINGS,
-      guard: guarded ? GUARD : null, runTests, callArgs: callArgs(model), accountPick,
+      guard: guarded ? GUARD : null, runTests, callArgs: callArgs(model, effort), accountPick,
     },
     messages: [
       { key: sandbox === 'protegida' ? 'agytask.ready' : `agytask.ready_${sandbox}`, params: { folder, settings: SETTINGS, runTests } },

@@ -16,10 +16,16 @@ export const TASK_BRANCH = /^baco\/(ENT-\d{3})-(?:T|FIX|INT)-\d+$/;
 
 const positiveInt = (n) => (Number.isInteger(n) && n > 0 ? n : null);
 
-// `autoCompactWindow` of the first settings object that has a valid one. The objects come in the
-// order of precedence: project local, project, user.
-export function pickAutoCompactWindow(settingsList) {
+// `autoCompactWindow` of the first settings object that has a valid one. Within each file,
+// `modelSettings.<model>.autoCompactWindow` (when `model` is known) takes precedence over top-level
+// `autoCompactWindow`. The objects come in the order of precedence: project local, project, user.
+export function pickAutoCompactWindow(settingsList, model = null) {
+  const key = typeof model === 'string' && model.trim() ? model.trim() : null;
   for (const s of settingsList) {
+    if (key && s?.modelSettings && typeof s.modelSettings === 'object') {
+      const perModel = positiveInt(s.modelSettings[key]?.autoCompactWindow);
+      if (perModel) return perModel;
+    }
     const n = positiveInt(s?.autoCompactWindow);
     if (n) return n;
   }
@@ -27,13 +33,13 @@ export function pickAutoCompactWindow(settingsList) {
 }
 
 // Reads the three settings files of Claude Code (fail open: an unreadable or invalid file is skipped).
-export function readAutoCompactWindow(root, home, env = process.env) {
+export function readAutoCompactWindow(root, home, env = process.env, model = null) {
   const userDir = env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join(home, '.claude');
   const files = [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(userDir, 'settings.json')];
   const parsed = files.map((f) => {
     try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; }
   });
-  return pickAutoCompactWindow(parsed);
+  return pickAutoCompactWindow(parsed, model);
 }
 
 // How long before Claude Code's own summary the warning comes. A conductor step adds 10000 to 20000

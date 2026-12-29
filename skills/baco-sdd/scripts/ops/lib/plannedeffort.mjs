@@ -35,8 +35,8 @@ export function plannedFor(cell, names, tool) {
   return null;
 }
 
-// What the call would run with: Antigravity reads it from the model name, the others from `--effort`.
-export const effectiveEffort = ({ tool, model, effort }) => (tool === 'antigravity' ? modelEffort(model) : normalizeEffort(effort));
+// What the call would run with: Antigravity reads it from the model suffix when present, falling back to `--effort`.
+export const effectiveEffort = ({ tool, model, effort }) => (tool === 'antigravity' ? (modelEffort(model) ?? normalizeEffort(effort)) : normalizeEffort(effort));
 
 // `ok` is false only when both efforts are known and differ. An unknown side proves nothing.
 export function compareEffort({ planned, tool, model, effort }) {

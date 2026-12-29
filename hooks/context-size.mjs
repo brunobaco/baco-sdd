@@ -77,10 +77,12 @@ function* newestLines(file) {
 // Cached input is already in input_tokens. Never use the cumulative thread or turn totals.
 function contextReading(file, host, handoffAt, root) {
   if (host !== 'codex') {
-    const limits = effectiveLimit(handoffAt, host === 'claude' ? readAutoCompactWindow(root, homedir()) : null);
     for (const line of newestLines(file)) {
-      const size = sizeOf(line);
-      if (size !== null) return { ...limits, size };
+      const read = readingOf(line);
+      if (read !== null) {
+        const limits = effectiveLimit(handoffAt, host === 'claude' ? readAutoCompactWindow(root, homedir(), process.env, read.model) : null);
+        return { ...limits, size: read.size };
+      }
     }
     return { size: null };
   }
@@ -122,9 +124,9 @@ function antigravitySizeOf(line) {
   return num(entry.input_tokens) + num(entry.cache_read_tokens);
 }
 
-function sizeOf(line) {
+function readingOf(line) {
   const agy = antigravitySizeOf(line);
-  if (agy !== null) return agy;
+  if (agy !== null) return { size: agy, model: null };
   if (!line.includes('"assistant"') || !line.includes('usage')) return null;
   let entry;
   try { entry = JSON.parse(line); } catch { return null; }
@@ -132,7 +134,8 @@ function sizeOf(line) {
   const u = entry.message?.usage;
   if (!u || typeof u !== 'object') return null;
   const num = (v) => (Number.isFinite(v) ? v : 0);
-  return num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
+  const model = typeof entry.message?.model === 'string' ? entry.message.model : null;
+  return { size: num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens), model };
 }
 
 const stateDir = hookStateDir;

@@ -413,10 +413,25 @@ function resolvedPath(p) {
 // the build. It lives in the system's temporary folder: never inside the project (a link to the
 // whole home there would be walked by file trees, and that is refused) nor under `~/.cache` (the
 // mirror's own `.cache` link would make a loop).
-export function buildMirrorHome({ realHome, accountFolder, harness, id, root = null, tmp = tmpdir() }) {
+function syncSymlinks(dir, wanted, keep = new Set()) {
+  const present = readdirSync(dir);
+  for (const name of present) {
+    if (keep.has(name)) continue;
+    if (!lstatSync(join(dir, name)).isSymbolicLink()) throw new Error(`${join(dir, name)} is not a link; the mirror home was left as it is`);
+  }
+  const rest = new Map(wanted);
+  for (const name of present) {
+    if (keep.has(name)) continue;
+    if (readlinkSync(join(dir, name)) === rest.get(name)) rest.delete(name);
+    else unlinkSync(join(dir, name));
+  }
+  for (const [name, target] of rest) symlinkSync(target, join(dir, name));
+}
+
+export function buildMirrorHome({ realHome, accountFolder, harness, id, root = null, tmp = tmpdir(), noMcp = false }) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
   const base = join(tmp, `baco-accounts-${uid}`);
-  const dir = join(base, `${safeName(harness)}-${safeName(id)}`);
+  const dir = join(base, `${safeName(harness)}-${safeName(id)}${noMcp ? '-nomcp' : ''}`);
   const home = join(dir, 'home');
   if (root) {
     const project = realOrNull(root) ?? resolve(root);
@@ -428,25 +443,58 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
   ownedDir(dir);
   ownedDir(home);
   return withLock(join(dir, 'mirror.lock'), () => {
-    const present = readdirSync(home);
-    for (const name of present) {
-      if (!lstatSync(join(home, name)).isSymbolicLink()) throw new Error(`${join(home, name)} is not a link; the mirror home was left as it is`);
+    const wantedHome = new Map(readdirSync(realHome).map((name) => [name, join(realHome, name)]));
+    if (!noMcp) {
+      wantedHome.set('.gemini', accountFolder);
+      syncSymlinks(home, wantedHome);
+      return home;
     }
-    // Another parallel call can still be using this mirror. Keep every unchanged link in place.
-    const wanted = new Map(readdirSync(realHome).map((name) => [name, join(realHome, name)]));
-    wanted.set('.gemini', accountFolder);
-    for (const name of present) {
-      if (readlinkSync(join(home, name)) === wanted.get(name)) wanted.delete(name);
-      else unlinkSync(join(home, name));
+    wantedHome.delete('.gemini');
+    const geminiDir = join(home, '.gemini');
+    if (existsSync(geminiDir) && lstatSync(geminiDir).isSymbolicLink()) unlinkSync(geminiDir);
+    ownedDir(geminiDir);
+    syncSymlinks(home, wantedHome, new Set(['.gemini']));
+
+    const realAccount = realOrNull(accountFolder) ?? accountFolder;
+    const wantedGemini = new Map();
+    if (existsSync(realAccount)) {
+      for (const name of readdirSync(realAccount)) {
+        if (name === 'config') continue;
+        wantedGemini.set(name, realOrNull(join(realAccount, name)) ?? join(realAccount, name));
+      }
     }
-    for (const [name, target] of wanted) symlinkSync(target, join(home, name));
+    const cfgDir = join(geminiDir, 'config');
+    if (existsSync(cfgDir) && lstatSync(cfgDir).isSymbolicLink()) unlinkSync(cfgDir);
+    ownedDir(cfgDir);
+    syncSymlinks(geminiDir, wantedGemini, new Set(['config']));
+
+    const realCfg = realOrNull(join(realAccount, 'config'));
+    const wantedCfg = new Map();
+    if (realCfg && existsSync(realCfg)) {
+      for (const name of readdirSync(realCfg)) {
+        if (name === 'mcp_config.json') continue;
+        wantedCfg.set(name, join(realCfg, name));
+      }
+    }
+    const mcpFile = join(cfgDir, 'mcp_config.json');
+    if (existsSync(mcpFile) && lstatSync(mcpFile).isSymbolicLink()) unlinkSync(mcpFile);
+    syncSymlinks(cfgDir, wantedCfg, new Set(['mcp_config.json']));
+    const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
+    writeFileSync(tmpMcp, '{"mcpServers":{}}\n', { mode: 0o600 });
+    renameSync(tmpMcp, mcpFile);
     return home;
   });
 }
 
 // The environment a call of `account` needs: `{}` for the default account, the tool's account variable,
-// or (Antigravity) a HOME that is the mirror home of the account.
-export function accountEnv({ found, account, harness, root = null, env = process.env, tmp = tmpdir() }) {
+// or (Antigravity) a HOME that is the mirror home of the account. With `noMcp`, Antigravity always gets
+// an isolated mirror HOME with an empty `mcp_config.json`, even for the default account.
+export function accountEnv({ found, account, harness, root = null, env = process.env, tmp = tmpdir(), noMcp = false }) {
+  if (found.accountTool === 'antigravity' && noMcp) {
+    const realHome = homeOf(env);
+    const folder = account.folder ?? join(realHome, '.gemini');
+    return { HOME: buildMirrorHome({ realHome, accountFolder: folder, harness, id: account.id, root, tmp, noMcp: true }) };
+  }
   if (account.default) return {};
   return found.accountTool === 'antigravity'
     ? { HOME: buildMirrorHome({ realHome: homeOf(env), accountFolder: account.folder, harness, id: account.id, root, tmp }) }
@@ -459,7 +507,7 @@ export function accountEnv({ found, account, harness, root = null, env = process
 // without quota is never offered before its mark ends). code 2 when none is left, with
 // the earliest time one comes back. With `only`, that one account (spent or not; the harness check
 // uses it to prove a prefixed call): code 64 when it is not in the list, 1 when it has no login.
-export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [] }) {
+export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [], noMcp = false }) {
   const found = discoverAccounts({ config, harness, root, env });
   const spent = spentFor(root, { harness, model, now });
   const state = readAccountState(root);
@@ -476,7 +524,7 @@ export function pickAccount({ config, harness, model = null, root = null, env = 
     const ends = found.accounts.filter((a) => a.login && spent[a.id]).map((a) => spentEnds(spent[a.id])).sort((a, b) => a - b);
     return { code: 2, ...head, account: null, env: {}, prefix: '', remaining: 0, earliest: ends.length ? new Date(ends[0]).toISOString() : null };
   }
-  const callEnv = accountEnv({ found, account: chosen, harness, root, env, tmp });
+  const callEnv = accountEnv({ found, account: chosen, harness, root, env, tmp, noMcp });
   const prefix = Object.entries(callEnv).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
   const remaining = usable.filter((a) => a.id !== chosen.id).length;
   return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining, earliest: null, verified: isVerified(chosen) };

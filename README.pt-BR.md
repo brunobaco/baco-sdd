@@ -8,7 +8,7 @@ O BACO-SDD leva uma necessidade de produto da ideia até a entrega verificada, c
 
 O BACO-SDD reúne uma skill no formato Agent Skills e um motor de verificação em Node 22+ sem dependências externas, separado em duas camadas (`baco-core` e `baco-ops`) mais extensões opcionais (`board` e `cost`). Plugins nativos para Claude Code, Antigravity e Codex acrescentam 7 comandos, 6 agentes consolidados e ganchos mecânicos. Veja [Onde funciona](#onde-funciona).
 
-Versão 2.0.3 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.3), [histórico de mudanças](CHANGELOG.md)). Licença [MIT](LICENSE).
+Versão 2.0.4 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.4), [histórico de mudanças](CHANGELOG.md)). Licença [MIT](LICENSE).
 
 ## A ideia em uma frase
 
@@ -251,10 +251,10 @@ Teste com `$baco:status` ou `$baco:executar ENT-001`.
 
 ## Instalação da skill portátil (outras ferramentas ou sem plugin)
 
-Baixe `baco-sdd-skill-2.0.3.zip` na [última release](https://github.com/brunobaco/baco-sdd/releases/latest). Coloque o zip na pasta do projeto e peça à própria IA:
+Baixe `baco-sdd-skill-2.0.4.zip` na [última release](https://github.com/brunobaco/baco-sdd/releases/latest). Coloque o zip na pasta do projeto e peça à própria IA:
 
 ```
-Instale a skill BACO-SDD a partir do arquivo baco-sdd-skill-2.0.3.zip que está nesta pasta. Descompacte-o na pasta de skills que você (esta ferramenta) lê, de preferência a do usuário, para valer em todos os projetos; se não houver, use a pasta de skills do projeto. Confira que ficou um SKILL.md dentro de uma pasta baco-sdd, me diga o caminho final e o que preciso fazer para você passar a enxergá-la (por exemplo, reiniciar). Depois apague o zip. Não mexa em mais nada.
+Instale a skill BACO-SDD a partir do arquivo baco-sdd-skill-2.0.4.zip que está nesta pasta. Descompacte-o na pasta de skills que você (esta ferramenta) lê, de preferência a do usuário, para valer em todos os projetos; se não houver, use a pasta de skills do projeto. Confira que ficou um SKILL.md dentro de uma pasta baco-sdd, me diga o caminho final e o que preciso fazer para você passar a enxergá-la (por exemplo, reiniciar). Depois apague o zip. Não mexa em mais nada.
 ```
 
 Ou descompacte à mão (ou copie `skills/baco-sdd/` do repositório) em:

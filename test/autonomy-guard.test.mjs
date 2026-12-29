@@ -923,3 +923,48 @@ test('chained git push is denied across all three hosts; standalone and cd && gi
     assert.deepEqual(json(runAgy(agyCmd, tmp())), { decision: 'allow' }, `antigravity allow: ${cmd}`);
   }
 });
+
+test('Ratoeira: concluding another conversation via Antigravity campos or batch links across all three hosts does not count as self-conclusion', async () => {
+  // Antigravity: Base 0.23.1+ wraps link/links inside `campos` (JSON string or object).
+  const agyRepo = await handedOverRepo('rodando', { conductor: AGY_NEW, trocas: `2026-12-08 03:10, conversa anterior ${AGY_OLD}` });
+  const agy = agyRunAt({ BACO_RATOEIRA: '1' });
+  const agyCall = (args) => ({ source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'mcp_ratoeira_conversa', args }] });
+  for (const args of [
+    { acao: '"concluir"', campos: '{"link":"/portal/?chat=codex%3Aabc&de=x"}' },
+    { acao: '"concluir"', campos: '{"links":["/portal/?chat=codex%3Aabc&de=x"]}' },
+    { acao: '"concluir"', campos: { link: '/portal/?chat=codex%3Aabc&de=x' } },
+    { acao: '"concluir"', campos: { links: ['/portal/?chat=codex%3Aabc&de=x'] } },
+    { acao: '"concluir"', campos: 'invalid-json-with-link' },
+  ]) {
+    const t = agyLines(agyRequest('continuar'), agyTaskDone, agyCall(args));
+    assert.equal(json(agy(agyStop(agyRepo, CONDUCTOR, {}, t), tmp())).decision, 'continue', JSON.stringify(args));
+  }
+  // Empty campos object with acao "concluir" IS self-conclusion.
+  const agySelf = agyLines(agyRequest('continuar'), agyTaskDone, agyCall({ acao: '"concluir"', campos: '{}' }));
+  assert.deepEqual(json(agy(agyStop(agyRepo, CONDUCTOR, {}, agySelf), tmp())), {}, 'antigravity empty campos concludes itself');
+
+  // Claude Code: batch conclude with `links` array closes other conversations, not itself.
+  const ccRepo = await handedOverRepo('rodando');
+  const ccBatch = woken(ccCall('mcp__ratoeira__conversa', { acao: 'concluir', links: ['/portal/?chat=codex%3Aabc&de=x'] }), ccResult);
+  assert.equal(json(inRat(stop(ccRepo, CONDUCTOR, { transcript_path: ccBatch }), tmp())).decision, 'block', 'claude batch links');
+  const ccCampos = woken(ccCall('mcp__ratoeira__conversa', { acao: 'concluir', campos: { link: '/portal/?chat=codex%3Aabc&de=x' } }), ccResult);
+  assert.equal(json(inRat(stop(ccRepo, CONDUCTOR, { transcript_path: ccCampos }), tmp())).decision, 'block', 'claude campos link');
+
+  // Codex: function_call batch `links` does not conclude itself; bare concluir does.
+  const CODEX_OLD = `/portal/?chat=codex%3A${CONDUCTOR}&de=pessoa%40example.com`;
+  const CODEX_NEW = `/portal/?chat=codex%3A${OTHER}&de=pessoa%40example.com`;
+  const cxRepo = await handedOverRepo('rodando', { conductor: CODEX_NEW, trocas: `2026-12-08 03:10, conversa anterior ${CODEX_OLD}` });
+  const cxTranscript = (...lines) => {
+    const file = join(tmp(), 'codex-rollout.jsonl');
+    writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
+    return file;
+  };
+  const cxWake = { type: 'response_item', timestamp: '2026-12-08T03:20:00Z', payload: { type: 'message', role: 'user', id: 'u1', content: '<ratoeira-conversa de="Construção 05">pronto</ratoeira-conversa>' } };
+  const cxFn = (argumentsObj) => ({ type: 'response_item', payload: { type: 'function_call', name: 'mcp__ratoeira__conversa', arguments: JSON.stringify(argumentsObj) } });
+  const cxRun = (tPath) => spawnSync(process.execPath, [HOOK, '--host', 'codex'], {
+    input: JSON.stringify(stop(cxRepo, CONDUCTOR, { transcript_path: tPath })), encoding: 'utf8',
+    env: { ...process.env, TMPDIR: tmp(), HOME: tmp(), BACO_RATOEIRA: '1' },
+  });
+  assert.equal(json(cxRun(cxTranscript(cxWake, cxFn({ acao: 'concluir', links: ['/portal/?chat=codex%3Aabc&de=x'] })))).decision, 'block', 'codex batch links');
+  assert.deepEqual(json(cxRun(cxTranscript(cxWake, cxFn({ acao: 'concluir' })))), {}, 'codex self conclude');
+});

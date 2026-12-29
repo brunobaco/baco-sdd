@@ -8,7 +8,7 @@ BACO-SDD takes a product need from idea to verified delivery, with the specifica
 
 BACO-SDD pairs an Agent Skills package with a zero-dependency Node 22+ verification engine organized in two layers (`baco-core` and `baco-ops`) plus opt-in extensions (`board` and `cost`). Native plugins for Claude Code, Antigravity, and Codex add 7 commands, 6 consolidated agents, and mechanical hooks. See [Where it works](#where-it-works).
 
-Version 2.0.3 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.3), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
+Version 2.0.4 ([release](https://github.com/brunobaco/baco-sdd/releases/tag/v2.0.4), [changelog](CHANGELOG.md)). [MIT](LICENSE) license.
 
 ## The idea in one sentence
 
@@ -251,10 +251,10 @@ Try `$baco:status` or `$baco:executar ENT-001`.
 
 ## Installing the portable skill (other tools or without plugin)
 
-Download `baco-sdd-skill-2.0.3.zip` from the [latest release](https://github.com/brunobaco/baco-sdd/releases/latest). Place the zip in your project folder and ask your AI tool:
+Download `baco-sdd-skill-2.0.4.zip` from the [latest release](https://github.com/brunobaco/baco-sdd/releases/latest). Place the zip in your project folder and ask your AI tool:
 
 ```
-Install the BACO-SDD skill from the file baco-sdd-skill-2.0.3.zip in this folder. Unzip it into the skills directory that you read, preferring the user-level directory so it applies to all projects; if none exists, use the project skills directory. Verify that SKILL.md exists inside a baco-sdd folder, tell me the final path and what I need to do for you to load it (for example, restart). Then delete the zip. Do not change anything else.
+Install the BACO-SDD skill from the file baco-sdd-skill-2.0.4.zip in this folder. Unzip it into the skills directory that you read, preferring the user-level directory so it applies to all projects; if none exists, use the project skills directory. Verify that SKILL.md exists inside a baco-sdd folder, tell me the final path and what I need to do for you to load it (for example, restart). Then delete the zip. Do not change anything else.
 ```
 
 Or unzip manually (or copy `skills/baco-sdd/` from the repository) into:

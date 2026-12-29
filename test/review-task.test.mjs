@@ -711,7 +711,7 @@ for (const [harness, bin, check] of [
     assert.deepEqual(a.slice(0, 7), ['exec', '-m', 'modelo-codex', '-c', 'model_reasoning_effort=high', '-c', 'skills.max_context_tokens=2500']);
     assert.deepEqual([a[a.indexOf('-s') + 1], a[a.indexOf('-C') + 1], a.at(-1)], ['read-only', wt, prompt]);
   }],
-  ['antigravity', 'agy', (a, prompt) => assert.deepEqual(a, ['-p', withRules('reader', prompt), '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--output-format', 'json'])],
+  ['antigravity', 'agy', (a, prompt) => assert.deepEqual(a, ['-p', withRules('reader', prompt), '--settings', '.baco/antigravity/leitura.json', '--model', 'gemini-x-high', '--effort', 'high', '--output-format', 'json'])],
   ['claude-code', 'claude', (a, prompt) => assert.deepEqual(a.slice(0, 8), ['-p', prompt, '--model', 'sonnet', '--effort', 'high', '--permission-mode', 'dontAsk'])],
 ]) {
   test(`review-task --start --wait: ${harness} gets the request and its answer becomes the report`, async t => {
