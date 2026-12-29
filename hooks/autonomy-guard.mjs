@@ -572,7 +572,44 @@ const unquote = (v) => {
   if (typeof v !== 'string') return v;
   try { const p = JSON.parse(v); return typeof p === 'string' ? p : v; } catch { return v; }
 };
-const concludesItself = (args) => args && unquote(args.acao) === 'concluir' && !unquote(args.link);
+const hasNonEmptyTarget = (v) => {
+  if (v === undefined || v === null) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  const u = unquote(v);
+  if (typeof u === 'string') {
+    const t = u.trim();
+    if (!t) return false;
+    try {
+      const parsed = JSON.parse(t);
+      if (Array.isArray(parsed)) return parsed.length > 0;
+    } catch { /* plain string */ }
+    return true;
+  }
+  return Boolean(u);
+};
+const parseCampos = (raw) => {
+  if (raw === undefined || raw === null) return { ok: true, obj: null };
+  if (typeof raw === 'object' && !Array.isArray(raw)) return { ok: true, obj: raw };
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return { ok: true, obj: null };
+    try {
+      const p = JSON.parse(t);
+      return p && typeof p === 'object' && !Array.isArray(p) ? { ok: true, obj: p } : { ok: false, obj: null };
+    } catch {
+      return { ok: false, obj: null };
+    }
+  }
+  return { ok: false, obj: null };
+};
+const concludesItself = (args) => {
+  if (!args || unquote(args.acao) !== 'concluir') return false;
+  if (hasNonEmptyTarget(args.link) || hasNonEmptyTarget(args.links)) return false;
+  const campos = parseCampos(args.campos);
+  if (!campos.ok) return false;
+  if (campos.obj && (hasNonEmptyTarget(campos.obj.link) || hasNonEmptyTarget(campos.obj.links))) return false;
+  return true;
+};
 const textOf = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('') : '');
 
 function turnEvent(line) {
