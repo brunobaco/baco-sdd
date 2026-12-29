@@ -95,13 +95,10 @@ test('promptProblems: every problem is listed once, in the order found', () => {
   assert.deepEqual(keys("sed -n 1p /etc/x/y e npx foo e sed -n 2p b"), ['hrun.prompt_sed', 'hrun.prompt_outside', 'hrun.prompt_npx', 'hrun.prompt_sed']);
 });
 
-// The hand-written fallback in ambientes.md uses the same lines the engine adds, word for word.
-test('references: ambientes.md carries both rule lines as the engine adds them, and says start adds them and refuses', () => {
-  const amb = readFileSync(join(SKILL_ROOT, 'references', 'ambientes.md'), 'utf8');
-  assert.ok(amb.includes(`\`${RULES.reader}\``), 'reader line');
-  assert.ok(amb.includes(`\`${RULES.implementer}\``), 'implementer line');
-  for (const p of ['`read_file(.)`', '`hrun.prompt_sed`', '`hrun.prompt_npx`', '`hrun.prompt_outside`', 'adds it before your prompt']) {
-    assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
+test('references: ops/ambientes.md documents read-only enforcement and harness-run guard files', () => {
+  const amb = readFileSync(join(SKILL_ROOT, 'references', 'ops', 'ambientes.md'), 'utf8');
+  for (const p of ['baco harness-run start', 'Read-only enforcement', '.baco/antigravity/leitura.json', 'baco antigravity-task']) {
+    assert.ok(amb.includes(p), `ops/ambientes.md: "${p}" missing`);
   }
 });
 

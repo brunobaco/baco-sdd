@@ -333,7 +333,7 @@ test('provenance.ignore: too broad, outside the repo, .baco or test-covering ent
 test('the pt-BR template documents provenance.ignore and loads to the defaults', () => {
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
   assert.match(text, /^provenance:/m);
-  assert.match(text, /#\s*ignore:/);
+  assert.match(text, /^\s*ignore:\s*\[\]/m);
   assert.deepEqual(loadConfig(rootWith(text)).provenance, { ignore: [] });
 });
 
@@ -374,14 +374,14 @@ test('context: invalid values warn in the existing style and keep the default fo
   assert.deepEqual(scalar.warnings, [{ key: 'config.invalid_section', params: { section: 'context' } }]);
 });
 
-test('the pt-BR template documents context and loads to the defaults', () => {
+test('the pt-BR template loads context to defaults and ops/ambientes.md documents context.handoff_at', () => {
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
-  assert.match(text, /^context:/m);
-  assert.match(text, /handoff_at: 300000/);
   assert.doesNotMatch(text, /auto_handoff/);
   const cfg = loadConfig(rootWith(text));
   assert.deepEqual(cfg.context, DEFAULTS.context);
   assert.deepEqual(cfg.warnings, []);
+  const amb = readFileSync(new URL('../skills/baco-sdd/references/ops/ambientes.md', import.meta.url), 'utf8');
+  assert.match(amb, /context\.handoff_at/);
 });
 
 // harnesses: the AI tools available to the project, with each one's models mapped to the levels.
@@ -565,18 +565,19 @@ test('review.task_rounds: defaults 2, 3 and 4; a class set alone keeps the other
   assert.deepEqual(scalar.warnings, [{ key: 'config.invalid_section', params: { section: 'review.task_rounds' } }]);
 });
 
-test('the pt-BR template documents harnesses and review.pr and loads without warnings', () => {
+test('the pt-BR v2 template documents review.pr, task_rounds, extensions and loads without warnings', () => {
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
-  assert.match(text, /^harnesses:/m);
+  assert.match(text, /^schema_version:\s*2/m);
   assert.match(text, /^ {2}pr:/m);
-  assert.match(text, /reviewer: agente/);
-  assert.match(text, /auto_fix: on/);
-  assert.match(text, /last_round_importante: seguir/);
-  assert.match(text, /task_rounds: \{ mechanical: 2, standard: 3, risky: 4 \}/);
+  assert.match(text, /reviewer:\s*agente/);
+  assert.match(text, /auto_fix:\s*true/);
+  assert.match(text, /last_round_importante:\s*seguir/);
+  assert.match(text, /^ {2}task_rounds:/m);
+  assert.match(text, /^extensions:/m);
   const cfg = loadConfig(rootWith(text));
   assert.deepEqual(cfg.warnings, []);
   assert.deepEqual(cfg.review.pr, DEFAULTS.review.pr);
-  assert.equal(cfg.harnesses['claude-code'].implementers, true);
+  assert.deepEqual(cfg.review.task_rounds, DEFAULTS.review.task_rounds);
 });
 
 // 1.2.0: github.project, the GitHub Project board that mirrors the delivery's tasks.

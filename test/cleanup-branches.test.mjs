@@ -533,16 +533,16 @@ test('cleanup-branches reports the prunable leftover when git removes the folder
   assert.doesNotMatch(g(f.dir, 'worktree', 'list', '--porcelain'), /wt1/);
 });
 
-test('the sandbox stub list is the same in the engine, ambientes.md and the engine README; implementation.md sends to worktree-remove', async () => {
+test('the sandbox stub list is defined in the engine; ops/ambientes.md, scripts/README.md and stages/04-execute.md document safe worktree cleanup', async () => {
   const { readFileSync } = await import('node:fs');
+  assert.ok(SANDBOX_EMPTY_STUBS.includes('.ripgreprc'));
   const root = join(import.meta.dirname, '..', 'skills', 'baco-sdd');
-  const files = [join(root, 'references', 'ambientes.md'), join(root, 'scripts', 'README.md')];
-  for (const file of files) {
-    const text = readFileSync(file, 'utf8');
-    const line = text.split('\n').find((l) => l.includes('.ripgreprc'));
-    assert.ok(line, `${file}: line with the stub list not found`);
-    for (const stub of SANDBOX_EMPTY_STUBS) assert.ok(line.includes('`' + stub + '`'), `${file}: "${stub}" missing`);
-  }
-  const impl = readFileSync(join(root, 'references', 'implementation.md'), 'utf8');
-  assert.match(impl, /Remove the task's worktree folder[^\n]*`baco worktree-remove \.worktrees\/<folder>`/);
+  const amb = readFileSync(join(root, 'references', 'ops', 'ambientes.md'), 'utf8');
+  assert.match(amb, /baco worktree-remove/);
+  assert.match(amb, /baco cleanup-branches/);
+  const readme = readFileSync(join(root, 'scripts', 'README.md'), 'utf8');
+  assert.match(readme, /`worktree-remove`/);
+  assert.match(readme, /`cleanup-branches`/);
+  const exec = readFileSync(join(root, 'references', 'stages', '04-execute.md'), 'utf8');
+  assert.match(exec, /baco task-close/);
 });

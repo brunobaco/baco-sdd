@@ -1041,20 +1041,15 @@ test('harness-run audit recovers session ids from lost/failed runs so they can b
   }
 });
 
-// The references send the conductor through harness-run on every host, conclude in batch, and keep
-// the commands by hand as the fallback.
-test('references: harness-run is the default way, per host, with batch concluding and the sandbox exception', () => {
+// The v2 references send the conductor through harness-run across Claude Code, Codex and Antigravity.
+test('references: ops/ambientes.md and stages/04-execute.md document harness-run across all three tools', () => {
   const ref = (f) => readFileSync(join(SKILL_ROOT, 'references', f), 'utf8');
-  const amb = ref('ambientes.md');
-  for (const p of ['**The default way: `baco harness-run`.**', 'baco harness-run start --harness <harness entry> --agent <role>',
-    '`start --calls <file.json>`', 'baco harness-run wait [--max <seconds>]', 'no `sleep`, `until` or `pgrep` loops', 'Read its output whole',
-    'What each host conducting does with it:', '- Claude Code: several `start` calls', '- Antigravity (with the generated plugin):', '- Codex (with the generated plugin):',
-    'with Claude Code conducting, a Codex implementer', 'reviewer and implementer (an implementer on Codex or Claude Code only when another tool conducts',
-    'An implementer\'s brief goes into its task folder first', '`node *baco.mjs harness-run start *`', 'ONE `conversa` call, action `concluir`, `links: [...]`',
-    'never in a response of its own', 'For another harness, that stretch is `baco harness-run wait`']) assert.ok(amb.includes(p), `ambientes.md: "${p}" missing`);
-  assert.ok(ref('configure.md').includes('`node *baco.mjs harness-run start *`'), 'configure.md: sandbox exception');
-  assert.ok(ref('implementation.md').includes('gets this row from `baco harness-run wait`'), 'implementation.md: cost row from wait');
-  assert.ok(readFileSync(join(SKILL_ROOT, 'SKILL.md'), 'utf8').includes('`baco harness-run`'), 'SKILL.md points to harness-run');
+  const amb = ref('ops/ambientes.md');
+  for (const p of ['baco harness-run', 'baco harness-run start', 'baco harness-run wait', '--max 540', 'Never poll', 'baco harness-answer', 'Claude Code', 'Codex', 'Antigravity', 'baco verify-guards']) {
+    assert.ok(amb.includes(p), `ops/ambientes.md: "${p}" missing`);
+  }
+  assert.ok(ref('stages/04-execute.md').includes('baco harness-run start'), 'stages/04-execute.md points to harness-run start');
+  assert.ok(readFileSync(join(SKILL_ROOT, 'SKILL.md'), 'utf8').includes('references/ops/ambientes.md'), 'SKILL.md links to ops/ambientes.md');
 });
 
 test('harness-run wait: a --max below the floor becomes the default wait and says so', async () => {
