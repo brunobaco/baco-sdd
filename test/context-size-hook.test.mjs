@@ -221,6 +221,33 @@ test('pickAutoCompactWindow: first valid value in the order local, project, user
   assert.equal(pickAutoCompactWindow([{ autoCompactWindow: 300000 }, { autoCompactWindow: 400000 }, {}]), 300000);
   assert.equal(pickAutoCompactWindow([null, { autoCompactWindow: 'x' }, { autoCompactWindow: 400000 }]), 400000);
   assert.equal(pickAutoCompactWindow([null, {}, {}]), null);
+  // Per-model modelSettings.<model>.autoCompactWindow takes precedence over top-level autoCompactWindow in the same file.
+  assert.equal(pickAutoCompactWindow([{ autoCompactWindow: 1000000, modelSettings: { 'claude-sonnet-5-6': { autoCompactWindow: 250000 } } }], 'claude-sonnet-5-6'), 250000);
+  assert.equal(pickAutoCompactWindow([{ autoCompactWindow: 1000000, modelSettings: { 'claude-sonnet-5-6': { autoCompactWindow: 250000 } } }], 'claude-opus-5-6'), 1000000);
+  assert.equal(pickAutoCompactWindow([{}, { modelSettings: { 'claude-opus-5-6': { autoCompactWindow: 350000 } } }], 'claude-opus-5-6'), 350000);
+});
+
+test('the hook reads modelSettings.<model>.autoCompactWindow from Claude Code settings using the transcript model', async () => {
+  const repo = await makeRepo({ '.baco/config.yaml': 'context:\n  handoff_at: 400000\n' });
+  const state = tmp();
+  mkdirSync(join(state, '.claude'));
+  writeFileSync(join(state, '.claude', 'settings.json'), JSON.stringify({
+    autoCompactWindow: 1000000,
+    modelSettings: { 'claude-sonnet-5-6': { autoCompactWindow: 300000 } },
+  }));
+  const assistantWithModel = (model, tokens) => JSON.stringify({
+    type: 'assistant', isSidechain: false,
+    message: { role: 'assistant', model, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 10 } },
+  });
+  // For claude-sonnet-5-6: 300000 - 33000 = 267000, minus 30000 margin = 237000 -> 240000 warns.
+  const tSonnet = transcript(tmp(), [assistantWithModel('claude-sonnet-5-6', 240000)]);
+  const out = context(run(input(repo, tSonnet), state));
+  assert.ok(out, 'warns using modelSettings.<model>.autoCompactWindow');
+  assert.match(out.additionalContext, /237000/);
+  assert.match(out.additionalContext, /267000/);
+  // For claude-opus-5-6: falls back to top-level 1000000 (config handoff_at 400000 wins) -> 240000 is silent.
+  const tOpus = transcript(tmp(), [assistantWithModel('claude-opus-5-6', 240000)]);
+  assert.equal(run(input(repo, tOpus), state).stdout, '', 'other model falls back to top-level window');
 });
 
 test('the hook warns a safety margin before autoCompactWindow - 33000 (user settings) and names both sizes', async () => {
