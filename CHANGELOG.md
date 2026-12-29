@@ -1,5 +1,18 @@
 # Histórico de mudanças
 
+## 2.0.2 (2026-12-29)
+
+Correções levantadas na primeira entrega real com a v2.0, válidas igualmente para Claude Code, Antigravity e Codex.
+
+- Portão do plano e gatilho `touches_focus_always` (`references/stages/03-plan.md`, `references/roles/planner.md`, `plan-yaml.mjs`): volta a exigir na mensagem de aprovação do plano a tabela de tarefas (com frente, risco, implementador e revisor) e a tabela de papéis da entrega, sempre com identificador completo e versão real do modelo (nunca apelido curto); explicita e reforça no motor que `touches_focus_always: true` dispara apenas quando código de produto, migração ou configuração de segurança toca área de `review.focus.always`, nunca em entregas exclusivamente de testes.
+- `baco publish-tasks`: lê `tasks[].files`, `tasks[].tests`, `tasks[].part`, `tasks[].risk`, `tasks[].harness` (ou `tasks[].implementer`) e `tasks[].level` diretamente do bloco `yaml baco-plan`, mantendo retrocompatibilidade com planos v1 em prosa.
+- Sincronização do quadro GitHub na v2 (`publish-tasks.mjs`, `state.mjs`, `board.mjs` e `hooks/board-sync.mjs`): `publish-tasks` passa a verificar `isExtensionEnabled(config, 'board')` e `githubProject(config)` (cobrindo `extensions.board`); grava e preserva `parent_issue` em `.baco/state/<ENT-NNN>.json` e no `progresso.md` renderizado; `baco board` lê o estado das tarefas e a issue mãe diretamente de `.baco/state/<ENT-NNN>.json` quando existir (com retrocompatibilidade v1); `baco state set|render` sincroniza o quadro via adaptador opcional da extensão `board` e `hooks/board-sync.mjs` passa a reconhecer chamadas `baco state set|render` e escritas relativas após `cd` em Claude Code, Antigravity e Codex.
+- Compatibilidade de `baco state render` com `baco merge-check`: `renderProgressMd` gera `## Esperando a pessoa` com a tabela padrão (`| Pedido | Situação |`), e `merge-check` também lê `pending_human` diretamente de `.baco/state/<ENT-NNN>.json` e aceita o formato legado `Nenhum item pendente.` quando o arquivo traz a marca de geração pelo estado.
+- `baco run-tests --affected` e `baco trace` (`battery.mjs`, `run-tests.mjs`, `trace.mjs`): a bateria completa arquiva cópia verificada por `sha256` dos relatórios JUnit em `.baco/logs/bateria-junit/`, restaurada ao registrar extensões `--affected` e consultada pelo `trace` enquanto o carimbo e a cadeia de extensões permanecem válidos, evitando perda de provas da bateria completa após execuções parciais intermediárias.
+- `baco cost measure` (`extensions/cost/`): usa `conductor.harness`, `conductor.session_id` e `conductor.handovers` gravados em `.baco/state/<ENT-NNN>.json` como fonte primária ao medir uma entrega, sem depender de heurística de janela de tempo na reconciliação.
+- `baco guard-tests`: permite alteração estritamente de comentário puro (`//` ou `/* ... */` autocontido fora de template literals, sem tocar código, asserções, fluxo ou etiquetas `[CT-*]`/`[CA-*]`) em teste marcado no modo aditivo, mantendo 100% dos ataques adversariais bloqueados (incluindo tentativas de bypass via comentário ou template literal).
+- Atualização dos 6 testes legados da v1 (`test/cleanup-branches.test.mjs`, `test/config.test.mjs`, `test/harness-prompt.test.mjs` e `test/harness-run.test.mjs`) para as referências e o modelo de configuração da v2, fechando `npm test` com 0 falhas.
+
 ## 2.0.1 (2026-12-28)
 
 Correção pontual de migração de configuração no núcleo do motor (`core`), válida igualmente para Claude Code, Antigravity e Codex.
