@@ -170,6 +170,27 @@ export function extractPlanYaml(md) {
   }
 }
 
+const DEFAULT_TEST_PATTERNS = ['**/*.test.*', '**/*.spec.*', '**/e2e/**', '**/tests/**', '**/__tests__/**', '.maestro/**'];
+
+// True only when every declared task provably touches test files exclusively (zero product,
+// migration or security-config files). Fails closed (returns false) when tasks omit file lists.
+function isTestOnlyPlan(tasks, config = null) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return false;
+  const patterns = Array.isArray(config?.tests?.patterns) && config.tests.patterns.length
+    ? config.tests.patterns
+    : DEFAULT_TEST_PATTERNS;
+  const matchers = patterns.map(globToRegExp);
+  const isTestPath = (p) => typeof p === 'string' && p.trim() !== '' && matchers.some((re) => re.test(p.trim()));
+  return tasks.every((t) => {
+    if (!t || typeof t !== 'object') return false;
+    const files = Array.isArray(t.files) ? t.files.filter((f) => typeof f === 'string' && f.trim() !== '') : [];
+    const tests = Array.isArray(t.tests) ? t.tests.filter((f) => typeof f === 'string' && f.trim() !== '') : [];
+    const part = String(t.part ?? '').trim().toLowerCase();
+    if (files.length > 0) return files.every(isTestPath);
+    return part === 'teste' || tests.length > 0;
+  });
+}
+
 // Computes the minimum required track from objective triggers and returns track policy defaults
 // (incorporating Experiment 1: 1 unified review pass in direta/padrao, 2 complementary passes in critica).
 export function resolveTrackPolicy(plan, config = null) {
@@ -178,7 +199,7 @@ export function resolveTrackPolicy(plan, config = null) {
   const tasks = Array.isArray(plan?.tasks) ? plan.tasks : [];
   if (tasks.some((t) => String(t?.risk ?? '').toLowerCase() === 'arriscada')) triggers.push('risk:arriscada');
   if (Array.isArray(plan?.adrs) && plan.adrs.length > 0) triggers.push('adrs');
-  if (plan?.triggers?.touches_focus_always === true) triggers.push('focus:always');
+  if (plan?.triggers?.touches_focus_always === true && !isTestOnlyPlan(tasks, config)) triggers.push('focus:always');
   if (plan?.triggers?.touches_ai === true) triggers.push('product:uses_ai');
   const fullGlobs = (config?.tests?.full_paths ?? []).map(globToRegExp);
   const allFiles = tasks.flatMap((t) => (Array.isArray(t?.files) ? t.files : []));

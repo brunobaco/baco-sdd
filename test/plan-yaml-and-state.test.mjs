@@ -139,6 +139,28 @@ test('resolveTrackPolicy auto-promotes tracks and enforces 1 pass in direta/padr
 
   const okWithOverride = validatePlanYaml({ ...basePlan, delivery: 'ENT-001', track: 'direta', track_override_reason: 'approved drill' });
   assert.equal(okWithOverride.ok, true);
+
+  // touches_focus_always only promotes to critica when product/migration/config files are touched, never test-only deliveries.
+  const testOnlyFocus = resolveTrackPolicy({
+    ...basePlan,
+    triggers: { touches_focus_always: true },
+    tasks: [
+      { id: 'T-001', part: 'teste', risk: 'mecanica', files: ['tests/e2e/auth.spec.ts'], tests: ['tests/e2e/auth.spec.ts'] },
+      { id: 'T-002', part: 'teste', risk: 'mecanica', files: [], tests: ['tests/unit/session.test.ts'] },
+    ],
+  });
+  assert.equal(testOnlyFocus.required, 'direta');
+  assert.equal(testOnlyFocus.effective, 'direta');
+  assert.equal(testOnlyFocus.triggers.includes('focus:always'), false);
+
+  const productFocus = resolveTrackPolicy({
+    ...basePlan,
+    triggers: { touches_focus_always: true },
+    tasks: [{ id: 'T-001', part: 'backend', risk: 'padrao', files: ['src/auth/session.ts'] }],
+  });
+  assert.equal(productFocus.required, 'critica');
+  assert.equal(productFocus.effective, 'critica');
+  assert.ok(productFocus.triggers.includes('focus:always'));
 });
 
 test('v2 YAML plano.md integrates with readPlanHeader, readPlanScope, parsePlanTasks, approve-plan and planScopeBlockers', async () => {

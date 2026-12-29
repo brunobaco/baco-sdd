@@ -5,9 +5,11 @@ Stage 2 turns approved specs (or GitHub issues) into a structured delivery plan,
 ## 1. Track Selection and Objective Promotion
 
 Choose the lowest track that satisfies all objective triggers:
-- **`direta`**: <= 4 tasks, single spec (or bugfix within existing spec), zero spec change, zero ADRs, zero `arriscada` tasks, zero files touching `review.focus.always` or `tests.full_paths`, and not `ENT-001`.
+- **`direta`**: <= 4 tasks, single spec (or bugfix within existing spec), zero spec change, zero ADRs, zero `arriscada` tasks, zero product/migration/security-config files touching `review.focus.always` or `tests.full_paths`, and not `ENT-001`.
 - **`padrao`**: > 4 tasks, or > 1 spec, or spec change without critical triggers.
-- **`critica`**: `ENT-001`, OR any `arriscada` task, OR any ADR, OR touches `review.focus.always`, OR touches `tests.full_paths`, OR touches AI calls (`product.uses_ai`).
+- **`critica`**: `ENT-001`, OR any `arriscada` task, OR any ADR, OR product code / migration / security configuration touching `review.focus.always` (`touches_focus_always: true`), OR touches `tests.full_paths`, OR touches AI calls (`product.uses_ai`).
+
+**Important rule for `touches_focus_always`:** set `triggers.touches_focus_always: true` ONLY when product source code, database migrations or security configuration files touch an area listed in `review.focus.always`. Never set `touches_focus_always: true` when the delivery only adds, tightens or stabilizes test files (even if those tests cover auth, session or permissions).
 
 The engine (`plan-yaml.mjs` `resolveTrackPolicy`) validates the declared `track` against these triggers and automatically promotes when needed:
 - `direta` / `padrao` -> `review.passes: 1` (single unified cold pass).
@@ -25,7 +27,11 @@ The engine (`plan-yaml.mjs` `resolveTrackPolicy`) validates the declared `track`
 
 ## 3. Human Gate (`plan`), Portrait Freeze and Automatic Publication
 
-1. Present the plan summary in plain pt-BR: track (and why), task count, out-of-scope items, any `inherited_manuals` (with their `sensitive_paths`), and any `guard_allow` exceptions.
+1. Present the plan approval message in plain pt-BR containing:
+   - Track chosen (and objective triggers), task count, out-of-scope items, any `inherited_manuals` (with their `sensitive_paths`), and any `guard_allow` exceptions.
+   - **Mandatory task table (pt-BR):**
+     `Tarefa | O que muda | Frente (frontend/backend/teste) | Risco | Implementador (ferramenta + modelo exato com versão + esforço) | Revisor (ferramenta + modelo exato com versão + esforço) | Dependências`
+   - **Mandatory delivery roles table (pt-BR):** list `Condutor`, `Planejador`, `Revisores de conjunto` (1 pass in `direta`/`padrao`, Pass A and Pass B in `critica`), `Validador de aceite` (when active for the track), and `Reconciliador`, each with tool (`ferramenta`), **full exact model identifier with version** (for example `gpt-6.3-astra`, `claude-sonnet-5-6`, never a short alias like "Astra" or "Sonnet"), and effort (`esforço`).
 2. Wait for human approval when `gates.plan` is `on`.
 3. Immediately after approval, execute the three deterministic commands (no subagent needed):
    - `baco approve-plan <ENT-NNN> --by "<name>"` (freezes spec versions, CA hashes, universe, `out_of_scope`, `inherited_manuals` and `guard_allow` in `aprovacao-plano.md`).
