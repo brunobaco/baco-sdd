@@ -284,3 +284,20 @@ export function readPlanYamlHeader(md) {
     plan,
   };
 }
+
+// Returns false only when a valid v2 `yaml baco-plan` explicitly sets `review.task_reviewer: off`
+// or its effective track policy disables task_reviewer (e.g., track `direta` with <= 3 tasks).
+// Fails closed (returns true) for legacy plans, missing/invalid YAML, or explicit `on`.
+export function taskReviewerRequired(planText, config = null) {
+  const { found, plan, errors } = extractPlanYaml(planText);
+  if (!found || !plan || errors.length) return true;
+  const declared = plan.review?.task_reviewer;
+  if (declared === false || (typeof declared === 'string' && declared.trim().toLowerCase() === 'off')) {
+    return false;
+  }
+  if (declared === true || (typeof declared === 'string' && declared.trim().toLowerCase() === 'on')) {
+    return true;
+  }
+  const policy = resolveTrackPolicy(plan, config);
+  return policy.taskReviewer !== 'off';
+}

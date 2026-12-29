@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { currentBranch, diffQuiet, git, isAncestor, mergeBases, mergeTree, revParse, worktrees } from '../lib/git.mjs';
 import { deliveryDir, ENT_ID, numberedFiles } from '../lib/delivery.mjs';
@@ -7,6 +7,7 @@ import { affectedCommand, layerCommand, loadConfig, protectedBranches, reviewMod
 import { codeChanges, fullPathMatches } from '../lib/battery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { t } from '../lib/messages.mjs';
+import { taskReviewerRequired } from '../lib/plan-yaml.mjs';
 import { leanOutcome, leftOpen, parseVerdict, VerdictError } from '../lib/verdict.mjs';
 import { leanContext } from './import-verdict.mjs';
 import { removeSandboxEmptyStubs, removeTaskWorktree } from '../lib/worktree.mjs';
@@ -80,7 +81,7 @@ export const reviewedCommit = (folder, report, changed) => (changed
   ? commitBefore(folder, Math.floor(statSync(join(folder, report)).mtimeMs / 1000))
   : git(['log', '-1', '--format=%H', '--', ':(literal)' + report], folder) || null);
 
-function validateTask(task, ent, ctx, linked) {
+function validateTask(task, ent, ctx, linked, { needTaskReview = true } = {}) {
   const { root } = ctx;
   const branch = 'baco/' + ent + '-' + task;
   const folder = linked.find(w => w.branch === branch)?.path;
@@ -90,6 +91,14 @@ function validateTask(task, ent, ctx, linked) {
   const dir = deliveryDir(folder, ctx.config, ent);
   const rev = join(dir, 'revisao');
   const last = numberedFiles(rev, task + '-revisao').at(-1);
+  if (!last && !needTaskReview) {
+    const data = { task, branch, report: null, taskReviewerSkipped: true, merge: null, removed: false };
+    if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };
+    removeSandboxEmptyStubs(folder);
+    const dirty = uncommitted(folder);
+    if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
+    return { task, branch, folder, dir, report: null, changed: false, data, notes: [] };
+  }
   const approval = last && safePath(folder, join(rev, last.name)) ? readApproval(ctx, dir, join(rev, last.name)) : null;
   if (!approval) return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
   const report = relative(folder, join(rev, last.name)).split('\\').join('/');
@@ -123,10 +132,18 @@ export async function run(args, ctx) {
     return failure(65, 'close.checkout', { branch: 'baco/' + ent + '-' + tasks[0], ent });
   }
 
+  let needTaskReview = true;
+  try {
+    const planFile = join(deliveryDir(root, ctx.config, ent), 'plano.md');
+    if (existsSync(planFile)) needTaskReview = taskReviewerRequired(readText(planFile), ctx.config);
+  } catch {
+    needTaskReview = true;
+  }
+
   // Validate every task before modifying any branch or merging.
   const prepared = [];
   for (const task of tasks) {
-    const v = validateTask(task, ent, ctx, linked);
+    const v = validateTask(task, ent, ctx, linked, { needTaskReview });
     if (v.error) return v.error;
     prepared.push(v);
   }
@@ -184,7 +201,7 @@ export async function run(args, ctx) {
     }
     if (quickLayers.length) {
       const testArgs = { _: [], flags: { layer: quickLayers, quick: true, json: true } };
-      const result = await tests(testArgs, { ...ctx, config, cwd: root, io: { stderr: { write() {} } } });
+      const result = await tests(testArgs, { ...ctx, config, cwd: root, preserveJunit: true, io: { stderr: { write() {} } } });
       logCommandEvent('run-tests', testArgs, ctx, result);
       runs.push(...(result.data?.runs ?? []));
       if (result.code) { testCode = Math.max(testCode, result.code); firstIssue ??= result.messages?.[0]; }

@@ -2,7 +2,7 @@
 
 Se existir `/srv/ratoeira/areas/trabalho/AGENTS.md`, leia também esse arquivo antes de qualquer trabalho (vale para Codex e Antigravity; o Claude Code já o carrega).
 
-Skill portátil (Agent Skills) e plugin nativo para Claude Code, Antigravity e Codex voltado a desenvolvimento orientado por especificação (fases 0 a 9). Plugin `baco`; marketplace e repositório público `baco-sdd`. Este arquivo orienta apenas quem desenvolve o BACO e não é carregado nos projetos de quem o usa.
+Skill portátil (Agent Skills) e plugin nativo para Claude Code, Antigravity e Codex voltado a desenvolvimento orientado por especificação (v2.0: 4 estágios fixos + Arquitetura condicional, 3 trilhos proporcionais ao risco e 6 agentes). Plugin `baco`; marketplace e repositório público `baco-sdd`. Este arquivo orienta apenas quem desenvolve o BACO e não é carregado nos projetos de quem o usa.
 
 ## Nada pessoal vai para o GitHub
 

@@ -599,3 +599,167 @@ test('trace preserves full battery coverage after --quick overwrite and --affect
   tr = await runTraceCli();
   assert.equal(tr.data.cas.find((c) => c.ca === 'CA-002').status, 'pending');
 });
+
+test('e2e direct-track cycle: run-tests --all -> task-close (quick empty XML) -> run-tests --affected (0 affected) -> trace preserves all criteria', async () => {
+  const specMd = `# Spec Flow
+
+| Campo | Valor |
+|---|---|
+| Código | FLW |
+| Versão | 1.0 |
+
+## Histórico
+
+| Versão | Data | Alteração |
+|---|---|---|
+| 1.0 | 2026-01-01 | inicial |
+
+## Critérios de aceite
+
+- **CA-001 | Unitario:** Dado entrada, quando soma, então retorna valor.
+- **CA-002 | Integracao A:** Dado banco, quando salva, então persiste.
+- **CA-003 | Integracao B:** Dado banco, quando consulta, então lista.
+`;
+  const qaMd = `# QA Flow
+
+| Campo | Valor |
+|---|---|
+| Versão da spec | 1.0 |
+
+## Cenários
+
+### CT-001 | Unitario
+- **Contratos:** CA-001
+- **Automação:** automatizado (\`tests/soma.test.js\`, regra)
+
+### CT-002 | Integracao A
+- **Contratos:** CA-002
+- **Automação:** automatizado (\`tests/integracao-a.test.js\`, regra)
+
+### CT-003 | Integracao B
+- **Contratos:** CA-003
+- **Automação:** automatizado (\`tests/integracao-b.test.js\`, regra)
+
+## Evidências
+
+| CT | Resultado | Data | Onde | Entrega |
+|---|---|---|---|---|
+`;
+  // Simulates Vitest/runner where:
+  // - full unit proves CT-001; full integracao proves CT-002 and CT-003
+  // - quick integracao writes a ~130-byte empty JUnit XML directly to .baco/junit/integracao.xml
+  // - affected integracao has 0 affected tests for unit-only changes and writes a ~130-byte empty XML
+  const runner = `layer=$1; mode=$2; shift 2
+out="\${BACO_JUNIT_DIR:-.baco/junit}"
+mkdir -p "$out" .baco/junit
+if [ "$mode" = quick ]; then
+  if [ "$layer" = integracao ]; then
+    echo '<testsuites name="vitest tests" tests="0" failures="0" errors="0" time="0.001"></testsuites>' > .baco/junit/integracao.xml
+  else
+    echo '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>' > .baco/junit/unit.xml
+  fi
+  exit 0
+fi
+if [ "$mode" = affected ]; then
+  if [ "$layer" = integracao ]; then
+    if [ "\${FAIL_AFFECTED:-}" = integracao ]; then
+      echo '<testsuite><testcase name="[CT-002] [CA-002] int-a" file="tests/integracao-a.test.js"><failure message="boom"/></testcase></testsuite>' > "$out/integracao.xml"
+      exit 1
+    fi
+    echo '<testsuites name="vitest tests" tests="0" failures="0" errors="0" time="0.001"></testsuites>' > "$out/integracao.xml"
+  else
+    echo '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>' > "$out/unit.xml"
+  fi
+  exit 0
+fi
+if [ "$layer" = integracao ]; then
+  if [ "\${FAIL_LAYER:-}" = integracao ]; then
+    echo '<testsuite><testcase name="[CT-002] [CA-002] int-a" file="tests/integracao-a.test.js"><failure message="reg"/></testcase></testsuite>' > "$out/integracao.xml"
+    exit 1
+  fi
+  echo '<testsuite><testcase name="[CT-002] [CA-002] int-a" file="tests/integracao-a.test.js"/><testcase name="[CT-003] [CA-003] int-b" file="tests/integracao-b.test.js"/></testsuite>' > "$out/integracao.xml"
+else
+  echo '<testsuite><testcase name="[CT-001] [CA-001] soma" file="tests/soma.test.js"/></testsuite>' > "$out/unit.xml"
+fi
+`;
+  const cfg = [
+    'tests:',
+    '  unit: "sh fx/run.sh unit full"',
+    '  integracao: "sh fx/run.sh integracao full"',
+    '  affected:',
+    '    unit: "sh fx/run.sh unit affected"',
+    '    integracao: "sh fx/run.sh integracao affected"',
+    'tests_quick:',
+    '  unit: "sh fx/run.sh unit quick"',
+    '  integracao: "sh fx/run.sh integracao quick"',
+    '',
+  ].join('\n');
+
+  const runBaco = async (dir, ...bacoArgs) => {
+    const out = { stdout: '', stderr: '' };
+    const code = await main([...bacoArgs, '--cwd', dir, '--json'], {
+      stdout: { write: (s) => { out.stdout += s; } },
+      stderr: { write: (s) => { out.stderr += s; } },
+    });
+    return { code, data: out.stdout ? JSON.parse(out.stdout) : {}, stderr: out.stderr };
+  };
+
+  for (const legacyNoArchive of [true, false]) {
+    const dir = await repo(cfg, {
+      '.gitignore': '.baco/logs/\n.baco/junit/\n.worktrees/\n',
+      'fx/run.sh': runner,
+      'docs/specs/spec-flow.md': specMd,
+      'docs/qa/qa-flow.md': qaMd,
+    });
+    gitOut(dir, 'switch', '-q', '-c', 'baco/ENT-002');
+    const base = gitOut(dir, 'rev-parse', 'HEAD');
+    commit(dir, {
+      'docs/entregas/ENT-002-flow/plano.md': `# Plano ENT-002\n\n\`\`\`yaml baco-plan\nschema_version: 2\ndelivery: ENT-002\nslug: flow\ntrack: direta\nbase: ${base}\nspecs:\n  - path: docs/specs/spec-flow.md\n    version: "1.0"\nreview:\n  passes: 1\n  task_reviewer: off\ntasks:\n  - id: T-001\n    title: Ajuste unitario\n    risk: mecanica\n    files: [tests/soma.test.js]\n\`\`\`\n`,
+    }, 'plan ENT-002');
+
+    // 1. Full battery at base -> all 3 criteria proven.
+    assert.equal((await cli(dir, ['--all'])).code, 0);
+    const fullIntXml = read(dir, '.baco/junit/integracao.xml');
+    let tr = await runBaco(dir, 'trace', '--spec', 'docs/specs/spec-flow.md', '--qa', 'docs/qa/qa-flow.md');
+    assert.equal(tr.code, 0);
+    assert.equal(tr.data.summary.proven, 3);
+
+    // Simulate pre-v2.0.2 base stamp without .baco/logs/bateria-junit/ archive.
+    if (legacyNoArchive) rmSync(join(dir, '.baco/logs/bateria-junit'), { recursive: true, force: true });
+
+    // 2. Work on task T-001 in worktree and close via task-close (runs tests_quick writing 130-byte XML!).
+    const wt = join(dir, '.worktrees', 'T-001');
+    gitOut(dir, 'worktree', 'add', '-q', '-b', 'baco/ENT-002-T-001', wt);
+    commit(wt, { 'tests/soma.test.js': 'updated unit test\n' }, 'test(T-001): adjust unit test');
+    const closed = await runBaco(dir, 'task-close', 'T-001', '--ent', 'ENT-002');
+    assert.equal(closed.code, 0, closed.stderr);
+
+    // Base integracao.xml must NOT have been overwritten with the 130-byte quick XML!
+    assert.equal(read(dir, '.baco/junit/integracao.xml'), fullIntXml, `legacyNoArchive=${legacyNoArchive}`);
+
+    // 3. Even if a manual `--layer integracao --quick` runs on the new commit before `--affected`,
+    //    ensureBatteryArchive protects the base report before quick overwrites .baco/junit/!
+    assert.equal((await cli(dir, ['--layer', 'integracao', '--quick'])).code, 0);
+
+    // 4. Run --affected (integracao has 0 affected tests -> produces 130-byte empty XML).
+    const aff = await cli(dir, ['--affected']);
+    assert.equal(aff.code, 0, aff.stderr + aff.stdout);
+
+    // 5. baco trace must preserve ALL 3 criteria (CA-001 from unit + CA-002 & CA-003 from base integracao).
+    tr = await runBaco(dir, 'trace', '--spec', 'docs/specs/spec-flow.md', '--qa', 'docs/qa/qa-flow.md');
+    assert.equal(tr.code, 0, JSON.stringify(tr.data));
+    assert.equal(tr.data.summary.proven, 3, `legacyNoArchive=${legacyNoArchive}`);
+
+    // 6. Fail-closed: if a subsequent affected run fails, extension is not recorded and trace invalidates stale coverage.
+    commit(dir, { 'tests/soma.test.js': 'second change\n' }, 'test: second change');
+    const failedAff = await cli(dir, ['--affected'], { env: { FAIL_AFFECTED: 'integracao' } });
+    assert.equal(failedAff.code, 1);
+
+    // 7. Fail-closed: if a single-layer full run fails directly in .baco/junit, trace must report failure (never mask with archive).
+    const failLayer = await cli(dir, ['--layer', 'integracao'], { env: { FAIL_LAYER: 'integracao' } });
+    assert.equal(failLayer.code, 1);
+    tr = await runBaco(dir, 'trace', '--spec', 'docs/specs/spec-flow.md', '--qa', 'docs/qa/qa-flow.md');
+    assert.equal(tr.code, 1);
+    assert.equal(tr.data.cas.find((c) => c.ca === 'CA-002').status, 'failed');
+  }
+});

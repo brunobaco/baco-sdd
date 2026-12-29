@@ -19,11 +19,14 @@ Stage 4 has two milestones: **4A (before homologation/merge)** and **4B (after h
    - Run `baco merge-check <ENT-NNN> --target <target-branch> [--pr <number>]`.
    - Target `integration`: if `delivery.integration_merge: auto` and `merge-check` exits 0, merge into `branches.integration` and tag `entrega/<ENT-NNN>`. Otherwise ask the human (`gates.before_pr`).
    - Target `main`: **immutable gate `merge_main`** — always present `aceite.md` summary (criteria proven, manual tests pending, review verdict, risks) and wait for explicit human approval before merging.
-5. Update state: `baco state set <ENT-NNN> --stage reconcile --status waiting_human` + `baco state render <ENT-NNN>` until homologation finishes.
+5. **Smart homologation check (4A -> 4B transition):**
+   - Never ask the person to manually test in homologation something that only happens under simulated race conditions or network failures, purely internal changes (cleanup, refactoring, test stabilization), or behavior already 100% covered by automated tests.
+   - **Auto-advance to 4B (no homologation pause):** after merging into integration (and publishing, if applicable), if the delivery has **no new pending human manual scenario** (excluding `inherited_manuals` and `qa.specialist`) **and no user-visible UI/flow change** requiring human verification in homologation, proceed **automatically from 4A straight into Milestone 4B** (reconcile, close the board, clean branches, and report the delivery already closed). The immutable `merge_main` gate still applies whenever promoting to `branches.main`.
+   - **Pause for homologation only when warranted:** if there is a real new human manual test or a user-visible UI/flow change to verify in homologation, update state (`baco state set <ENT-NNN> --stage reconcile --status waiting_human` + `baco state render <ENT-NNN>`), describe objectively in 1-2 plain sentences what changed in practice (no task jargon), list only the actual human checks, and state the current state, exact next step, and recommended action ready to execute upon confirmation.
 
 ## Milestone 4B: Post-Homologation Closeout and Delta Reconciliation
 
-After the person confirms homologation (and records any remaining manual tests with `baco qa-evidence`):
+Entered automatically after integration merge when no human homologation check is needed, or after the person confirms homologation (and records any remaining manual tests with `baco qa-evidence`):
 
 1. **Deterministic closeout (`baco reconcile-close`):**
    - Preview with `baco reconcile-close <ENT-NNN>`, then apply with `baco reconcile-close <ENT-NNN> --apply` (updates `docs/catalogo-de-specs.md`, records cost/timeline if `extensions.cost` is enabled, and syncs the board if `extensions.board` is enabled).

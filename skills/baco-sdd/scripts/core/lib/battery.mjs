@@ -281,6 +281,35 @@ export function archiveBatteryReports(root, junitDir, layers) {
   }
 }
 
+// Lazily snapshots any verified full-battery base JUnit reports that are still intact in `junitDir`
+// into `.baco/logs/bateria-junit/` when missing from the archive (e.g., stamp created before archive existed).
+export function ensureBatteryArchive(root, junitDir, stamp) {
+  if (!stamp || stamp.dirty !== false || !Array.isArray(stamp.layers)) return [];
+  const dest = join(root, BATTERY_JUNIT_DIR);
+  const saved = [];
+  for (const l of stamp.layers) {
+    for (const r of Array.isArray(l?.reports) ? l.reports : []) {
+      if (typeof r?.file !== 'string' || !r.file || typeof r?.sha256 !== 'string' || !r.sha256) continue;
+      const archived = join(dest, r.file);
+      let alreadyArchived = false;
+      if (existsSync(archived)) {
+        try { alreadyArchived = sha256(readFileSync(archived)) === r.sha256; } catch { alreadyArchived = false; }
+      }
+      if (alreadyArchived) continue;
+      const src = join(junitDir, r.file);
+      if (!existsSync(src)) continue;
+      try {
+        const buf = readFileSync(src);
+        if (sha256(buf) !== r.sha256) continue;
+        mkdirSync(dest, { recursive: true });
+        copyFileSync(src, archived);
+        saved.push(r.file);
+      } catch { /* ignore unreadable report */ }
+    }
+  }
+  return saved;
+}
+
 // Restores any full-battery base JUnit report that is missing or was overwritten in `junitDir`
 // from the sha256-verified archive `.baco/logs/bateria-junit/`.
 export function restoreBatteryReports(root, junitDir, stamp) {
@@ -309,13 +338,14 @@ export function restoreBatteryReports(root, junitDir, stamp) {
   return restored;
 }
 
-// For `baco trace` (when `--junit` was not explicitly passed): if a valid full battery stamp with
-// valid `--affected` extension(s) covers `head` (clean tree, unbroken chain, zero adverse reruns),
-// ensures every base battery report is read with its verified sha256 contents from `.baco/logs/bateria-junit/`
-// whenever the copy in `junitDir` is missing or was overwritten by a partial run. Fail-closed otherwise.
+// For `baco trace` (when `--junit` was not explicitly passed): if a valid full battery stamp (with
+// zero or more valid `--affected` extensions) covers `head` (clean tree, unbroken chain, zero adverse
+// reruns), ensures every base battery report is read with its verified sha256 contents from
+// `.baco/logs/bateria-junit/` whenever the copy in `junitDir` is missing or was overwritten by a
+// partial non-failing run. Never replaces a report in `junitDir` that contains failures; fail-closed otherwise.
 export function withArchivedBatteryReports(reports, { root, config, head }) {
   const stamp = readStamp(root);
-  if (!stamp || !Array.isArray(stamp.layers) || !Array.isArray(stamp.extensions) || !stamp.extensions.length) return reports;
+  if (!stamp || !Array.isArray(stamp.layers)) return reports;
   const code = currentCode(root, config);
   if (!head || code.head !== head || !matchesBattery(root, code, stamp, config)) return reports;
   const chain = extensionChain(root, stamp, config);
@@ -335,6 +365,7 @@ export function withArchivedBatteryReports(reports, { root, config, head }) {
         try { intact = sha256(readFileSync(dest)) === r.sha256; } catch { intact = false; }
       }
       if (intact && indexByFile.has(dest)) continue;
+      if (indexByFile.has(dest) && out[indexByFile.get(dest)].cases.some((c) => c.status === 'failed')) continue;
       const src = join(archiveDir, r.file);
       if (!existsSync(src)) continue;
       try {

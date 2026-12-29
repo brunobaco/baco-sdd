@@ -7,7 +7,7 @@ import { readLocalEnv, LOCAL_ENV } from '../lib/localenv.mjs';
 import { acquireQueue, QueueBlockedError, QueueTimeoutError, validDatabase, databaseLock } from '../lib/queue.mjs';
 import { caseFile, caseKey, mergeReportCases, normFile, parseJUnit } from '../lib/junit.mjs';
 import {
-  archiveBatteryReports, BATTERY_JUNIT_DIR, classifyFailures, codePathspecs, codeChanges, currentCode, extensionChain,
+  archiveBatteryReports, BATTERY_JUNIT_DIR, classifyFailures, codePathspecs, codeChanges, currentCode, ensureBatteryArchive, extensionChain,
   FLAKY_PASSES, fullPathMatches, gitText, LOGS_DIR, matchesBattery, readStamp, resolvedByExtensions, restoreBatteryReports,
   SHA_RE, sha256, STAMP_FILE, treeDirty,
 } from '../lib/battery.mjs';
@@ -464,7 +464,7 @@ function planRetry({ stamp, chain, head, refuse }) {
   if (!open.length) {
     const message = flaky.length ? { key: 'runtests.affected.flaky', params: { tests: failureLabels(flaky), count: FLAKY_PASSES } }
       : { key: 'runtests.affected.nothing', params: { head: head.slice(0, 12) } };
-    return { nothing: { code: 0, data: { runs: [], ...flakyData(flaky) }, messages: [message] } };
+    return { stamp, nothing: { code: 0, data: { runs: [], ...flakyData(flaky) }, messages: [message] } };
   }
   if (chain.extensions.length) return refuse('chain_broken', { index: chain.extensions.length });
   const noFile = open.filter((f) => !f.file);
@@ -590,7 +590,11 @@ export async function run(args, ctx) {
     }
     const extension = affectedMode ? planAffected(ctx) : null;
     if (extension?.refused) return extension.refused;
-    if (extension?.nothing) return extension.nothing;
+    if (extension?.stamp) ensureBatteryArchive(ctx.root, junitDir, extension.stamp);
+    if (extension?.nothing) {
+      if (extension.stamp) restoreBatteryReports(ctx.root, junitDir, extension.stamp);
+      return extension.nothing;
+    }
     if (extension) planned = { steps: extension.steps };
     // The code this run proves, for the event log (lib/events.mjs).
     const tested = { commit: gitText(['rev-parse', '--short', 'HEAD'], ctx.root), dirty: treeDirty(ctx.root, ctx.config) };
@@ -602,9 +606,11 @@ export async function run(args, ctx) {
     if (logging && !logsIgnored(ctx.root)) say('runtests.logs_not_ignored', { path: `${LOGS_DIR}/` });
     // A full battery (--all, no --quick, no extra args) writes the stamp; one layer with files after
     // `--`, without --quick, on the stamp's code and a clean tree, is a re-run of tests that failed.
+    const isolate = ctx.preserveJunit === true;
     const fullBattery = !quick && args.flags.all === true && extra.length === 0;
     const rerun = !quick && args.flags.layer !== undefined && extra.length > 0;
     const savedBattery = quick || extra.length ? readStamp(ctx.root) : null;
+    if (savedBattery) ensureBatteryArchive(ctx.root, junitDir, savedBattery);
     const stampBase = fullBattery || savedBattery ? {
       ...currentCode(ctx.root, ctx.config),
       branch: gitText(['rev-parse', '--abbrev-ref', 'HEAD'], ctx.root),
@@ -766,12 +772,14 @@ export async function run(args, ctx) {
       if (lock.error) return lock.error;
       const { waitedMs } = lock;
       say('runtests.start', { layer, mode: t(ctx.lang, fast ? 'runtests.mode.quick' : 'runtests.mode.full'), command });
-      const stage = groups.has(layer) ? junitStage(junitDir, '.baco-layer-') : null;
-      const prefix = stage ? `${encodeURIComponent(layer)}@` : '';
+      const stage = isolate
+        ? junitStage(junitDir, '.baco-quick-')
+        : (groups.has(layer) ? junitStage(junitDir, '.baco-layer-') : null);
+      const prefix = !isolate && stage ? `${encodeURIComponent(layer)}@` : '';
       const source = stage ?? junitDir;
       const before = stage ? new Map() : junitSnapshot(junitDir);
-      const canonicalBefore = previous && stage ? junitSnapshot(junitDir) : before;
-      const backup = previous && !(stage && preserve) ? protectReports(junitDir, canonicalBefore) : null;
+      const canonicalBefore = isolate || (previous && stage) ? junitSnapshot(junitDir) : before;
+      const backup = isolate || (previous && !(stage && preserve)) ? protectReports(junitDir, canonicalBefore) : null;
       const log = logging ? openLog(ctx.root, layer) : null;
       if (log && log.fd === null) say('runtests.log_unavailable', { path: log.rel, message: log.error?.message ?? '' });
       const logFd = log?.fd ?? null;
@@ -782,6 +790,16 @@ export async function run(args, ctx) {
       } finally {
         state.layerLock?.release(); state.layerLock = null;
         if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
+        if (isolate) {
+          for (const file of changedXml(canonicalBefore, junitSnapshot(junitDir))) {
+            copyFileSync(join(junitDir, file), join(stage, existsSync(join(stage, file)) ? `direct@${file}` : file));
+            rmSync(join(junitDir, file), { force: true });
+          }
+          if (backup) {
+            for (const file of canonicalBefore.keys()) renameSync(join(backup, file), join(junitDir, file));
+            rmSync(backup, { recursive: true });
+          }
+        }
       }
       const seconds = round1(Date.now() - t0);
       const changed = changedXml(before, junitSnapshot(source));
@@ -791,21 +809,21 @@ export async function run(args, ctx) {
       const failures = failuresOf(cases);
       const exit = r.exit === 0 && failures.length ? 1 : r.exit;
       const skipped = cases.filter((c) => c.status === 'skipped');
-      const earlier = skipped.length && preserve ? junitCases(backup ?? junitDir, [...canonicalBefore.keys()]) : [];
+      const earlier = skipped.length && preserve && !isolate ? junitCases(backup ?? junitDir, [...canonicalBefore.keys()]) : [];
       const skippedProof = skipped.some((c) => earlier.some((old) => old.status !== 'skipped' && c.name === old.name && c.file === old.file && c.classname === old.classname));
-      const adverse = skippedProof || (preserve ? newFailure(backup ?? junitDir, [...canonicalBefore.keys()], cases) : failures.length > 0);
+      const adverse = skippedProof || (preserve && !isolate ? newFailure(backup ?? junitDir, [...canonicalBefore.keys()], cases) : failures.length > 0);
       // Which reports are this layer's, as they were when it ended (a later layer may overwrite one).
       const reports = fullBattery ? changed.map((file) => ({ file: prefix + file, sha256: sha256(readFileSync(join(source, file))) })) : [];
       let paths = changed.map((file) => join(source, file));
       try {
-        if ((extra.length || preserve) && (backup || stage)) {
+        if (!isolate && (extra.length || preserve) && (backup || stage)) {
           paths = finishFilter({ dir: junitDir, source, changed, backup, before: canonicalBefore, preserve: preserve || Boolean(state.signalCode), adverse, prefix });
-        } else if (stage) paths = saveReports(source, changed, junitDir, prefix);
+        } else if (!isolate && stage) paths = saveReports(source, changed, junitDir, prefix);
       } finally {
-        if (stage) rmSync(stage, { recursive: true });
+        if (stage) rmSync(stage, { recursive: true, force: true });
       }
       if (r.error) return { code: 65, messages: [{ key: 'runtests.spawn_error', params: { layer, message: r.error.message } }] };
-      if (stage && r.exit === 0 && !junitWritten) return { code: 65, messages: [{ key: 'runtests.parallel_no_junit', params: { layer } }] };
+      if (!isolate && stage && r.exit === 0 && !junitWritten) return { code: 65, messages: [{ key: 'runtests.parallel_no_junit', params: { layer } }] };
       const logRel = logFd !== null ? log.rel : null;
       const result = { layer, quick, command, exit, junitWritten, junitReports: paths.map((file) => relative(ctx.root, file)), seconds, waitedSeconds: round1(waitedMs), output: capture ? r.output : null, log: logRel, failures, passed: junitWritten ? cases.filter((c) => c.status === 'passed').length : null };
       if (exit === 0) layerMessages.push({ key: 'runtests.passed', params: { layer, seconds } });
@@ -821,8 +839,8 @@ export async function run(args, ctx) {
     }
     if (extension?.retry) return await retryFailures();
     const proofs = new Map();
-    // Affected commands may write directly to the same top-level XML files.
-    for (const batch of batches(planned.steps, extension ? new Map() : groups)) {
+    // Affected and isolated quick commands may write directly to the same top-level XML files.
+    for (const batch of batches(planned.steps, extension || isolate ? new Map() : groups)) {
       const results = await Promise.allSettled(batch.map(extension ? runAffected : runLayer));
       for (const step of results) {
         if (step.status === 'rejected') throw step.reason;
@@ -865,7 +883,7 @@ export async function run(args, ctx) {
           }
           clearExtensionReports(junitDir);
           messages.push({ key: 'runtests.stamp_written', params: { path: STAMP_FILE, head: stampBase.head.slice(0, 12) } });
-        } else if (preserve && Array.isArray(previous.reruns)) {
+        } else if (!isolate && preserve && Array.isArray(previous.reruns)) {
           // Passes count for the code of the battery itself, before any extension, still there at the end.
           const provesFlaky = rerun && !previous.extensions?.length && matchesBattery(ctx.root, currentCode(ctx.root, ctx.config), previous, ctx.config);
           const records = runs.map(({ layer, exit }) => {
