@@ -731,7 +731,7 @@ const CONCLUDE = ccCall('mcp__ratoeira__conversa', { acao: 'concluir' });
 const switchTurn = () => [ccTurn('human', 'continuar'), ccCall('mcp__ratoeira__conversa', { acao: 'abrir', titulo: 'Construção 05' }), ccResult, CONCLUDE, ccResult];
 const woken = (...rest) => ccTranscript(...switchTurn(), ccTurn('task_notification', NOTICE), ...rest);
 
-test('Ratoeira: a previous conductor woken by a background command is told, once, to conclude itself and end', async () => {
+test('Ratoeira: a previous conductor woken by a background command is told, once, to leave closure to the successor', async () => {
   const repo = await handedOverRepo('rodando');
   const transcript = woken(ccCall('Bash', { command: 'tail -1 .baco/logs/x.out' }), ccResult);
   const state = tmp();
@@ -739,7 +739,8 @@ test('Ratoeira: a previous conductor woken by a background command is told, once
   assert.equal(out?.decision, 'block');
   assert.match(out.reason, /ENT-004/);
   assert.match(out.reason, /concluir/);
-  assert.match(out.reason, /sem "link"/);
+  assert.match(out.reason, /conversa nova.*pelo link/);
+  assert.match(out.reason, /aviso importante/);
   assert.match(out.reason, /não leia arquivo, não rode comando/);
   // The second Stop of the same wake-up passes: the hook cannot see whether the model obeyed.
   assert.equal(inRat(stop(repo, CONDUCTOR, { transcript_path: transcript, stop_hook_active: true }), state).stdout, '');
@@ -864,7 +865,7 @@ const agyRunAt = (env) => (input, stateDir) => spawnSync(process.execPath, [HOOK
   input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, TMPDIR: stateDir, HOME: stateDir, ...env },
 });
 
-test('antigravity, Ratoeira: a previous conductor woken by a finished background command is told once to conclude itself', async () => {
+test('antigravity, Ratoeira: a previous conductor woken by a finished background command is told once to leave closure to the successor', async () => {
   const repo = await handedOverRepo('rodando', { conductor: AGY_NEW, trocas: `2026-12-08 03:10, conversa anterior ${AGY_OLD}` });
   const agy = agyRunAt({ BACO_RATOEIRA: '1' });
   const wokenT = agyLines(agyRequest('continuar'), agyConclude, agyTaskDone);

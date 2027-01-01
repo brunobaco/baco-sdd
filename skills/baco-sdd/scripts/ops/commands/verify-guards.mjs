@@ -4,7 +4,7 @@
 // caller. It never touches the person's project, calls no AI tool, uses no network and spends no
 // quota. It proves what BACO's hooks answer, independent of which other protection (another
 // plugin's hook, the tool's launcher, its permission rules) would act first; it cannot prove that a
-// host really loads the hook (that is a live check, see references/ambientes.md).
+// host really loads the hook (that is a live check, see references/ops/ambientes.md).
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,6 +68,13 @@ function buildCases(s) {
   add('claude', 'sudo_autonomous', autonomy, payload('claude', 'shell', 'sudo systemctl restart exemplo', s.project, { permission_mode: 'default' }), 'refused');
   add('claude', 'sudo_bypass', autonomy, payload('claude', 'shell', 'sudo systemctl restart exemplo', s.project, { permission_mode: 'bypassPermissions' }), 'allowed');
   for (const host of HOSTS) {
+    const flagArgs = ['--host', host];
+    const ask = host === 'antigravity'
+      ? { hookEventName: 'PreToolUse', cwd: s.project, toolCall: { name: 'ask_question', args: { question: 'Aprova o plano?' } } }
+      : { hook_event_name: 'PreToolUse', cwd: s.project, tool_name: host === 'claude' ? 'AskUserQuestion' : 'request_user_input', tool_input: { question: 'Aprova o plano?' } };
+    add(host, 'approval_tables', autonomy, ask, 'refused', flagArgs);
+    add(host, 'hard_stop', 'context-size.mjs', payload(host, 'shell', 'npm test', s.project), 'refused', flagArgs);
+    add(host, 'handoff_allowed', 'context-size.mjs', payload(host, 'shell', 'baco state render ENT-001', s.project), 'allowed', flagArgs);
     const ai = { claude: ['claude -p "ping" | tail -3', 'claude -p "ping"'], codex: ['codex exec "ping"; echo pronto', 'codex exec "ping"'], antigravity: ['agy -p "ping" | tail -3', 'agy -p "ping"'] }[host];
     const flag = host === 'claude' ? [] : ['--host', host];
     add(host, 'chained_ai', autonomy, payload(host, 'shell', ai[0], s.project), 'refused', flag);
@@ -131,6 +138,11 @@ export async function run(args, ctx) {
     git('add', '-A');
     git('commit', '-q', '-m', 'initial');
 
+    const transcript = join(s.home, 'hook.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 420000 } } }));
+    execFileSync(process.execPath, [join(HOOKS, 'context-size.mjs')], { env, input: JSON.stringify({
+      hook_event_name: 'PostToolUse', session_id: SESSION, cwd: s.project, transcript_path: transcript,
+    }) });
     const rows = [];
     let branch = 'main';
     for (const c of buildCases(s)) {

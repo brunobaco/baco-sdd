@@ -23,7 +23,7 @@
 // In the Ratoeira, a conductor that handed its run over at a switch (named in `Trocas de conversa` or
 // as "(antes: ...)" in `Conversa condutora`) and is woken afterwards by something other than the
 // person (the end of a background command, a subagent's result, another conversation's message) does
-// no work: its Stop is blocked once per wake-up until it concludes itself, and in Claude Code its
+// no work: its Stop is blocked once per wake-up to prevent duplicate work, and in Claude Code its
 // Bash and file edits are denied.
 // Fails open: any error allows and exits 0.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from 'node:fs';
@@ -737,7 +737,7 @@ const claudeConfigEditReason = (run) => `BACO, execução autônoma (${run.id}):
 const hostMemoryReason = (run) => `BACO, execução autônoma (${run.id}): não grave na memória própria da ferramenta. Ela fica fora do projeto, só esta ferramenta, nesta conta, a enxerga, e as outras ferramentas (Antigravity, Codex) e os próximos condutores nunca a leem. Lição da entrega vai para "## Lições aprendidas" do progresso.md (fase 9) ou para "## Pendências"; regra que vale para o futuro vira proposta no resumo do fim. Siga sem gravar a memória.`;
 
 const runLabel = (run) => (run.kind === 'stage' ? `a etapa ${run.id}` : `a ${run.id}`);
-const wokenRule = (run) => `Esta conversa já passou ${runLabel(run)} para outra conversa numa troca (veja "Conversa condutora" e "Trocas de conversa" em ${run.file}) e foi acordada depois, pelo fim de um comando em segundo plano, pelo resultado de um subagente ou por uma mensagem de outra conversa. O trabalho é da conversa nova: aqui não leia arquivo, não rode comando, não escreva relatório nem mande mensagem. Diga em uma linha onde o trabalho segue, marque esta conversa como concluída de novo (ferramenta "conversa" da Ratoeira, ação "concluir", sem "link") e encerre.`;
+const wokenRule = (run) => `A condução de ${runLabel(run)} já passou à conversa nova (veja ${run.file}). Aqui não leia arquivo, não rode comando, não escreva relatório nem mande mensagem. Encerre o turno. Só a conversa nova pode concluir a anterior pelo link numa troca silenciosa. Preserve a conversa se houver aviso importante, correção ou fechamento para a pessoa ler.`;
 const wokenStopReason = (run) => `BACO: ${wokenRule(run)}`;
 const wokenToolReason = (run) => `BACO: chamada recusada. ${wokenRule(run)}`;
 
@@ -835,7 +835,8 @@ export function decide(hook) {
   if (isStop && hook.host === 'antigravity' && hook.terminationReason && hook.terminationReason !== 'NO_TOOL_CALL') return ALLOW;
   if (!hook.stopHookActive && projectRoot(hook.cwd)) {
     const text = String(approvalText(hook));
-    if (/\b(plano|ENT-\d+)\b/i.test(text) && /(?:\baprova\b|aprovar|aprovad[oa]["'”’]|aprovação|approve\b)/i.test(text)
+    const request = /\baprova\b|\baprovar\b|aprovad[oa]["'”’]|aguardo (?:a |sua )?aprovação|para (?:sua )?aprovação|approve\b/i;
+    if (/\b(plano|plan|ENT-\d+)\b/i.test(text) && request.test(text)
         && !validTables(text)) {
       const reason = 'Use baco plan-summary ENT-NNN e inclua as duas tabelas com ferramenta, modelo completo e esforço.';
       return isAsk ? { pre: { deny: true, reason } } : { stop: { block: true, reason } };

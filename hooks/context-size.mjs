@@ -1,18 +1,7 @@
 #!/usr/bin/env node
-// PostToolUse hook (Antigravity: PreInvocation, since its PostToolUse cannot add context): in a BACO project, measures the conversation's context from the transcript Claude
-// Code hands to the hook and, past `context.handoff_at` (default 300000 tokens, or 30000 tokens before
-// Claude Code's own summary, at about its `autoCompactWindow` setting minus 33000, when that is smaller),
-// tells the conductor, in any phase, to switch to a new conversation without asking. It also reminds the conductor, at most
-// once per 30 minutes per session, to update `## Retomada` when a task branch is open and the delivery's
-// `progresso.md` has not changed for 30 minutes, and says once when a newer BACO version was installed
-// in the plugin cache after the conversation started (the start version is recorded by
-// `baco-context.mjs`). Warns when the size crosses the threshold and again every further
-// 100000 tokens; the last warned step is kept per session in a small file under os.tmpdir(), in a
-// folder named after the user (another Linux user's folder would refuse the write). The size is the
-// last main-conversation answer's input_tokens + cache_read_input_tokens + cache_creation_input_tokens.
-// Inside a subagent (Claude Code sends `agent_id` only there) it does nothing: the warning is for the
-// conductor. The warning is written before the state is saved, so a state that cannot be saved never
-// swallows it. Fails open: any error exits 0; it never blocks.
+// PostToolUse (PreInvocation on Antigravity) measures the conductor and stores
+// soft and critical thresholds per session. PreToolUse reads only that small
+// record. A compaction resets it. Missing telemetry never locks a worker.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
