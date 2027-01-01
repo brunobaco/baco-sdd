@@ -27,11 +27,18 @@ function resolveMergeSha(root, config, ent, explicit) {
   return merge || null;
 }
 
-function readTraceStatus(revDir, specPath, expected) {
-  const file = join(revDir, `trace-${basename(specPath, '.md')}.json`);
-  if (!existsSync(file)) return null;
+function readTraceStatus(dir, specPath, expected, ent, version) {
+  const name = basename(specPath, '.md');
+  const files = [name, name.replace(/^spec-/, '')].flatMap(key =>
+    [join(dir, 'revisao', 'trace-' + key + '.json'), join(dir, 'trace-' + key + '.json')]);
+  const file = files.find(existsSync);
+  if (!file) return null;
   try {
     const json = JSON.parse(readFileSync(file, 'utf8'));
+    // Only the original canonical location supports older traces without identity.
+    if ((file !== files[0] && !json.spec?.path) || (json.spec?.path && json.spec.path !== specPath)
+        || (json.delivery && json.delivery !== ent) || (json.spec?.version && String(json.spec.version) !== String(version))
+        || json.filter?.length || json.scopeContradictions?.length) return null;
     const cas = Array.isArray(json.cas) ? json.cas : [];
     const failed = cas.filter((c) => c.status === 'failed' || c.status === 'untested').length;
     const missing = expected.filter(id => !cas.some(c => c.ca === id)).length;
@@ -92,7 +99,7 @@ export async function run(args, ctx) {
     const code = (parsed?.code ?? basename(s.path, '.md').replace(/^spec-/, '')).toUpperCase();
     const version = s.version ?? parsed?.version ?? '1.0';
     const specCas = parsed ? parsed.definitions.filter((d) => d.kind === 'CA').map((d) => d.id) : [];
-    const trace = readTraceStatus(revDir, s.path, specCas);
+    const trace = readTraceStatus(dir, s.path, specCas, ent, version);
     const hasOutOfScope = specCas.some((id) => scope.outOfScope.has(id));
 
     const complete = trace && trace.total > 0 && trace.total >= specCas.length && !trace.failed && !trace.pending;

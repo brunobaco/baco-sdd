@@ -12,7 +12,7 @@ Use native subagents when the role runs on the conductor's own tool, and `baco h
   - Codex Fast may cost more. Default off. Only on explicit request set `fast: true` in the project or plan YAML (plan wins). This adds `-c service_tier="fast"` to Codex exec. In Base 0.27.0+ use `rapido: true` for `conversa` actions `abrir` or `ajustar` only when authorized.
 - **Wait:** `baco harness-run wait --id <id> --max 540`
   - Wait in a single long call (up to 9 minutes); repeat only on exit code 2. Never poll in short loops, and never pipe stdout.
-- Read the answer file. In Base the Claude Code worker is ephemeral and Antigravity uses isolated history. After cost collection, close only worker links returned by wait via `conversa` action `concluir`, then acknowledge the receipt with `baco harness-run wait --closed <batch>`. Never include a human-facing conversation.
+- Read the answer file. For standalone Antigravity JSON, use `baco harness-answer` to extract the answer and usage. In Base the Claude Code worker is ephemeral and Antigravity uses isolated history. After cost collection, close only worker links returned by wait via `conversa` action `concluir`, then acknowledge the receipt with `baco harness-run wait --closed <batch>`. Never include a human-facing conversation.
 - **Read-only enforcement:** `harness-run` rejects prompts instructing read-only reviewers to write files directly; reviewers return text and `harness-run` writes `--answer`.
 
 ## 2. Harness Sandboxes and Guard Files
@@ -27,7 +27,7 @@ Configured per harness in `.baco/config.yaml` (`harnesses.<name>.sandbox`: `prot
 
 - Never edit application files on protected branches (`main`, `master`, `develop`). `hooks/branch-guard.mjs` blocks edits on protected branches in all three tools.
 - Task worktrees live under `.worktrees/<ENT>-<T-NNN>`. Remove cleanly with `baco worktree-remove <folder>` (never `git worktree remove --force` over dirty work).
-- Follow Stage 4 for cleanup after integration and at closeout.
+- Follow Stage 4 for `baco cleanup-branches` after integration and at closeout.
 
 ## 4. Context Size Handoff and Version Change
 
