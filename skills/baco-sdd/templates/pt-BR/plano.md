@@ -17,6 +17,9 @@ inherited_manuals: []
 guard_allow:
   ids: []
   untagged: []
+# Preencha os papéis aqui ou na configuração do projeto, com ferramenta/modelo-versão@esforço.
+# roles: { conductor: ..., planner: ..., task_reviewer: ..., final_reviewer: ..., acceptance_validator: ..., reconciler: ... }
+# Para telas, identifique a ficha e os links de protótipo, computador, celular e tela atual.
 review:
   passes: 1 # 1 em direta/padrao; 2 em critica
   task_reviewer: on # off em direta (ate 3 tarefas) ou conforme experimento
@@ -26,6 +29,8 @@ tasks:
     title: <resultado esperado curto>
     part: full # contrato | backend | frontend | full | teste
     risk: padrao # mecanica | padrao | arriscada
+    # harness: "ferramenta: modelo-versão, esforço"
+    # screens: [TEL-001]
     lane: A
     depends_on: []
     cas: [CA-XYZ-001]

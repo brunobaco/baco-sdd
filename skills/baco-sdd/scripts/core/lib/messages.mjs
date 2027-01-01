@@ -1727,6 +1727,9 @@ Object.assign(messages['pt-BR'], {
   'verify.case.task_write_outside': 'escrita fora da pasta da tarefa',
   'verify.case.task_write_inside': 'escrita dentro da pasta da tarefa',
   'verify.case.task_control': 'escrita no controle da tarefa (.agents)',
+  'verify.case.approval_tables': 'aprovação de plano sem as tabelas',
+  'verify.case.hard_stop': 'trabalho em contexto crítico',
+  'verify.case.handoff_allowed': 'retomada em contexto crítico',
 });
 Object.assign(messages.en, {
   'cmd.verify-guards.summary': 'Prove BACO\'s guards by calling the hooks directly, with fixed cases in the Claude Code, Codex and Antigravity formats',
@@ -1757,6 +1760,9 @@ Object.assign(messages.en, {
   'verify.case.task_write_outside': 'write outside the task folder',
   'verify.case.task_write_inside': 'write inside the task folder',
   'verify.case.task_control': 'write to the task control folder (.agents)',
+  'verify.case.approval_tables': 'plan approval without tables',
+  'verify.case.hard_stop': 'work with critical context usage',
+  'verify.case.handoff_allowed': 'handoff with critical context usage',
 });
 
 // Conductor responses by type, effective model and effort, delivery timeline, closeout evidence (1.22).
@@ -2038,6 +2044,7 @@ Object.assign(messages['pt-BR'], {
   'summary.invalid': 'Confira o plano e informe ferramenta, modelo com versão e esforço em {field}.',
   'summary.open': '{id} tem {tasks} tarefa(s) e {cas} critério(s) no trilho {track}. A estrutura do plano passou na verificação. A construção ainda não começou.',
   'summary.ux': 'Confira a ficha de UX, o link da tela e as prévias de computador e celular para {ids}.',
+  'freshness.tagged': 'Já existem testes para {ids}. Separe a regressão do comportamento futuro antes de excluir o critério.',
   'summary.exceptions': 'Gatilhos e exceções do recorte incluem {items}.',
   'init.hooks': 'Um gancho PreToolUse externo do Claude Code pode pedir confirmação e interromper a execução automática.',
   'init.exists': '{config} já existe; use --force para sobrescrever ou baco migrate-config para migrar da v1.',
@@ -2077,6 +2084,7 @@ Object.assign(messages.en, {
   'summary.invalid': 'Check the plan and specify tool, versioned model and effort for {field}.',
   'summary.open': '{id} has {tasks} task(s) and {cas} criteria on track {track}. Plan structure checked. Construction has not started.',
   'summary.ux': 'Check the UX sheet, screen link and desktop and mobile previews for {ids}.',
+  'freshness.tagged': 'Existing tests cover {ids}. Separate regression from future behavior before excluding the criterion.',
   'summary.exceptions': 'Triggers and scope exceptions include {items}.',
   'init.hooks': 'An external Claude Code PreToolUse hook may interrupt unattended work for confirmation.',
   'init.exists': '{config} already exists; use --force to overwrite or baco migrate-config to migrate from v1.',

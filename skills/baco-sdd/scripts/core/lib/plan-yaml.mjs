@@ -4,6 +4,18 @@
 import { globToRegExp } from './glob.mjs';
 import { normalizeInheritedManuals } from './plan-approval.mjs';
 
+// Resolve the same builder for the approval, published task and worker launch.
+export function builderCell(task, roles = {}) {
+  const choice = task.harness ?? task.implementer ?? roles[task.part] ?? roles.implementer;
+  const value = Array.isArray(choice) ? choice[0] : choice;
+  if (typeof value === 'string') {
+    const m = /^([\w.-]+)\/(.+)@([\wé]+)$/.exec(value.trim());
+    return m ? m[1] + ': ' + m[2] + ', ' + m[3] : value.trim();
+  }
+  if (!value?.harness || !value.model) return null;
+  return value.harness + ': ' + value.model + (value.effort ? ', ' + value.effort : '');
+}
+
 export const TRACKS = ['direta', 'padrao', 'critica'];
 const TRACK_RANK = { direta: 0, padrao: 1, critica: 2 };
 const RISKS = ['mecanica', 'padrao', 'arriscada'];

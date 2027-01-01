@@ -84,7 +84,7 @@ export async function run(args, ctx) {
   const unmarked = unmarkedCriteria(scope);
   if (unmarked.length) warnings.push({ key: 'approve_plan.unmarked', params: { ids: unmarked.join(', ') } });
   const opsExt = getAdapter(ctx, 'ops');
-  const { agents, messages: unread } = opsExt?.agentWarnings ? opsExt.agentWarnings(planText, ctx.config, parsePlanTasks(planText).tasks) : { agents: null, messages: [] };
+  const { agents, messages: unread } = opsExt?.agentWarnings ? opsExt.agentWarnings(planText, ctx.config, parsePlanTasks(planText, ctx.config.roles).tasks) : { agents: null, messages: [] };
   warnings.push(...unread);
 
   if (scope.contradictions.length) {

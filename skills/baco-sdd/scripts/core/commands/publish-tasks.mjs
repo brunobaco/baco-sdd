@@ -8,7 +8,7 @@ import { taskIssue, taskIssues, withRow, writeAtomic, writeIssueRow } from '../l
 import { parentIssue } from '../lib/progress-parse.mjs';
 import { githubProject } from '../lib/config.mjs';
 import { getAdapter, isExtensionEnabled } from '../lib/extensions.mjs';
-import { readPlanYamlHeader } from '../lib/plan-yaml.mjs';
+import { builderCell, readPlanYamlHeader } from '../lib/plan-yaml.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 
 export const usage = 'baco publish-tasks ENT-NNN [--apply] [--no-github] [--json] [--cwd <dir>]';
@@ -50,24 +50,12 @@ function taskDetails(md) {
   return map;
 }
 
-function formatYamlImplementer(raw) {
-  if (typeof raw?.harness === 'string' && raw.harness.trim()) return raw.harness.trim();
-  const impl = raw?.implementer;
-  if (impl && typeof impl === 'object') {
-    const h = typeof impl.harness === 'string' ? impl.harness.trim() : '';
-    const m = typeof impl.model === 'string' ? impl.model.trim() : '';
-    const e = typeof impl.effort === 'string' ? impl.effort.trim() : '';
-    if (h || m || e) return `${h}${h && m ? ': ' : ''}${m}${(h || m) && e ? ', ' : ''}${e}`;
-  }
-  return 'conforme tabela de agentes do plano';
-}
-
 function joinYamlList(v) {
   if (Array.isArray(v)) return v.filter((x) => x !== null && x !== undefined).map((x) => String(x).trim()).filter(Boolean).join(', ');
   return String(v ?? '').trim();
 }
 
-export function parsePlanTasks(planMd) {
+export function parsePlanTasks(planMd, roles = {}) {
   const details = taskDetails(planMd);
   const titleLine = /^#\s+Plano\s*\|\s*(.+)$/m.exec(planMd)?.[1]?.trim() ?? '';
   const deliveryTitle = /^\*\*\s*Entrega\s*:\s*\*\*\s*(.+)$/m.exec(planMd)?.[1]?.trim() || titleLine;
@@ -92,7 +80,7 @@ export function parsePlanTasks(planMd) {
         files: files || 'a definir pelo implementador',
         classe: risk,
         level,
-        harness: formatYamlImplementer(raw),
+        harness: builderCell(raw, { ...roles, ...yh.plan.roles }) || 'conforme tabela de agentes do plano',
         parte: part,
         lane: String(raw.lane ?? 'A').trim(),
         deps: deps || 'nenhuma',
@@ -282,7 +270,7 @@ export async function run(args, ctx) {
     return failure(4, 'publish.unapproved', { ent });
   }
   const planMd = readText(planPath);
-  const { deliveryTitle, tasks } = parsePlanTasks(planMd);
+  const { deliveryTitle, tasks } = parsePlanTasks(planMd, config.roles);
   if (!tasks.length) return failure(1, 'publish.no_tasks', { path: relative(root, planPath) });
 
   const tasksDir = join(dir, 'tarefas');

@@ -27,14 +27,15 @@ function resolveMergeSha(root, config, ent, explicit) {
   return merge || null;
 }
 
-function readTraceStatus(revDir, specPath) {
+function readTraceStatus(revDir, specPath, expected) {
   const file = join(revDir, `trace-${basename(specPath, '.md')}.json`);
   if (!existsSync(file)) return null;
   try {
     const json = JSON.parse(readFileSync(file, 'utf8'));
     const cas = Array.isArray(json.cas) ? json.cas : [];
     const failed = cas.filter((c) => c.status === 'failed' || c.status === 'untested').length;
-    const pending = cas.filter(c => !['failed', 'untested', 'proven'].includes(c.status)
+    const missing = expected.filter(id => !cas.some(c => c.ca === id)).length;
+    const pending = missing + cas.filter(c => !['failed', 'untested', 'proven'].includes(c.status)
       || c.scenarios?.some(s => s.result === 'out_of_scope')).length;
     const proven = cas.filter((c) => c.status === 'proven').length;
     return { file, total: cas.length, proven, pending, failed };
@@ -90,8 +91,8 @@ export async function run(args, ctx) {
     const parsed = existsSync(abs) ? readSpec(abs) : null;
     const code = (parsed?.code ?? basename(s.path, '.md').replace(/^spec-/, '')).toUpperCase();
     const version = s.version ?? parsed?.version ?? '1.0';
-    const trace = readTraceStatus(revDir, s.path);
     const specCas = parsed ? parsed.definitions.filter((d) => d.kind === 'CA').map((d) => d.id) : [];
+    const trace = readTraceStatus(revDir, s.path, specCas);
     const hasOutOfScope = specCas.some((id) => scope.outOfScope.has(id));
 
     const complete = trace && trace.total > 0 && trace.total >= specCas.length && !trace.failed && !trace.pending;
