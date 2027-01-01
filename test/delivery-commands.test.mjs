@@ -620,9 +620,26 @@ test('task-close respects review.task_reviewer: on, track policy defaults, and i
 test('last important finding can merge and linked checkouts share task state', async t => {
   const { root, wt, close } = await task(t);
   await cli(root, 'state', 'init', 'ENT-001');
-  await cli(wt, 'state', 'set', 'ENT-001', '--task', 'T-001:reviewing');
+  const changed = await cli(wt, 'state', 'set', 'ENT-001', '--task', 'T-001:reviewing');
+  assert.equal(changed.code, 0, changed.err);
+  assert.equal((await cli(root, 'state', 'show', 'ENT-001')).data.tasks['T-001'].status, 'reviewing');
+  assert.equal(existsSync(join(wt, '.baco/state')), false);
   commit(wt, { [report]: approved, [rev + '/T-001-revisao-03.md']: 'Veredito: ajustes\n## Achados\n- [importante] efeito\n' }, 'review');
   assert.equal((await close()).code, 0);
   assert.equal((await cli(root, 'state', 'show', 'ENT-001')).data.tasks['T-001'].status, 'merged');
-  assert.equal(existsSync(join(wt, '.baco/state')), false);
+});
+
+test('the last-round exception respects critical and blocking findings, the round and stop policy', async t => {
+  const { root, wt, close } = await task(t);
+  const final = rev + '/T-001-revisao-03.md';
+  const changes = 'Veredito: ajustes\n## Achados\n- [importante] efeito\n';
+  write(wt, report, changes);
+  assert.equal((await close()).code, 4);
+  for (const severity of ['crítico', 'bloqueio']) {
+    write(wt, final, changes + '- [' + severity + '] falha\n');
+    assert.equal((await close()).code, 4);
+  }
+  write(wt, final, changes);
+  write(root, '.baco/config.yaml', 'review:\n  last_round_importante: parar\n');
+  assert.equal((await close()).code, 4);
 });

@@ -85,7 +85,7 @@ if (/SESSAO/.test(p) && process.env.CLAUDE_CONFIG_DIR.endsWith('a1')) { process.
 if (/ERRO_MODELO/.test(p)) { process.stdout.write('There is an issue with the selected model. It may not exist or you may not have access to it.'); process.exit(1); }
 late(() => {
   if (/COTA/.test(p)) { process.stderr.write('Claude AI usage limit reached\\n'); process.exit(1); }
-  process.stdout.write(args.includes('--no-session-persistence') ? JSON.stringify({ type: 'result', result: 'RESPOSTA CLAUDE ' + p,
+  process.stdout.write(args.includes('--no-session-persistence') ? JSON.stringify({ type: 'result', is_error: /FALHA_JSON/.test(p), result: 'RESPOSTA CLAUDE ' + p,
     usage: { input_tokens: 100, output_tokens: 30, cache_read_input_tokens: 7 }, num_turns: 1 }) : 'RESPOSTA CLAUDE ' + p);
 });
 `;
@@ -1077,6 +1077,34 @@ test('harness-run: Antigravity reader isolates empty mcp_config.json and forward
   assert.deepEqual(mcpCfg, { mcpServers: {} });
   const effIdx = call.args.indexOf('--effort');
   assert.ok(effIdx > -1 && call.args[effIdx + 1] === 'high', `expected --effort high in ${JSON.stringify(call.args)}`);
+});
+
+test('an ephemeral failure is charged but cannot become a successful review', async () => {
+  const dir = await project();
+  process.env.BACO_RATOEIRA = '1';
+  try {
+    await runReader(dir, 'claude-code', 'sonnet', 'FALHA_JSON');
+    const [r] = (await wait(dir)).data.finished;
+    assert.equal(r.outcome, 'failed');
+    assert.equal(r.tokens, 137);
+  } finally { process.env.BACO_RATOEIRA = '0'; }
+});
+
+test('a cold set review can cite multiple tasks and cannot take over their fixes', async () => {
+  resetCalls();
+  const dir = await project({ '.baco/config.yaml': withBuilder('codex', 'rede') + '\nfast: true\n',
+    'docs/entregas/ENT-001-exemplo/plano.md': '\x60\x60\x60yaml baco-plan\nfast: false\ntasks:\n  - id: T-001\n    harness: "antigravity: gemini-4-high, high"\n\x60\x60\x60',
+    'docs/entregas/ENT-001-exemplo/tarefas/INT-001.md': '| Origem | T-001 |' });
+  const note = 'T-001 T-002';
+  const launch = (description, flag = '--folder', path = dir) => baco(dir, ['harness-run', 'start',
+    '--harness', 'codex', '--agent', flag === '--task' ? 'implementer' : 'reviewer', '--model', 'modelo-codex',
+    '--effort', 'medio', '--prompt', 'Leia', '--answer', '.baco/logs/set.md', flag, path,
+    '--ent', 'ENT-001', '--note', description, '--phase', '7']);
+  assert.equal((await launch(note)).data.refused[0].key, 'rtask.group');
+  assert.equal((await launch('conjunto ' + note)).code, 0);
+  await wait(dir);
+  assert.ok(!calls()[0].args.some(a => a.includes('service_tier')));
+  assert.equal((await launch('INT-001', '--task', taskOf(dir, 'INT-001'))).data.refused[0].key, 'hrun.builder');
 });
 
 test('Codex Fast requires explicit opt-in', async () => {

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { deliveryDir, ENT_ID, nextFindingNumber, numberedFiles } from '../lib/delivery.mjs';
+import { reviewBudget } from '../lib/review-budget.mjs';
 import { failure, onDelivery, safePath } from '../lib/delivery-work.mjs';
 import { git, isAncestor, localBranches, worktrees } from '../lib/git.mjs';
 import { headings, readText } from '../lib/markdown.mjs';
@@ -193,7 +194,10 @@ function wave(ent, reports, { apply, github = false, locked = null, boardExt = n
         duplicates.push({ id: fix.id, origin });
       } else if (!tasks.some(x => x.origin === origin)) {
         const id = 'INT-' + number(next++);
-        const body = findingTaskText(ent, id, finding, origin, config);
+        let body = findingTaskText(ent, id, finding, origin, config);
+        const { max, used, origins } = reviewBudget(ctx, delivery, id, delivery, body);
+        if (used >= max) return failure(3, 'rtask.limit', { task: origins.join(', '), max });
+        if (origins[0] !== 'unassigned') body = withRow(body, 'Origem', origins.join(', '));
         writes.set(id, body);
         tasks.push({ id, origin, body, risk: risky(finding), criteria, location });
         created.push(id);

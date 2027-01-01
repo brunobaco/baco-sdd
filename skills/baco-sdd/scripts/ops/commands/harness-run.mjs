@@ -16,7 +16,7 @@ import { appendCost } from '../../extensions/cost/commands/cost.mjs';
 import { formatTimestamp } from '../../core/lib/time.mjs';
 import { transition } from '../../core/commands/state.mjs';
 import { reviewBudget } from '../../core/lib/review-budget.mjs';
-import { extractPlanYaml } from '../../core/lib/plan-yaml.mjs';
+import { builderCell, extractPlanYaml } from '../../core/lib/plan-yaml.mjs';
 import { readHarnessAnswer, record } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
 import { deliveryOfBranch, personZone, recordEvent } from '../../core/lib/events.mjs';
@@ -263,7 +263,9 @@ async function startOne(c, ctx, root) {
   const planDir = costFile && dirname(costFile);
   const plan = planDir && extractPlanYaml(readText(join(planDir, 'plano.md'))).plan;
   let origins;
-  const review = /^(?:baco:|baco-)?(?:task-reviewer|reviewer)$/.test(v.agent);
+  const setReview = /\b(?:conjunto|confer[eê]ncia|acceptance|aceite|set review)\b/i.test(v.note ?? '');
+  const review = /^(?:baco:|baco-)?task-reviewer$/.test(v.agent) ||
+    (/^(?:baco:|baco-)?reviewer$/.test(v.agent) && !setReview);
   if (plannedTask && (implementer || review)) {
     const dir = join(folder, relative(root, planDir));
     const budget = reviewBudget({ ...ctx, root }, dir, plannedTask, planDir);
@@ -272,11 +274,12 @@ async function startOne(c, ctx, root) {
       return refuse('rtask.group', { task: v.note });
     const last = [dir, planDir].flatMap(d => numberedFiles(join(d, 'revisao'), plannedTask + '-revisao')).sort((a, b) => a.num - b.num).at(-1);
     const reissue = review && /reemiss/i.test(v.note) && last;
-    const round = budget.used + (last?.num ?? 0) + (reissue ? 0 : 1);
+    const round = budget.used + Math.max((last?.num ?? 0) + (reissue ? 0 : 1),
+      (budget.builds ?? 0) + Number(implementer));
     if (round > budget.max) return refuse('rtask.limit', { task: budget.origins.join(', '), max: budget.max });
     if (round > 1 && review) v.prompt = 'Check previous findings and direct regressions only.\n' + v.prompt;
   }
-  const role = roleOf(v.agent);
+  const role = review ? 'task-reviewer' : roleOf(v.agent);
   if (plannedTask && !implementer && role !== null && role !== 'implementer') {
     // The task's row is about who builds it; a reviewer's effort is in the plan's agents table, in the row
     // that reviews this task (as `review-task` picks it).
@@ -285,10 +288,10 @@ async function startOne(c, ctx, root) {
       const plan = readFileSync(join(dir, 'plano.md'), 'utf8');
       const file = join(dir, 'tarefas', `${plannedTask}.md`);
       const task = existsSync(file) ? reviewedTask(join(dir, 'tarefas'), plannedTask, taskRow(readText(file), 'Branch')) : null;
-      const approved = plannedReviewer(plan, ctx.config, v.agent, { names: [v.harness], model: v.model, effort: effectiveEffort({ tool, model: v.model, effort: v.effort }), task });
+      const approved = plannedReviewer(plan, ctx.config, review ? 'task-reviewer' : v.agent, { names: [v.harness], model: v.model, effort: effectiveEffort({ tool, model: v.model, effort: v.effort }), task });
       planned = approved && { model: approved.model, effort: approved.effort };
     } catch { planned = null; }
-  } else if (plannedTask) {
+  } else if (plannedTask && (implementer || role === 'implementer' || /implementer/.test(v.agent))) {
     try {
       const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
       const cell = planCell(md);
@@ -299,9 +302,8 @@ async function startOne(c, ctx, root) {
   if (implementer && plannedTask) {
     const tasks = plan?.tasks ?? [];
     const sources = origins ?? [plannedTask];
-    const builders = tasks.filter(t => sources.includes(t.id)).map(t =>
-      t.harness ?? (t.implementer?.harness && t.implementer?.model
-        ? t.implementer.harness + ': ' + t.implementer.model + ', ' + (t.implementer.effort ?? '') : null)).filter(Boolean);
+    const roles = { ...ctx.config.roles, ...plan?.roles };
+    const builders = tasks.filter(t => sources.includes(t.id)).map(t => builderCell(t, roles)).filter(Boolean);
     if (builders.length) {
       const approved = builders.map(cell => plannedFor(cell, [v.harness, toolName, tool], tool)).find(p => p?.model === v.model);
       if (!approved) return refuse('hrun.builder', { task: plannedTask });
@@ -549,10 +551,12 @@ async function settle(st, ctx) {
     }
   } else {
     let answer = readText(st.raw);
+    let failed = exit.code !== 0;
     if (st.isolated && st.tool === 'claude-code') {
       let result;
       try { result = JSON.parse(answer); } catch { /* preserve plain CLI diagnostics */ }
       if (result?.type === 'result') {
+        failed ||= result.is_error === true;
         answer = result.result ?? '';
         const u = result.usage;
         if (u) {
@@ -565,11 +569,11 @@ async function settle(st, ctx) {
         }
       }
     }
-    if (exit.code === 0 && answer.trim()) {
+    if (!failed && answer.trim()) {
       writeFileSync(st.answer, answer);
       outcome = 'written';
     } else {
-      outcome = exit.code === 0 ? 'empty' : 'failed';
+      outcome = failed ? 'failed' : 'empty';
       error = logTail(st) || exit.error || answer.trim().slice(-300) || null;
       diagnostic = `${error ?? ''}\n${answer.slice(-1000)}`;
     }
@@ -642,7 +646,7 @@ async function settle(st, ctx) {
     const c = await antigravityTask({ _: [st.folder], flags: { clean: true } }, ctx);
     cleaned = c.code === 0;
   }
-  // Claude Code and Codex print no usage: the tokens of all attempts come from their own transcripts
+  // When the CLI does not provide usage directly, read all attempts from transcripts
   // (left empty when none is found), the seconds from the start of the call to the end of the last attempt.
   if (st.tool !== 'antigravity') {
     if (st.usage.tokens === null) st.usage.tokens = runTokens(st, env, now.getTime());

@@ -26,7 +26,7 @@ For each ready task (all `depends_on` merged into `baco/<ENT-NNN>`), run up to `
    - Otherwise: run `baco review-task <ENT-NNN> <T-NNN>` in a fresh session for one original task only. Enforce `review.task_rounds.<class>` and `review.last_round_importante`.
    - From round two, check previous findings and direct regressions only. Do not group independent tasks. For fixes run affected tests only, at most the affected browser spec for UI changes. Never repeat full E2E per adjustment.
    - Add `| Origem | T-001, T-002 |` with actual original IDs to every INT/FIX/CI file. Never reset the budget with a new identifier. At the cap record remaining important findings when policy permits, otherwise stop with the remaining risk and attempts.
-6. Close and merge the task atomically with `baco task-close <T-NNN> --ent <ENT-NNN>` (merges into `baco/<ENT-NNN>`, removes the worktree, runs quick tests). Update state: `baco state set <ENT-NNN> --task <T-NNN>:merged` + `baco state render <ENT-NNN>`.
+6. Close and merge the task atomically with `baco task-close <T-NNN> --ent <ENT-NNN>` (merges into `baco/<ENT-NNN>`, removes the worktree, runs quick tests). Run `baco state render <ENT-NNN>` after the wave. Worker starts and task merges update JSON and sync the board automatically. For native agents set `running` and `reviewing` with `baco state set` on dispatch.
 
 ## 3. Acceptance Validation (Before Set Review)
 
@@ -39,7 +39,7 @@ For each ready task (all `depends_on` merged into `baco/<ENT-NNN>`), run up to `
 
 1. Run the delivery tests (`baco run-tests --affected` when allowed, or full battery if `full_paths` touched or Track `critica` foundation) and `baco trace` for every plan spec.
 2. Prepare the review package with `baco review-round <ENT-NNN>` (builds `--mode pr` request under `.baco/logs/revisao-pr/` excluding `docs/entregas/**` and author reports).
-3. Run each pass in a separate cold call without prior opinions or author reports. The conductor's AI may review work built by a different implementer. Route fixes back to the approved builder and keep the review call read-only.
+3. Run each pass in a separate cold call without prior opinions or author reports. When calling `reviewer` through the harness, name the mode in `--note` (`conjunto`, `conferencia` or `acceptance`). The conductor's AI may review work built by a different implementer. Route fixes back to the approved builder and keep the review call read-only.
    - **Track `direta` / `padrao`**: 1 unified pass (`reviewer` mode `conjunto`).
    - **Track `critica`**: 2 independent passes:
      - 2 distinct reviewer families when available, OR
@@ -47,7 +47,7 @@ For each ready task (all `depends_on` merged into `baco/<ENT-NNN>`), run up to `
 4. Import verdict(s) with `baco import-pr-verdict <ENT-NNN>`.
 5. **If `ajustes`:**
    - Group required fixes into one wave: `baco fix-wave <ENT-NNN> --apply`.
-   - Implement each `FIX-NN` task on its branch, verify with `guard-tests`, merge with `task-close`.
+   - Implement each generated correction (`INT-NNN` or `FIX-NN`) on its branch, verify with `guard-tests`, merge with `task-close`.
    - Re-run tests/trace, prepare focused `conferencia` (`baco build-handoff <ENT-NNN> --mode pr`), run `reviewer` mode `conferencia` in a fresh session, and import verdict.
    - Residual `importante` findings after conference are ruled by the conductor and logged; residual `crítico` or `bloqueio` stops and asks the human (`baco state set <ENT-NNN> --status waiting_human`).
 6. When set review is `aprovado`, advance to Stage 4: `baco state set <ENT-NNN> --stage deliver` + `baco state render <ENT-NNN>`.

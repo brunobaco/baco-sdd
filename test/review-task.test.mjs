@@ -508,6 +508,14 @@ test('review-task: --base compares with another task not merged yet', async t =>
   assert.equal((await p.review('--base', 'nao-existe')).code, 65);
 });
 
+test('review-task: independent tasks cannot share the same review', async t => {
+  const p = await project(t, { files: {
+    [dir + '/tarefas/T-002.md']: taskText('T-002').replace('baco/ENT-001-T-002', 'baco/ENT-001-T-001'),
+  } });
+  const r = await p.review();
+  assert.equal(r.data.error.key, 'rtask.group');
+});
+
 test('review-task: an INT task runs in phase 7, a task with no criterion and a shared branch are handled', async t => {
   const p = await project(t, { id: 'INT-01', cas: '`a definir pelo implementador (achado da revisão)`',
     files: { [`${dir}/tarefas/INT-02.md`]: taskText('INT-02').replace('baco/ENT-001-INT-02', 'baco/ENT-001-INT-01') } });
