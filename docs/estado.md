@@ -1,6 +1,10 @@
 # Estado do trabalho
 
-Atualizado em 2026-12-29.
+Atualizado em 2027-01-01.
+
+A versão 2.0.5 inclui o limite compartilhado de revisão, o quadro sincronizado, os avisos de contexto por ferramenta e a limpeza após integração. O planejamento apresenta os papéis com modelos e esforços, e a aprovação visual pode ser exigida por projeto.
+
+A conferência portátil exercita Claude Code, Antigravity e Codex com dados fictícios. Os testes diretos dos ganchos verificam as respostas de cada formato. A ativação no cliente depende da instalação e da confiança concedida pela pessoa. A conferência visual das telas e o fechamento por link dependem do condutor.
 
 ## Pronto
 

@@ -33,6 +33,7 @@ Runtime adapters are injected lazily by `baco.mjs` only when enabled; disabling 
 | `validate-spec` | Validate spec grammar, IDs, versions, history and QA cross-references |
 | `spec-diff` | Compare two versions of a spec (added, changed, removed IDs) |
 | `catalog` | Read or update `docs/catalogo-de-specs.md` (`get`, `set`) |
+| `plan-summary` | Validate structured assignments and visual evidence, render the approval tables |
 | `plan-freshness` | Check if specs referenced in `plano.md` changed since `base` |
 | `approve-plan` | Freeze approved delivery portrait (`aprovacao-plano.md`) including `inherited_manuals` and `guard_allow` |
 | `publish-tasks` | Deterministically create `tarefas/T-NNN.md` and optional GitHub issues (`--apply`, `--no-github`) |
@@ -66,7 +67,7 @@ Runtime adapters are injected lazily by `baco.mjs` only when enabled; disabling 
 | `check-stalled` | Detect stalled deliveries or expired session locks |
 | `queue-status` | Inspect machine-wide browser test queue lock |
 | `worktree-remove` | Safely remove a clean task worktree (never forces over dirty edits) |
-| `cleanup-branches` | Remove merged delivery/task branches and run `cleanup.commands` (`--apply`) |
+| `cleanup-branches` | Remove merged delivery/task branches and run hash-confirmed `cleanup.commands` (`--apply --resources`) |
 | `verify-guards` | Test all guard hooks across Claude Code, Codex and Antigravity |
 
 ## Optional Extension Commands (`scripts/extensions/`)

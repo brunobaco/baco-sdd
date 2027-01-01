@@ -1,5 +1,13 @@
 # Histórico de mudanças
 
+## 2.0.5 (2027-01-01)
+
+- O plano de aprovação ganha tabelas geradas por `baco plan-summary`. O fluxo de UX pede a tela atual, a ficha vinculada à spec, os links por tela e as prévias de computador e celular. A homologação começa pelas verificações de negócio.
+- A revisão acompanha as correções da tarefa original e restringe as rodadas seguintes aos achados e regressões diretas. A última rodada respeita `review.last_round_importante`. A reconciliação preserva a versão anterior nas implementações parciais.
+- Claude Code pode chamar o Codex aprovado para construir. O modo rápido exige opção explícita. O quadro acompanha início, revisão e junção a partir do estado compartilhado entre cópias de trabalho.
+- Os ganchos avisam antes da troca de conversa e restringem o trabalho na zona crítica. O Codex mostra nomes para os ganchos. O início do projeto alerta sobre possíveis interrupções por ganchos externos do Claude Code.
+- Na Base, as chamadas internas do Claude Code usam respostas sem persistência e as do Antigravity usam histórico separado. A limpeza após integração executa comandos confirmados com `cleanup-branches --apply --resources`.
+
 ## 2.0.4 (2026-12-29)
 
 Endurecimento de ganchos e chamadas externas compatível com Claude Code, Antigravity e Codex.

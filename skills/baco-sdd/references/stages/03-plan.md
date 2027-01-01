@@ -17,8 +17,10 @@ The engine (`plan-yaml.mjs` `resolveTrackPolicy`) validates the declared `track`
 
 ## 2. Authoring `plano.md` with `yaml baco-plan`
 
+Use `<PREFIXO> - ENT-NNN 01` from planning. Increment only the last number through closeout.
+
 1. Determine next `ENT-NNN` and record current `base` SHA (`git rev-parse HEAD` on the target branch).
-2. If the delivery changes screens and the project uses UX specs, create or update `docs/ux/ux-<domain>.md` using [templates/pt-BR/ux.md](../../templates/pt-BR/ux.md).
+2. Compare UI scope with approved sheets and live screens. Add task `screens: [TEL-001]` and a top-level `screens` list, one record per ID with `id`, `sheet` (filename), `prototype`, `desktop`, `mobile` (distinct URLs), and for evolutions `existing: true` and `live`. Check each against Stage 1. Split a partially evolved criterion into regression and future scope before approval. Never exclude an already implemented test tag wholesale.
 3. Dispatch `planner` ([planner.md](../roles/planner.md)) with the approved specs, QA files, ADRs, open issues (if any), and `.baco/config.yaml` (`planning`, `harnesses`, `roles`, `tests.full_paths`, `review.focus`).
 4. `plano.md` MUST start with a valid ` ```yaml baco-plan ` block (see [templates/pt-BR/plano.md](../../templates/pt-BR/plano.md)):
    - `schema_version: 2`, `delivery`, `slug`, `track`, `base`, `specs` (`path`, `version`), `adrs`, `out_of_scope` (`cas`, `scenarios`), `inherited_manuals` (`ct`, `from_delivery`, `from_commit`, `sensitive_paths`), `guard_allow` (`ids`, `untagged`), `review` (`passes`, `task_reviewer`, `acceptance_validator`, `reviewers`), and `tasks` (`id`, `title`, `part`, `risk`, `lane`, `depends_on`, `cas`, `files`, `tests`, `human_stop`).
@@ -27,11 +29,8 @@ The engine (`plan-yaml.mjs` `resolveTrackPolicy`) validates the declared `track`
 
 ## 3. Human Gate (`plan`), Portrait Freeze and Automatic Publication
 
-1. Present the plan approval message in plain pt-BR containing:
-   - Track chosen (and objective triggers), task count, out-of-scope items, any `inherited_manuals` (with their `sensitive_paths`), and any `guard_allow` exceptions.
-   - **Mandatory task table (pt-BR):**
-     `Tarefa | O que muda | Frente (frontend/backend/teste) | Risco | Implementador (ferramenta + modelo exato com versão + esforço) | Revisor (ferramenta + modelo exato com versão + esforço) | Dependências`
-   - **Mandatory delivery roles table (pt-BR):** list `Condutor`, `Planejador`, `Revisores de conjunto` (1 pass in `direta`/`padrao`, Pass A and Pass B in `critica`), `Validador de aceite` (when active for the track), and `Reconciliador`, each with tool (`ferramenta`), **full exact model identifier with version** (for example `gpt-6.3-astra`, `claude-sonnet-5-6`, never a short alias like "Astra" or "Sonnet"), and effort (`esforço`).
+1. Verify current models on each tool. In plan YAML `roles` or project config set `conductor`, `planner`, `task_reviewer`, `final_reviewer`, `acceptance_validator`, `reconciler` as `tool/versioned-model@effort`. Use `review.reviewers` for ordered passes and task `harness` ("tool: versioned-model, effort") and `reviewer` for overrides. Keep the agents table consistent.
+   Run `baco plan-freshness <ENT-NNN>` and `baco plan-summary <ENT-NNN>`. Present its opening and both tables unchanged. Insert a short **Recorte** before the tables (business outcome, exclusions, split only if needed). Add only concrete risks, numbered decisions with recommendations and the plan path. For open choices say "Se responder só 'aprovado', valem as recomendações". No extra process explanations.
 2. Wait for human approval when `gates.plan` is `on`.
 3. Immediately after approval, execute the three deterministic commands (no subagent needed):
    - `baco approve-plan <ENT-NNN> --by "<name>"` (freezes spec versions, CA hashes, universe, `out_of_scope`, `inherited_manuals` and `guard_allow` in `aprovacao-plano.md`).

@@ -33,3 +33,6 @@ Before presenting the spec for human approval:
 3. Resolve every critical gap or contradiction found by `spec-reviewer`; re-run `validate-spec`.
 4. Present a concise business summary to the person (what changes, what is out of scope, open questions) and wait for explicit approval (**immutable gate `spec_approval`**).
 5. Only after the person approves: mark the spec `Aprovada` with approver name and date, and update `docs/catalogo-de-specs.md`.
+
+6. For visual changes, immediately suggest UX alongside conditional Architecture. With `ux.mode: required` start both independently after approval. Use [the UX sheet](../../templates/pt-BR/ux.md) under `ux.dir` and record spec version, prototype revision and approval. For existing flows inspect the live screen first, including list and detail. If unavailable ask for access or current captures.
+7. Before construction, give a direct navigable prototype link for **each** new or changed screen, desktop and mobile previews with realistic synthetic data and a brief explanation of each action. Verify links and flows, obtain visual approval and return contract changes to spec approval.

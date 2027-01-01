@@ -21,6 +21,7 @@ Run `baco init` (or `/baco:iniciar`) to configure `.baco/config.yaml` with autom
    - `.gitignore` entries: `.baco/junit/`, `.baco/logs/`, `.baco/state/`, `.baco/local.env`.
    - `docs/catalogo-de-specs.md` (only if absent).
 
+During init identify disposable test resources and propose idempotent `cleanup.commands` restricted to inactive test artifacts or orphan test databases. Show exact commands and confirm their hash with `baco cleanup-branches --confirm-commands <hash>` only after human approval. Reconfirm on changes.
 Never create legacy governance handbooks or empty placeholder folders.
 
 ## 2. Migrating from v1.x (`baco migrate-config`)
@@ -46,6 +47,12 @@ branches:
 delivery:
   target: integration        # integration | main
   integration_merge: ask     # ask | auto
+fast: false
+ux:
+  mode: suggest              # suggest (warn), required (block), off
+  dir: docs/ux
+context:
+  by_tool: { claude-code: 245000, antigravity: 375000, codex: 300000 }
 parallel: 3
 gates:
   architecture: on

@@ -1,6 +1,6 @@
 # Multi-Harness Operations (Claude Code, Codex, Antigravity)
 
-BACO-SDD v2 supports three first-class tools: **Claude Code**, **Codex** and **Antigravity**. All hooks, role calls, sandboxes and verification guards work identically across all three.
+Use `<PREFIXO> - ENT-NNN 01` from planning to reconciliation. Only increment the suffix (02, 03, ...).
 
 ## 1. Running Roles Across Harnesses (`baco harness-run`)
 
@@ -8,9 +8,11 @@ Use native subagents when the role runs on the conductor's own tool, and `baco h
 
 - **Start:** `baco harness-run start --harness <entry> --agent <role> --model <m> --prompt "<brief>" --answer <file> [--folder <dir>] [--effort alto|medio|baixo] [--ent <ENT-NNN>]`
   - Must run as a standalone shell command (or `cd <dir> && ...`), never chained with `;`, `&&` after it, pipes or loops (enforced by `hooks/autonomy-guard.mjs`).
-- **Wait:** `baco harness-run wait <id>... --max 540`
+  - Delivery calls require `--ent ENT-NNN --phase <n> --note "T-NNN ..."` and effort. Use `--task <worktree>` for approved builders with `implementers: true`, including Codex under Claude Code. Keep the approved model and effort. Never bypass a third-party PreToolUse hook or edit managed plugins.
+  - Codex Fast may cost more. Default off. Only on explicit request set `fast: true` in the project or plan YAML (plan wins). This adds `-c service_tier="fast"` to Codex exec. In Base 0.27.0+ use `rapido: true` for `conversa` actions `abrir` or `ajustar` only when authorized.
+- **Wait:** `baco harness-run wait --id <id> --max 540`
   - Wait in a single long call (up to 9 minutes); repeat only on exit code 2. Never poll in short loops, and never pipe stdout.
-- **Collect:** `baco harness-answer <id>` (prints full result and any account/session follow-up).
+- Read the answer file. In Base the Claude Code worker is ephemeral and Antigravity uses isolated history. After cost collection, close only worker links returned by wait via `conversa` action `concluir`, then acknowledge the receipt with `baco harness-run wait --closed <batch>`. Never include a human-facing conversation.
 - **Read-only enforcement:** `harness-run` rejects prompts instructing read-only reviewers to write files directly; reviewers return text and `harness-run` writes `--answer`.
 
 ## 2. Harness Sandboxes and Guard Files
@@ -25,12 +27,13 @@ Configured per harness in `.baco/config.yaml` (`harnesses.<name>.sandbox`: `prot
 
 - Never edit application files on protected branches (`main`, `master`, `develop`). `hooks/branch-guard.mjs` blocks edits on protected branches in all three tools.
 - Task worktrees live under `.worktrees/<ENT>-<T-NNN>`. Remove cleanly with `baco worktree-remove <folder>` (never `git worktree remove --force` over dirty work).
-- `baco cleanup-branches <ENT-NNN> [--apply]` cleans merged task branches/worktrees and runs declared `cleanup.commands`.
+- Follow Stage 4 for cleanup after integration and at closeout.
 
 ## 4. Context Size Handoff and Version Change
 
 - When `hooks/context-size.mjs` warns that context crossed `context.handoff_at` (or model compaction margin):
-  1. Finish the current atomic step (never stop halfway through a commit or review import).
-  2. Update `.baco/state/<ENT-NNN>.json` (`baco state set <ENT-NNN> --status handoff`) and run `baco state render <ENT-NNN>`.
-  3. Hand off cleanly to a new conversation with a short prompt naming `baco state show <ENT-NNN> --resume`.
+  1. Finish only the immediate action. Defaults are 245k for Claude Code, 375k for Antigravity and 300k for Codex. At the hard limit only save state and transfer. Respect lower window and idle compaction limits.
+  2. Use `baco state set <ENT-NNN> --status handoff` and `baco state render <ENT-NNN>` or a single brief under `.baco/logs/retomada/` outside delivery. Include the active task, unresolved risk and next command.
+  3. In Base use `conversa` action `abrir` with `solta: true`, the old link and the next title. For silent transfers only, explicitly instruct the **new** conversation to call `concluir` on the old link once idle and verify it left active conversations. Never self-close. Keep delivery reports, corrections, decisions and important notices visible until read. If uncertain keep open.
+  4. Resume from `baco state show <ENT-NNN> --resume` or the brief and the current screen or spec excerpt. Do not reload the whole project or design guides. Outside Base provide the same short prompt.
 - When `context-size.mjs` warns that a newer BACO plugin version is installed, save state at the end of the current step and give the user a prompt to open a fresh conversation (new plugin versions only load on fresh conversations).

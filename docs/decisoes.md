@@ -1,5 +1,13 @@
 # Decisões
 
+## 2027-01-01 | Execução e aprovação na 2.0.5
+
+1. Cada correção consome o limite das tarefas de origem. Para um par vale a menor margem restante. Uma revisão focada pode registrar pendências importantes no limite se a política permitir. Bloqueios e falhas críticas impedem o avanço.
+2. O estado compartilhado fica na cópia principal. O quadro usa a tarefa original quando uma correção repete a mesma issue. A limpeza roda após a integração e exige confirmação do conjunto exato de comandos.
+3. O aviso de troca começa em 245 mil tokens no Claude Code, 375 mil no Antigravity e 300 mil no Codex. Limites menores de compactação antecipam a troca. Só a conversa sucessora encerra uma transferência silenciosa.
+4. Projetos escolhem quando exigir a ficha visual. O motor confere os vínculos informados e o condutor confere a navegação e a fidelidade das telas.
+5. A preferência por modo rápido exige autorização explícita. Chamadas de revisão usam uma sessão fria mesmo quando o condutor e o revisor usam a mesma ferramenta.
+
 ## 2026-12-24 | Quadro sem rascunho, falha instável e pedido ao revisor (1.24.0)
 
 Correções levantadas na segunda entrega real medida (1.23.2, Claude Code conduzindo e construindo, Codex revisando).

@@ -8,6 +8,7 @@
 Turn approved specs, QA scenarios, accepted ADRs and/or open issues into a minimal, verifiable delivery plan (`docs/entregas/<ENT-NNN>-<slug>/plano.md`) with a valid ` ```yaml baco-plan ` block.
 
 ## Inputs
+- Verify current UX sheets and every prototype and preview URL per Stage 2 before approval.
 - Approved specs and linked QA files (`docs/qa/qa-*.md`)
 - Accepted ADRs (`docs/arquitetura/adr/`) and `docs/arquitetura/README.md` (if present)
 - `.baco/config.yaml` (`planning`, `harnesses`, `roles`, `tests.full_paths`, `review.focus`, `product.uses_ai`)

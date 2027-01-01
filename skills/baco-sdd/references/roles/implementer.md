@@ -8,6 +8,7 @@
 Build one planned task test-first inside its isolated task worktree and branch (`mode: build`), OR diagnose a failed CI log (`mode: diagnostico`).
 
 ## Inputs
+- Build UI from the approved UX sheet and screen previews. On fixes run targeted tests only, at most the affected E2E spec. Never repeat full browser suites per adjustment.
 - Task file (`tarefas/T-NNN.md` or `tarefas/FIX-NN.md`), mode (`build` | `diagnostico`) and risk class (`mecanica` | `padrao` | `arriscada`)
 - Scoped specs, QA scenarios and ADRs
 - In `mode: diagnostico`: failed CI log and diff/commit reference
