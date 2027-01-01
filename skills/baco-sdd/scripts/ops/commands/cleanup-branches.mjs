@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -8,7 +9,7 @@ import { snapshot } from '../../extensions/cost/lib/metrics.mjs';
 import { produceTimeline } from '../../extensions/cost/lib/timeline.mjs';
 import { git, GitError, localBranches, worktrees, isAncestor, currentBranch, refExists, revParse, tagTarget } from '../../core/lib/git.mjs';
 
-export const usage = 'baco cleanup-branches [--apply] [--remote] [--remote-name <name>] [--json] [--cwd <dir>] | baco cleanup-branches --confirm-commands <hash> [--json] [--cwd <dir>]';
+export const usage = 'baco cleanup-branches [--apply [--resources]] [--remote] [--remote-name <name>] [--json] [--cwd <dir>] | baco cleanup-branches --confirm-commands <hash> [--json] [--cwd <dir>]';
 export const needsRepo = true;
 
 const DELIVERY = /^baco\/(ENT-\d{3})$/;
@@ -485,6 +486,17 @@ export async function run(args, ctx) {
     } catch (e) {
       failed.push({ branch: item.path, step: 'delivery_log', error: e.message });
       messages.push({ key: 'cleanup.failed', params: { branch: item.path, step: 'delivery_log', error: e.message } });
+    }
+  }
+  if (args.flags.resources === true && commandsInfo.status === 'confirmed') {
+    for (const command of commandsInfo.commands) {
+      const result = spawnSync(command, { cwd: root, shell: true, stdio: 'ignore', timeout: 120000 });
+      if (result.status !== 0) {
+        const error = result.error?.message ?? result.signal ?? 'exit ' + result.status;
+        failed.push({ step: 'resource', error });
+        messages.push({ key: 'cleanup.failed', params: { branch: command, step: 'resource', error } });
+        break;
+      }
     }
   }
   messages.push(...skippedMessages);

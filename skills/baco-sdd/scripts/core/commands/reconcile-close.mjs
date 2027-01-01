@@ -34,7 +34,8 @@ function readTraceStatus(revDir, specPath) {
     const json = JSON.parse(readFileSync(file, 'utf8'));
     const cas = Array.isArray(json.cas) ? json.cas : [];
     const failed = cas.filter((c) => c.status === 'failed' || c.status === 'untested').length;
-    const pending = cas.filter((c) => c.status === 'pending' || c.status === 'manual_pending').length;
+    const pending = cas.filter(c => !['failed', 'untested', 'proven'].includes(c.status)
+      || c.scenarios?.some(s => s.result === 'out_of_scope')).length;
     const proven = cas.filter((c) => c.status === 'proven').length;
     return { file, total: cas.length, proven, pending, failed };
   } catch {
@@ -93,11 +94,12 @@ export async function run(args, ctx) {
     const specCas = parsed ? parsed.definitions.filter((d) => d.kind === 'CA').map((d) => d.id) : [];
     const hasOutOfScope = specCas.some((id) => scope.outOfScope.has(id));
 
-    let impl = !hasOutOfScope && (!trace || trace.failed === 0) ? 'implementada' : 'em implementação';
+    const complete = trace && trace.total > 0 && trace.total >= specCas.length && !trace.failed && !trace.pending;
+    let impl = !hasOutOfScope && complete ? 'implementada' : 'em implementação';
     let val = 'pendente';
     if (trace) {
       if (trace.failed > 0) val = 'não conforme';
-      else if (trace.pending > 0 || hasOutOfScope) val = 'parcialmente validada';
+      else if (!complete || hasOutOfScope) val = 'parcialmente validada';
       else if (verdict?.verdict === 'aprovado') val = 'validada';
       else if (waived) val = 'validada sem revisão externa';
       else val = 'parcialmente validada';
@@ -124,7 +126,7 @@ export async function run(args, ctx) {
   let updated = 0;
   for (const u of updates) {
     const flags = {
-      implemented: `${u.version}@${u.sha}@${ent}`,
+      ...(u.impl === 'implementada' ? { implemented: `${u.version}@${u.sha}@${ent}` } : {}),
       'impl-state': u.impl,
       validation: u.val,
       ...(u.validatedVersion ? { validated: u.validatedVersion } : {}),

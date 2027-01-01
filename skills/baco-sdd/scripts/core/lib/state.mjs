@@ -2,6 +2,7 @@
 // markdown renderer (`progresso.md` + compact `--resume` brief <= 1.5 KB).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { mainCheckout } from './git.mjs';
 import { formatZoned } from './time.mjs';
 
 export const STATE_DIR = join('.baco', 'state');
@@ -9,7 +10,7 @@ export const STAGES = ['spec', 'architecture', 'plan', 'execute', 'deliver', 're
 export const STATUSES = ['running', 'waiting_human', 'handoff', 'done'];
 export const TRACKS = ['direta', 'padrao', 'critica'];
 
-export const statePath = (root, entId) => join(root, STATE_DIR, `${entId}.json`);
+export const statePath = (root, entId) => join(mainCheckout(root) ?? root, STATE_DIR, `${entId}.json`);
 
 export function readState(root, entId) {
   const file = statePath(root, entId);

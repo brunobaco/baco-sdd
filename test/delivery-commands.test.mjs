@@ -27,7 +27,7 @@ async function cli(root, ...args) {
 }
 
 async function project(t, config = 'review:\n  mode: enxuto\n') {
-  const root = await makeRepo({ '.gitignore': '.worktrees/\n.baco/logs/\n.baco/junit/\n', '.baco/config.yaml': config, 'a.js': 'initial' }, t);
+  const root = await makeRepo({ '.gitignore': '.worktrees/\n.baco/state/\n.baco/logs/\n.baco/junit/\n', '.baco/config.yaml': config, 'a.js': 'initial' }, t);
   git(['switch', '-q', '-c', 'baco/ENT-001'], root);
   commit(root, {
     [dir + '/plano.md']: '**Specs:** docs/specs/spec-a.md@1, docs/specs/spec-b.md@1\n**Base:** ' + revParse('HEAD', root) + '\n**Revisão externa:** PR por agente\n' +
@@ -615,4 +615,14 @@ test('task-close respects review.task_reviewer: on, track policy defaults, and i
   commit(wtRej, { 'a.js': 'task', 'result.xml': '<testsuite><testcase name="sum"/></testsuite>' }, 'code');
   write(wtRej, report, 'Veredito: ajustes\n## Achados\n- [crítico] bug\n');
   assert.equal((await cli(rootRej, 'task-close', 'T-001', '--ent', 'ENT-001')).code, 4);
+});
+
+test('last important finding can merge and linked checkouts share task state', async t => {
+  const { root, wt, close } = await task(t);
+  await cli(root, 'state', 'init', 'ENT-001');
+  await cli(wt, 'state', 'set', 'ENT-001', '--task', 'T-001:reviewing');
+  commit(wt, { [report]: approved, [rev + '/T-001-revisao-03.md']: 'Veredito: ajustes\n## Achados\n- [importante] efeito\n' }, 'review');
+  assert.equal((await close()).code, 0);
+  assert.equal((await cli(root, 'state', 'show', 'ENT-001')).data.tasks['T-001'].status, 'merged');
+  assert.equal(existsSync(join(wt, '.baco/state')), false);
 });

@@ -419,3 +419,9 @@ test('board: a fix round after the merge moves the branch tip, and progresso.md 
   const r = await run(dir, 'ENT-001', '--json');
   assert.equal(statusOf(r.data)['T-001'], 'In progress');
 });
+
+test('an integration task never takes the original issue', () => {
+  const items = boardItems({ tasks: ['INT-001', 'T-001'].map(id => ({ id, url: 'one' })),
+    andamento: new Map(), registro: new Map(), status: {}, stateTasks: new Map([['T-001', 'running']]) });
+  assert.equal(items[0].task, 'T-001');
+});

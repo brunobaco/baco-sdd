@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { currentBranch, mainCheckout } from '../../core/lib/git.mjs';
@@ -11,10 +11,13 @@ import { checkAccounts, codexRateLimitsOf } from '../lib/quotacheck.mjs';
 import { compareEffort, effectiveEffort, planCell, plannedFor } from '../lib/plannedeffort.mjs';
 import { plannedReviewer, reviewedTask, roleOf, taskRow } from '../lib/planagents.mjs';
 import { inRatoeira, ratoeiraChat } from '../lib/ratoeira.mjs';
-import { deliveryDir, ENT_ID } from '../../core/lib/delivery.mjs';
+import { deliveryDir, ENT_ID, numberedFiles } from '../../core/lib/delivery.mjs';
 import { appendCost } from '../../extensions/cost/commands/cost.mjs';
 import { formatTimestamp } from '../../core/lib/time.mjs';
-import { readHarnessAnswer } from './harness-answer.mjs';
+import { transition } from '../../core/commands/state.mjs';
+import { reviewBudget } from '../../core/lib/review-budget.mjs';
+import { extractPlanYaml } from '../../core/lib/plan-yaml.mjs';
+import { readHarnessAnswer, record } from './harness-answer.mjs';
 import { run as antigravityTask } from './antigravity-task.mjs';
 import { deliveryOfBranch, personZone, recordEvent } from '../../core/lib/events.mjs';
 import { promptProblems, withRules } from '../lib/harnessprompt.mjs';
@@ -138,7 +141,7 @@ function argvOf(st) {
   }
   if (st.tool === 'codex') {
     const sandbox = st.mode === 'implementer' ? CODEX_SANDBOX[st.sandbox] : ['-s', 'read-only'];
-    return ['exec', '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-c', 'skills.max_context_tokens=2500', ...sandbox, '-C', st.folder, '-o', st.raw, st.prompt];
+    return ['exec', ...(st.fast ? ['-c', 'service_tier="fast"'] : []), '-m', st.model, '-c', `model_reasoning_effort=${EFFORT[st.effort]}`, '-c', 'skills.max_context_tokens=2500', ...sandbox, '-C', st.folder, '-o', st.raw, st.prompt];
   }
   if (st.mode === 'implementer') {
     const allowed = st.sandbox === 'protegida' ? CLAUDE_BUILD : `${CLAUDE_BUILD},${CLAUDE_INSTALL}`;
@@ -164,6 +167,7 @@ function launch(st) {
   env.BACO_ROLE_CALL = '1';
   // Codex writes its last message itself (-o) and its log to stdout and stderr; the others answer on stdout.
   st.launch = { bin: st.bin, argv: argvOf(st), cwd: st.folder, env, stdout: st.tool === 'codex' ? st.log : st.raw, stderr: st.log, exit: st.exit };
+  if (st.isolated && st.tool === 'claude-code') st.launch.argv.push('--no-session-persistence', '--output-format', 'json');
   st.status = 'running';
   st.attemptAt = new Date().toISOString();
   st.pid = null;
@@ -231,9 +235,7 @@ async function startOne(c, ctx, root) {
   if (!tool) return refuse('hrun.unsupported', { harness: v.harness, tool: toolName });
   if (tool !== 'antigravity' && !v.effort) return usageError();
   const implementer = v.task !== undefined;
-  // Claude Code marks its own shell. When it conducts, its builder is a subagent, and a Codex write
-  // call waits for the person's permission rule (configure.md, "Execution rules"): neither goes here.
-  if (implementer && tool !== 'antigravity' && env.CLAUDECODE === '1') return refuse('hrun.implementer_manual', { harness: v.harness, tool });
+  if (implementer && tool === 'claude-code' && env.CLAUDECODE === '1') return refuse('hrun.implementer_manual', { harness: v.harness, tool });
   if (implementer && v.folder) return usageError();
   const entry = ctx.config.harnesses?.[v.harness] ?? {};
   if (implementer && entry.implementers !== true) return refuse('hrun.implementers_off', { harness: v.harness });
@@ -256,7 +258,24 @@ async function startOne(c, ctx, root) {
   }
   // The effort the plan approved for the task against the one this call runs with: never a silent change.
   let planned = null;
-  const plannedTask = v.ent ? TASK_IN.exec(v.note ?? '')?.[1] : null;
+  const branch = v.ent ? deliveryOfBranch(currentBranch(folder)) : null;
+  const plannedTask = v.ent ? (branch?.task ?? TASK_IN.exec(v.note ?? '')?.[1] ?? TASK_IN.exec(v.answer)?.[1]) : null;
+  const planDir = costFile && dirname(costFile);
+  const plan = planDir && extractPlanYaml(readText(join(planDir, 'plano.md'))).plan;
+  let origins;
+  const review = /^(?:baco:|baco-)?(?:task-reviewer|reviewer)$/.test(v.agent);
+  if (plannedTask && (implementer || review)) {
+    const dir = join(folder, relative(root, planDir));
+    const budget = reviewBudget({ ...ctx, root }, dir, plannedTask, planDir);
+    if (/^(INT|FIX|CI)-/.test(plannedTask)) origins = budget.origins;
+    if (review && plannedTask.startsWith('T-') && new Set(v.note.match(/\bT-\d+\b/g)).size > 1)
+      return refuse('rtask.group', { task: v.note });
+    const last = [dir, planDir].flatMap(d => numberedFiles(join(d, 'revisao'), plannedTask + '-revisao')).sort((a, b) => a.num - b.num).at(-1);
+    const reissue = review && /reemiss/i.test(v.note) && last;
+    const round = budget.used + (last?.num ?? 0) + (reissue ? 0 : 1);
+    if (round > budget.max) return refuse('rtask.limit', { task: budget.origins.join(', '), max: budget.max });
+    if (round > 1 && review) v.prompt = 'Check previous findings and direct regressions only.\n' + v.prompt;
+  }
   const role = roleOf(v.agent);
   if (plannedTask && !implementer && role !== null && role !== 'implementer') {
     // The task's row is about who builds it; a reviewer's effort is in the plan's agents table, in the row
@@ -272,8 +291,22 @@ async function startOne(c, ctx, root) {
   } else if (plannedTask) {
     try {
       const md = readFileSync(join(deliveryDir(root, ctx.config, v.ent), 'tarefas', `${plannedTask}.md`), 'utf8');
-      planned = plannedFor(planCell(md), [v.harness, toolName, tool], tool);
+      const cell = planCell(md);
+      planned = plannedFor(cell, [v.harness, toolName, tool], tool);
+      if (implementer && cell?.includes(':') && (!planned || planned.model !== v.model)) return refuse('hrun.builder', { task: plannedTask });
     } catch { planned = null; }
+  }
+  if (implementer && plannedTask) {
+    const tasks = plan?.tasks ?? [];
+    const sources = origins ?? [plannedTask];
+    const builders = tasks.filter(t => sources.includes(t.id)).map(t =>
+      t.harness ?? (t.implementer?.harness && t.implementer?.model
+        ? t.implementer.harness + ': ' + t.implementer.model + ', ' + (t.implementer.effort ?? '') : null)).filter(Boolean);
+    if (builders.length) {
+      const approved = builders.map(cell => plannedFor(cell, [v.harness, toolName, tool], tool)).find(p => p?.model === v.model);
+      if (!approved) return refuse('hrun.builder', { task: plannedTask });
+      planned = approved;
+    }
   }
   const effort = compareEffort({ planned, tool, model: v.model, effort: v.effort });
   if (!effort.ok) return refuse('hrun.effort_differs', { task: plannedTask, planned: effort.planned, effective: effort.effective, harness: v.harness });
@@ -287,7 +320,7 @@ async function startOne(c, ctx, root) {
 
   let picked;
   try {
-    picked = pickAccount({ config: ctx.config, harness: v.harness, model: v.model, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date(), noMcp: tool === 'antigravity' && !implementer });
+    picked = pickAccount({ config: ctx.config, harness: v.harness, model: v.model, root: ctx.root, env, now: ctx.now ? ctx.now() : new Date(), isolate: inRatoeira(env), noMcp: tool === 'antigravity' && !implementer });
   } catch (e) {
     return refuse('account.mirror_failed', { harness: v.harness, message: e?.message ?? String(e) });
   }
@@ -316,6 +349,9 @@ async function startOne(c, ctx, root) {
     id: `${stamp}-${v.agent}-${randomBytes(3).toString('hex')}`,
     dir: join(root, RUN_DIR), root, startedAt: now.toISOString(),
     harness: v.harness, tool, bin, mode: implementer ? 'implementer' : 'reader', agent: v.agent, model: v.model, effort: v.effort ?? null,
+    ...(origins ? { correction: plannedTask, origins } : {}),
+    fast: (plan?.fast ?? entry.fast ?? ctx.config.fast) === true,
+    isolated: inRatoeira(env) && tool !== 'codex',
     prompt, currentPrompt: prompt, folder, answer: resolve(ctx.cwd, v.answer), sandbox, callArgs,
     account: picked.account, accountEnv: picked.env, conversation: null, resumes: 0, attempt: 0,
     verify: v.verify === 'denial',
@@ -335,6 +371,7 @@ async function startOne(c, ctx, root) {
     if (st.codexBefore) restoreCodex(st);
     throw e;
   }
+  if (implementer || review) await transition(ctx, v.ent, plannedTask, implementer ? 'running' : 'reviewing');
   const effective = { model: st.model, effort: effort.effective };
   const plannedText = planned ? [planned.model, planned.effort].filter(Boolean).join(', ') : null;
   const data = { id: st.id, harness: st.harness, tool, agent: st.agent, mode: st.mode, account: st.account, folder, answer: st.answer, pid: st.pid, effective, planned };
@@ -477,7 +514,7 @@ async function settle(st, ctx) {
   st.usage ??= { tokens: null, turns: null, seconds: null };
   st.resumes ??= 0;
   const exit = readExit(st);
-  const chatOf = (conv) => (conv && inRatoeira(env) ? ratoeiraChat(RATOEIRA_AGENT[st.tool], conv) : null);
+  const chatOf = (conv) => (conv && !st.isolated && inRatoeira(env) ? ratoeiraChat(RATOEIRA_AGENT[st.tool], conv) : null);
   const notes = [];
   let outcome;
   let conversation = null;
@@ -511,7 +548,23 @@ async function settle(st, ctx) {
       notes.push(...r.messages.filter((m) => KEPT_NOTES.has(m.key)));
     }
   } else {
-    const answer = readText(st.raw);
+    let answer = readText(st.raw);
+    if (st.isolated && st.tool === 'claude-code') {
+      let result;
+      try { result = JSON.parse(answer); } catch { /* preserve plain CLI diagnostics */ }
+      if (result?.type === 'result') {
+        answer = result.result ?? '';
+        const u = result.usage;
+        if (u) {
+          const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+          const cacheRead = u.cache_read_input_tokens ?? 0;
+          const output = u.output_tokens ?? 0;
+          const total = input + cacheRead + output;
+          record(ctx, { ...st, conversation: st.sessionId, usage: { input, cacheRead, output, total }, turns: result.num_turns });
+          addUsage(st, { tokens: total, turns: result.num_turns });
+        }
+      }
+    }
     if (exit.code === 0 && answer.trim()) {
       writeFileSync(st.answer, answer);
       outcome = 'written';
@@ -558,7 +611,7 @@ async function settle(st, ctx) {
     st.tried = [...(st.tried ?? []), st.account];
     let next;
     try {
-      next = pickAccount({ config: ctx.config, harness: st.harness, model: st.model, root: ctx.root, env, now, tried: st.tried, noMcp: st.tool === 'antigravity' && st.mode !== 'implementer' });
+      next = pickAccount({ config: ctx.config, harness: st.harness, model: st.model, root: ctx.root, env, now, tried: st.tried, isolate: inRatoeira(env), noMcp: st.tool === 'antigravity' && st.mode !== 'implementer' });
     } catch (e) {
       notes.push({ key: 'account.mirror_failed', params: { harness: st.harness, message: e.message } });
       next = { code: 1 };
@@ -728,7 +781,7 @@ function auditRuns(args, ctx) {
       st.conversation = conv;
       writeState(st);
     }
-    if (local && conv && (st.lost || st.outcome === 'failed' || st.outcome === 'empty')) {
+    if (local && !st.isolated && conv && (st.lost || st.outcome === 'failed' || st.outcome === 'empty')) {
       const link = ratoeiraChat(RATOEIRA_AGENT[st.tool], conv);
       if (link) recoveredLinks.push({ id: st.id, link });
     }

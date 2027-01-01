@@ -20,7 +20,7 @@ const FIELDS = ['input', 'output', 'thinking', 'cacheRead', 'total'];
 // the same conversation. Only numbers, the harness entry, the model, the role and the tool's
 // conversation id (and the account id of `baco account pick`, when given) are written: never the
 // prompt or the answer.
-function record(ctx, { harness, model, agent, account, conversation, usage, turns }) {
+export function record(ctx, { harness, model, agent, account, conversation, usage, turns }) {
   const out = { recorded: false, added: usage, turnsAdded: turns, resumed: false, ledger: null, warning: null };
   if (!ctx.root || !usage || !conversation) return out;
   const root = mainCheckout(ctx.root) ?? ctx.root;

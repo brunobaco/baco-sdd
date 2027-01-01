@@ -5,6 +5,8 @@ import { deliveryDir, ENT_ID } from '../lib/delivery.mjs';
 import { githubProject } from '../lib/config.mjs';
 import { getAdapter, isExtensionEnabled } from '../lib/extensions.mjs';
 import { createInitialState, readState, renderProgressMd, renderResumeSummary, STAGES, statePath, STATUSES, TRACKS, writeState } from '../lib/state.mjs';
+import { withLock } from '../lib/local-lock.mjs';
+import { mainCheckout } from '../lib/git.mjs';
 import { formatZoned } from '../lib/time.mjs';
 
 export const usage = 'baco state init|show|set|render <ENT-NNN> [--track direta|padrao|critica] [--stage <stage>] [--status <status>] [--base <sha>] [--slug <slug>] [--branch <branch>] [--parent-issue <url>] [--conductor <id>] [--task <ID>:<status>]... [--no-board] [--resume] [--json] [--cwd <dir>]';
@@ -30,7 +32,9 @@ async function syncBoardBestEffort(ent, args, ctx) {
 export async function run(args, ctx) {
   const [sub, ent] = args._;
   if (!sub || !ent || !ENT_ID.test(ent)) return bad();
-  const { root, config } = ctx;
+  const root = mainCheckout(ctx.root) ?? ctx.root;
+  ctx = { ...ctx, root, cwd: root };
+  const { config } = ctx;
   const now = ctx.now ? ctx.now() : new Date();
 
   if (sub === 'init') {
@@ -69,33 +73,37 @@ export async function run(args, ctx) {
   }
 
   if (sub === 'set') {
-    const next = structuredClone(current);
-    if (typeof args.flags.track === 'string') {
-      if (!TRACKS.includes(args.flags.track)) return bad();
-      next.track = args.flags.track;
-    }
-    if (typeof args.flags.stage === 'string') {
-      if (!STAGES.includes(args.flags.stage)) return bad();
-      next.stage = args.flags.stage;
-    }
-    if (typeof args.flags.status === 'string') {
-      if (!STATUSES.includes(args.flags.status)) return bad();
-      next.status = args.flags.status;
-    }
-    if (typeof args.flags['parent-issue'] === 'string' && args.flags['parent-issue'].trim()) {
-      next.parent_issue = args.flags['parent-issue'].trim();
-    }
-    if (typeof args.flags.conductor === 'string') {
-      const [h, sid] = args.flags.conductor.includes(':') ? args.flags.conductor.split(':', 2) : [null, args.flags.conductor];
-      next.conductor = { ...(next.conductor ?? { handovers: [] }), harness: h || next.conductor?.harness || null, session_id: sid };
-    }
-    for (const raw of [].concat(args.flags.task ?? []).filter((v) => typeof v === 'string')) {
-      const [id, st] = raw.split(':', 2);
-      if (!id || !st) return bad();
-      next.tasks[id] = { ...(next.tasks[id] ?? {}), status: st };
-    }
-    next.updated_at = formatZoned(now);
-    const saved = writeState(root, next);
+    const saved = withLock(statePath(root, ent) + '.lock', () => {
+      const next = readState(root, ent);
+      if (typeof args.flags.track === 'string') {
+        if (!TRACKS.includes(args.flags.track)) return bad();
+        next.track = args.flags.track;
+      }
+      if (typeof args.flags.stage === 'string') {
+        if (!STAGES.includes(args.flags.stage)) return bad();
+        next.stage = args.flags.stage;
+      }
+      if (typeof args.flags.status === 'string') {
+        if (!STATUSES.includes(args.flags.status)) return bad();
+        next.status = args.flags.status;
+      }
+      if (typeof args.flags['parent-issue'] === 'string' && args.flags['parent-issue'].trim()) {
+        next.parent_issue = args.flags['parent-issue'].trim();
+      }
+      if (typeof args.flags.conductor === 'string') {
+        const [h, sid] = args.flags.conductor.includes(':') ? args.flags.conductor.split(':', 2) : [null, args.flags.conductor];
+        next.conductor = { ...(next.conductor ?? { handovers: [] }), harness: h || next.conductor?.harness || null, session_id: sid };
+      }
+      for (const raw of [].concat(args.flags.task ?? []).filter((v) => typeof v === 'string')) {
+        const [id, st] = raw.split(':', 2);
+        if (!id || !st) return bad();
+        next.tasks[id] = { ...(next.tasks[id] ?? {}), status: st };
+      }
+      next.updated_at = formatZoned(now);
+      return writeState(root, next);
+    });
+    if (saved.code) return saved;
+    const next = saved.state;
     const boardSync = await syncBoardBestEffort(ent, args, ctx);
     const data = boardSync ? { ...saved.state, boardSync } : saved.state;
     return { code: 0, data, messages: [{ key: 'state.updated', params: { ent, path: saved.rel, stage: next.stage, status: next.status } }] };
@@ -111,4 +119,11 @@ export async function run(args, ctx) {
   }
 
   return bad();
+}
+
+export async function transition(ctx, ent, id, status) {
+  if (!ent || !/^T-\d+$/.test(id)) return;
+  const root = mainCheckout(ctx.root) ?? ctx.root;
+  if (!readState(root, ent)) return; // Legacy deliveries have no JSON state.
+  return run({ _: ['set', ent], flags: { task: id + ':' + status } }, ctx);
 }

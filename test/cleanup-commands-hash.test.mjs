@@ -125,3 +125,14 @@ test('no cleanup.commands: status none and no extra message in the dry run', asy
   const r = await run(['cleanup-branches', '--json', '--cwd', dir]);
   assert.equal(JSON.parse(r.out.stdout).cleanupCommands.status, 'none');
 });
+
+test('only confirmed commands run on explicit resource cleanup', async () => {
+  const cmd = 'touch cleaned';
+  const root = await repoWith([cmd]);
+  const args = ['cleanup-branches', '--cwd', root];
+  await run([...args, '--apply', '--resources']);
+  assert.equal(existsSync(join(root, 'cleaned')), false);
+  await run([...args, '--confirm-commands', sha(cmd)]);
+  await run([...args, '--apply', '--resources']);
+  assert.ok(existsSync(join(root, 'cleaned')));
+});

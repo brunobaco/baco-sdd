@@ -6,10 +6,12 @@
 import {
   existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { harnessAccounts, harnessTool } from '../../core/lib/config.mjs';
+import { withLock } from '../../core/lib/local-lock.mjs';
 import { mainCheckout } from '../../core/lib/git.mjs';
 import { readLocalEnv } from '../../core/lib/localenv.mjs';
 import { inRatoeira } from './ratoeira.mjs';
@@ -269,19 +271,6 @@ export function spentByFamily(root, { harness, now }) {
   return byId;
 }
 
-// Serialize the short read-modify-write sections across CLI processes. Refuse a persistent
-// lock instead of assuming that its owner has stopped and overwriting an in-flight update.
-function withLock(lock, fn) {
-  const wait = new Int32Array(new SharedArrayBuffer(4));
-  const deadline = Date.now() + 2000;
-  for (;;) {
-    try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch (e) {
-      if (e.code !== 'EEXIST' || Date.now() >= deadline) throw e;
-      Atomics.wait(wait, 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { unlinkSync(lock); }
-}
 
 // Marks an account of a harness entry as out of quota until `until` (ISO) or, when unknown (null),
 // for one hour. Written in the main checkout; refused, with a warning, when git does not ignore
@@ -428,10 +417,11 @@ function syncSymlinks(dir, wanted, keep = new Set()) {
   for (const [name, target] of rest) symlinkSync(target, join(dir, name));
 }
 
-export function buildMirrorHome({ realHome, accountFolder, harness, id, root = null, tmp = tmpdir(), noMcp = false }) {
+export function buildMirrorHome({ realHome, accountFolder, harness, id, root = null, tmp = tmpdir(), noMcp = false, isolate = false }) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
   const base = join(tmp, `baco-accounts-${uid}`);
-  const dir = join(base, `${safeName(harness)}-${safeName(id)}${noMcp ? '-nomcp' : ''}`);
+  const identity = createHash('sha256').update(resolve(accountFolder)).digest('hex').slice(0, 16);
+  const dir = join(base, `${safeName(harness)}-${safeName(id)}${noMcp ? '-nomcp' : ''}${isolate ? '-workers-' + identity : ''}`);
   const home = join(dir, 'home');
   if (root) {
     const project = realOrNull(root) ?? resolve(root);
@@ -444,7 +434,7 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
   ownedDir(home);
   return withLock(join(dir, 'mirror.lock'), () => {
     const wantedHome = new Map(readdirSync(realHome).map((name) => [name, join(realHome, name)]));
-    if (!noMcp) {
+    if (!noMcp && !isolate) {
       wantedHome.set('.gemini', accountFolder);
       syncSymlinks(home, wantedHome);
       return home;
@@ -459,22 +449,36 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
     const wantedGemini = new Map();
     if (existsSync(realAccount)) {
       for (const name of readdirSync(realAccount)) {
-        if (name === 'config') continue;
+        if (name === 'config' || (isolate && name === 'antigravity-cli')) continue;
         wantedGemini.set(name, realOrNull(join(realAccount, name)) ?? join(realAccount, name));
       }
     }
     const cfgDir = join(geminiDir, 'config');
     if (existsSync(cfgDir) && lstatSync(cfgDir).isSymbolicLink()) unlinkSync(cfgDir);
     ownedDir(cfgDir);
-    syncSymlinks(geminiDir, wantedGemini, new Set(['config']));
+    syncSymlinks(geminiDir, wantedGemini, new Set(isolate ? ['config', 'antigravity-cli'] : ['config']));
+    if (isolate) {
+      // Share the installed client, credentials and policies, never its history or summary database.
+      const cli = join(geminiDir, 'antigravity-cli');
+      ownedDir(cli);
+      for (const name of ['antigravity-oauth-token', 'bin', 'builtin', 'settings.json', 'installation_id', 'plugin_data', 'mcp']) {
+        const src = join(realAccount, 'antigravity-cli', name);
+        const dest = join(cli, name);
+        if (existsSync(src) && !existsSync(dest)) symlinkSync(src, dest);
+      }
+    }
 
     const realCfg = realOrNull(join(realAccount, 'config'));
     const wantedCfg = new Map();
     if (realCfg && existsSync(realCfg)) {
       for (const name of readdirSync(realCfg)) {
-        if (name === 'mcp_config.json') continue;
+        if (noMcp && name === 'mcp_config.json') continue;
         wantedCfg.set(name, join(realCfg, name));
       }
+    }
+    if (!noMcp) {
+      syncSymlinks(cfgDir, wantedCfg);
+      return home;
     }
     const mcpFile = join(cfgDir, 'mcp_config.json');
     if (existsSync(mcpFile) && lstatSync(mcpFile).isSymbolicLink()) unlinkSync(mcpFile);
@@ -489,11 +493,11 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
 // The environment a call of `account` needs: `{}` for the default account, the tool's account variable,
 // or (Antigravity) a HOME that is the mirror home of the account. With `noMcp`, Antigravity always gets
 // an isolated mirror HOME with an empty `mcp_config.json`, even for the default account.
-export function accountEnv({ found, account, harness, root = null, env = process.env, tmp = tmpdir(), noMcp = false }) {
-  if (found.accountTool === 'antigravity' && noMcp) {
+export function accountEnv({ found, account, harness, root = null, env = process.env, tmp = tmpdir(), noMcp = false, isolate = false }) {
+  if (found.accountTool === 'antigravity' && (noMcp || isolate)) {
     const realHome = homeOf(env);
     const folder = account.folder ?? join(realHome, '.gemini');
-    return { HOME: buildMirrorHome({ realHome, accountFolder: folder, harness, id: account.id, root, tmp, noMcp: true }) };
+    return { HOME: buildMirrorHome({ realHome, accountFolder: folder, harness, id: account.id, root, tmp, noMcp, isolate }) };
   }
   if (account.default) return {};
   return found.accountTool === 'antigravity'
@@ -507,7 +511,7 @@ export function accountEnv({ found, account, harness, root = null, env = process
 // without quota is never offered before its mark ends). code 2 when none is left, with
 // the earliest time one comes back. With `only`, that one account (spent or not; the harness check
 // uses it to prove a prefixed call): code 64 when it is not in the list, 1 when it has no login.
-export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [], noMcp = false }) {
+export function pickAccount({ config, harness, model = null, root = null, env = process.env, now = new Date(), tmp = tmpdir(), only = null, tried = [], noMcp = false, isolate = false }) {
   const found = discoverAccounts({ config, harness, root, env });
   const spent = spentFor(root, { harness, model, now });
   const state = readAccountState(root);
@@ -524,7 +528,7 @@ export function pickAccount({ config, harness, model = null, root = null, env = 
     const ends = found.accounts.filter((a) => a.login && spent[a.id]).map((a) => spentEnds(spent[a.id])).sort((a, b) => a - b);
     return { code: 2, ...head, account: null, env: {}, prefix: '', remaining: 0, earliest: ends.length ? new Date(ends[0]).toISOString() : null };
   }
-  const callEnv = accountEnv({ found, account: chosen, harness, root, env, tmp, noMcp });
+  const callEnv = accountEnv({ found, account: chosen, harness, root, env, tmp, noMcp, isolate });
   const prefix = Object.entries(callEnv).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
   const remaining = usable.filter((a) => a.id !== chosen.id).length;
   return { code: 0, ...head, account: chosen.id, env: callEnv, prefix, remaining, earliest: null, verified: isVerified(chosen) };

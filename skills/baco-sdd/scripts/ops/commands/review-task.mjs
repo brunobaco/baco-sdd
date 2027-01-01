@@ -13,6 +13,7 @@ import { expandRefs } from '../../core/lib/ids.mjs';
 import { normFile } from '../../core/lib/junit.mjs';
 import { fold, headings, readText } from '../../core/lib/markdown.mjs';
 import { t } from '../../core/lib/messages.mjs';
+import { reviewBudget } from '../../core/lib/review-budget.mjs';
 import { agentRows, builderMaker, carries, makerOf, maxReviews, modelAt, reviewedTask, reviewerFor, reviewerRow, runnable, taskRow } from '../lib/planagents.mjs';
 import { qaPathFor, readQa } from '../../core/lib/qa.mjs';
 import { readSpec } from '../../core/lib/spec.mjs';
@@ -280,9 +281,11 @@ export async function run(args, ctx) {
 
   const plan = readText(join(dir, 'plano.md'));
   const rows = agentRows(readText(join(mainDir, 'plano.md')), config);
-  const max = maxReviews(rows, config, cls);
+  if (ids.length > 1 && ids.some(i => i.startsWith('T-'))) return failure(3, 'rtask.group', { task: ids.join(', ') });
+  const budget = reviewBudget(here, dir, task, mainDir);
+  const max = Math.min(maxReviews(rows, config, cls), budget.max - budget.used);
   const round = problem ? last.num : (last?.num ?? 0) + 1;
-  if (!problem && round > max) return failure(3, 'rtask.limit', { task, max });
+  if (round > max) return failure(3, 'rtask.limit', { task: budget.origins.join(', '), max: budget.max });
   const number = String(round).padStart(2, '0');
 
   if (f.base !== undefined && !refExists(f.base, folder)) return failure(65, 'rtask.base', { base: f.base });
@@ -322,7 +325,7 @@ export async function run(args, ctx) {
   const conflicts = (cmp?.conflicts ?? []).filter((p) => !p.startsWith(`${rel}/`));
   const always = alwaysFocus(config);
   const automatic = f.base === undefined;
-  const prompt = render(readText(TEMPLATE), {
+  const prompt = (round + budget.used > 1 ? 'Focused review only: verify prior findings and direct regressions in this fix. Do not reopen general review.\n' : '') + render(readText(TEMPLATE), {
     REEMISSAO: Boolean(problem), PARECER: last && reportPath(last), MOTIVO: problem,
     TAREFA: ids.join(', '), ENTREGA: ent, N: round, MAX: max, DIFF: diff,
     JUNCAO: automatic && cmp?.brought && !cmp.mixed, MISTURADO: automatic && cmp?.mixed, CONFLITO: automatic && conflicts.map(code).join(', '),

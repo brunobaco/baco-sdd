@@ -143,7 +143,7 @@ export function boardItems({ parentUrl, tasks, started, reviewing, merged, andam
     const state = merged ? 'merged' : reviewing ? 'review' : started || anyTask ? 'started' : 'published';
     items.push({ kind: 'parent', task: null, url: parentUrl, state, status: status[state], closed: merged });
   }
-  for (const t of tasks) {
+  for (const t of [...tasks].sort((a, b) => Number(CORRECTION.test(a.id)) - Number(CORRECTION.test(b.id)))) {
     const state = merged && t.landed ? 'merged' : taskState(t.id, andamento, registro, gitMerged, stateTasks);
     for (const url of t.urls ?? [t.url]) {
       if (items.some((it) => it.url === url)) continue;

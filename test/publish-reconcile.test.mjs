@@ -130,7 +130,7 @@ test('reconcile-close previews and applies catalog update, override, validation,
   assert.equal(applied.data.applied, true);
   assert.equal(applied.data.audit.total, 0);
   const cat = read(root, 'docs/catalogo-de-specs.md');
-  assert.match(cat, new RegExp(`1\\.0 @ ${deliveredSha.slice(0, 7)} \\(ENT-001\\)`));
+  assert.doesNotMatch(cat, /1\.0 @ /, 'a partial implementation cannot advance the delivered version');
   assert.match(cat, /\| em implementação \|/);
   assert.match(cat, /\| não conforme \|/);
 });

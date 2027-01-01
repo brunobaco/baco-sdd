@@ -12,17 +12,25 @@ import { leanOutcome, leftOpen, parseVerdict, VerdictError } from '../lib/verdic
 import { leanContext } from './import-verdict.mjs';
 import { removeSandboxEmptyStubs, removeTaskWorktree } from '../lib/worktree.mjs';
 import { run as tests, runCustomLayer, shellQuote } from './run-tests.mjs';
+import { transition } from './state.mjs';
+import { reviewBudget } from '../lib/review-budget.mjs';
 import { logCommandEvent } from '../lib/events.mjs';
 
 export const usage = 'baco task-close <TASK-ID>... --ent ENT-NNN [--json] [--cwd <dir>]';
 
 // What a report that approves its task leaves for the conductor to see: earlier findings still open and the
 // number of lines read as observations. null when it does not approve.
-function readApproval(ctx, dir, file) {
+function readApproval(ctx, dir, file, final) {
   try {
     const lean = reviewMode(ctx.config) === 'enxuto';
     const parsed = parseVerdict(readText(file), { lean });
-    if (parsed.verdict !== 'aprovado' || (lean && leanOutcome(parsed, leanContext(ctx, dir)).fixes.length)) return null;
+    const open = [...parsed.findings, ...leftOpen(parsed), ...(parsed.checks ?? []).filter(c => !c.resolved)];
+    const fixes = lean ? leanOutcome(parsed, leanContext(ctx, dir)).fixes : [];
+    if (final && ctx.config.review.last_round_importante === 'seguir' && parsed.verdict === 'ajustes'
+        && open.some(f => f.severity === 'importante') && open.every(f => ['importante', 'sugestão'].includes(f.severity))) {
+      return { open: open.filter(f => f.severity === 'importante').map(f => f.text), observations: parsed.observations?.length ?? 0 };
+    }
+    if (parsed.verdict !== 'aprovado' || fixes.length) return null;
     return { open: leftOpen(parsed).map((p) => p.text), observations: parsed.observations?.length ?? 0 };
   } catch (e) {
     if (e instanceof VerdictError) return null;
@@ -91,6 +99,9 @@ function validateTask(task, ent, ctx, linked, { needTaskReview = true } = {}) {
   const dir = deliveryDir(folder, ctx.config, ent);
   const rev = join(dir, 'revisao');
   const last = numberedFiles(rev, task + '-revisao').at(-1);
+  const { used, max, origins } = reviewBudget(ctx, dir, task, deliveryDir(root, ctx.config, ent));
+  const round = used + (last?.num ?? 1);
+  if (round > max && /^(INT|FIX|CI)-/.test(task)) return { error: failure(3, 'rtask.limit', { task: origins.join(', '), max }) };
   if (!last && !needTaskReview) {
     const data = { task, branch, report: null, taskReviewerSkipped: true, merge: null, removed: false };
     if (!diffQuiet('HEAD', 'refs/heads/' + branch, ['.codex'], root)) return { error: failure(6, 'close.rules', { branch }, data) };
@@ -99,7 +110,7 @@ function validateTask(task, ent, ctx, linked, { needTaskReview = true } = {}) {
     if (dirty.size) return { error: failure(5, 'close.dirty', { files: [...dirty].join(', ') }, { ...data, files: [...dirty] }) };
     return { task, branch, folder, dir, report: null, changed: false, data, notes: [] };
   }
-  const approval = last && safePath(folder, join(rev, last.name)) ? readApproval(ctx, dir, join(rev, last.name)) : null;
+  const approval = last && safePath(folder, join(rev, last.name)) ? readApproval(ctx, dir, join(rev, last.name), round === max) : null;
   if (!approval) return { error: failure(4, 'close.approval', { task, report: last?.name ?? '-' }) };
   const report = relative(folder, join(rev, last.name)).split('\\').join('/');
   const data = { task, branch, report, merge: null, removed: false, ...(approval.open.length ? { open: approval.open } : {}), ...(approval.observations ? { observations: approval.observations } : {}) };
@@ -169,6 +180,7 @@ export async function run(args, ctx) {
       return failure(7, 'close.conflict', { files: conflicts.join(', ') }, { ...item.data, conflicts });
     }
     item.data.merge = revParse('HEAD', root);
+    await transition(ctx, ent, item.task, 'merged');
     const removal = removeTaskWorktree(item.folder, ctx);
     if (removal.code) return { ...removal, code: 8, data: { ...item.data, removal: removal.data } };
     item.data.removed = true;
