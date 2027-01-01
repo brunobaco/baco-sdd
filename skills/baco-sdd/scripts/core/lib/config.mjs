@@ -316,7 +316,7 @@ const LEAN_EXTERNAL_ROUNDS = 2;
 // `review.mode` of a resolved config: `enxuto` or `completo` (anything else, or absent).
 export const reviewMode = (config) => (config?.schema_version === 2 || config?.review?.mode === 'enxuto' ? 'enxuto' : 'completo');
 const TASK_SPLITS = ['funcionalidade', 'front-back'];
-export const ROLE_NAMES = ['implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer'];
+export const ROLE_NAMES = ['conductor', 'planner', 'acceptance_validator', 'reconciler', 'implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer'];
 
 // `harnesses.<name>`: a map with `models` (level -> non-empty model name), `implementers`
 // (boolean, default false) and `sandbox` (protegida, rede or livre, default rede). An entry that is
@@ -832,7 +832,9 @@ export function resolveConfig(parsed) {
 }
 
 export function handoffThreshold(config, tool) {
-  return config?.context?.by_tool?.[tool] ?? config?.context?.handoff_at ?? DEFAULTS.context.handoff_at;
+  const base = config?.context?.handoff_at ?? DEFAULTS.context.handoff_at;
+  const calibrated = { 'claude-code': 245000, antigravity: 375000 };
+  return config?.context?.by_tool?.[tool] ?? (base === 300000 ? calibrated[tool] ?? base : base);
 }
 
 export function loadConfig(root) {

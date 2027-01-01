@@ -344,7 +344,9 @@ test('context: the default is handoff_at 300000, and auto_handoff no longer exis
   assert.deepEqual(DEFAULTS.context, { handoff_at: 300000 });
   const cfg = loadConfig(rootWith());
   assert.deepEqual(cfg.context, { handoff_at: 300000 });
-  for (const tool of ['claude-code', 'antigravity', 'codex']) assert.equal(handoffThreshold(cfg, tool), 300000, tool);
+  assert.equal(handoffThreshold(cfg, 'claude-code'), 245000);
+  assert.equal(handoffThreshold(cfg, 'antigravity'), 375000);
+  assert.equal(handoffThreshold(cfg, 'codex'), 300000);
 });
 
 test('context: a positive integer handoff_at loads', () => {
@@ -378,7 +380,9 @@ test('the pt-BR template loads context to defaults and ops/ambientes.md document
   const text = readFileSync(new URL('../skills/baco-sdd/templates/pt-BR/config.yaml', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /auto_handoff/);
   const cfg = loadConfig(rootWith(text));
-  assert.deepEqual(cfg.context, DEFAULTS.context);
+  for (const tool of ['claude-code', 'antigravity', 'codex']) {
+    assert.equal(handoffThreshold(cfg, tool), handoffThreshold(DEFAULTS, tool));
+  }
   assert.deepEqual(cfg.warnings, []);
   const amb = readFileSync(new URL('../skills/baco-sdd/references/ops/ambientes.md', import.meta.url), 'utf8');
   assert.match(amb, /context\.handoff_at/);
@@ -685,7 +689,7 @@ test('harnesses.<name>.tool: a profile names the tool it calls; the tool default
 test('roles: default empty; each role is an ordered list of harness or harness/model; unknown roles and harnesses warn', async () => {
   const { roleChain, ROLE_NAMES } = await import('../skills/baco-sdd/scripts/core/lib/config.mjs');
   assert.deepEqual(DEFAULTS.roles, {});
-  assert.deepEqual(ROLE_NAMES, ['implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer']);
+  assert.deepEqual(ROLE_NAMES, ['conductor', 'planner', 'acceptance_validator', 'reconciler', 'implementer', 'backend', 'frontend', 'task_reviewer', 'task_reviewer_last', 'final_reviewer', 'pr_reviewer']);
   assert.deepEqual(roleChain(loadConfig(rootWith()), 'backend'), []);
   const cfg = loadConfig(rootWith([
     'harnesses:',

@@ -756,6 +756,7 @@ export async function run(args, ctx) {
   if (scopeRef) decision.planScopeRef = scopeRef;
 
   const messages = [
+    { key: 'acceptance.business' },
     { key: 'acceptance.written', params: { file: out } },
     ...(writerText ? [{ key: 'acceptance.writer_kept' }] : []),
     { key: decision.allowed ? 'acceptance.allowed' : 'acceptance.blocked' },

@@ -14,6 +14,8 @@ Copie para `docs/ux/ux-<capacidade>.md` depois que a spec e o protótipo das tel
 
 ## Mapa de telas
 
+Para cada tela, registre o link direto do protótipo, as prévias de computador e celular e o efeito de cada ação. Em alterações, registre também a tela em uso que serviu de referência.
+
 | Tela | Âncora | Protótipo | CAs | O que muda |
 |---|---|---|---|---|
 | `TEL-001` | `<rota/arquivo/componente, marcado como novo se previsto>` | `<quadro da revisão aprovada>` | `CA-XYZ-001` | `<mudança observável>` |

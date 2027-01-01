@@ -11,7 +11,7 @@ import { logCommandEvent } from './core/lib/events.mjs';
 import { isExtensionEnabled } from './core/lib/extensions.mjs';
 
 export const CORE_COMMANDS = [
-  'init', 'migrate-config', 'state',
+  'init', 'migrate-config', 'state', 'plan-summary',
   'validate-spec', 'spec-diff', 'catalog', 'trace', 'plan-freshness', 'approve-plan', 'check-branch',
   'guard-tests', 'build-handoff', 'import-verdict', 'import-pr-verdict',
   'acceptance-report', 'qa-evidence', 'waive-review', 'run-tests',

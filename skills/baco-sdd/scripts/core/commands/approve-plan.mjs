@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { deliveryDir, computeDeliveryScope, unmarkedCriteria, ENT_ID } from '../lib/delivery.mjs';
 import { readText } from '../lib/markdown.mjs';
 import { PLAN_APPROVAL_FILE, renderPlanApproval, portraitInHistory } from '../lib/plan-approval.mjs';
-import { readPlanYamlHeader } from '../lib/plan-yaml.mjs';
+import { uxIssues } from '../lib/ux.mjs';
+import { extractPlanYaml, readPlanYamlHeader } from '../lib/plan-yaml.mjs';
 import { getAdapter } from '../lib/extensions.mjs';
 import { parsePlanTasks } from './publish-tasks.mjs';
 import { formatZoned } from './waive-review.mjs';
@@ -77,6 +78,9 @@ export async function run(args, ctx) {
   }));
   // Criteria of the plan specs with neither a task nor the out-of-scope mark: in a slice delivery
   // they would surface at the end as manual tests the person never had to do. The planner decides.
+  const ux = uxIssues(extractPlanYaml(planText).plan, ctx);
+  if (ux.length && ctx.config.ux?.mode === 'required') return { code: 2, data: { warnings: ux }, messages: ux };
+  warnings.push(...ux);
   const unmarked = unmarkedCriteria(scope);
   if (unmarked.length) warnings.push({ key: 'approve_plan.unmarked', params: { ids: unmarked.join(', ') } });
   const opsExt = getAdapter(ctx, 'ops');

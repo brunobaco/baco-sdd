@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { externalHooks } from '../lib/external-hooks.mjs';
 import { parseYamlSubset, resolveConfig } from '../lib/config.mjs';
 
 export const needsRepo = false;
@@ -98,6 +99,15 @@ export function renderInitConfig({
     'schema_version: 2',
     `language: ${lang}`,
     'docs_root: docs',
+    'fast: false',
+    'ux:',
+    '  mode: suggest',
+    '  dir: docs/ux',
+    'context:',
+    '  by_tool: { claude-code: 245000, antigravity: 375000, codex: 300000 }',
+    '# Include orphan test resources here, e.g. disposable databases with no active connections.',
+    'cleanup:',
+    '  commands: []',
     `tracker: ${trackerList}`,
     '',
     'branches:',
@@ -173,6 +183,7 @@ function ensureGitignore(root) {
 
 export async function run(args, ctx) {
   const root = ctx.root ?? ctx.cwd;
+  const notices = externalHooks(root) ? [{ key: 'init.hooks' }] : [];
   const force = args.flags.force === true;
   const profile = typeof args.flags.profile === 'string' ? args.flags.profile : 'padrao';
   const lang = typeof args.flags.lang === 'string' ? args.flags.lang : 'pt-BR';
@@ -195,7 +206,7 @@ export async function run(args, ctx) {
     return {
       code: 2,
       data: { config: configPath, exists: true },
-      messages: [{ key: 'init.exists', params: { config: configPath } }],
+      messages: [...notices, { key: 'init.exists', params: { config: configPath } }],
     };
   }
 
@@ -236,6 +247,6 @@ export async function run(args, ctx) {
       catalogCreated,
       warnings: validated.warnings,
     },
-    messages: [{ key: 'init.created', params: { config: configPath } }],
+    messages: [...notices, { key: 'init.created', params: { config: configPath } }],
   };
 }

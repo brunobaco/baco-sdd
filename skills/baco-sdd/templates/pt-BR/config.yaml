@@ -2,6 +2,14 @@
 schema_version: 2
 language: pt-BR
 docs_root: docs
+fast: false
+ux:
+  mode: suggest
+  dir: docs/ux
+context:
+  by_tool: { claude-code: 245000, antigravity: 375000, codex: 300000 }
+cleanup:
+  commands: []
 tracker: [files] # acrescente github quando usar issues
 
 branches:

@@ -32,6 +32,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { execFileSync } from 'node:child_process';
 import { parseRetomada } from '../skills/baco-sdd/scripts/ops/commands/check-stalled.mjs';
 import { activeCalls, localFinish } from '../skills/baco-sdd/scripts/core/lib/activity.mjs';
+import { validTables } from '../skills/baco-sdd/scripts/core/commands/plan-summary.mjs';
+import { mainCheckout } from '../skills/baco-sdd/scripts/core/lib/git.mjs';
 import { readState, STATE_DIR } from '../skills/baco-sdd/scripts/core/lib/state.mjs';
 import { hookStateDir, sessionStateFile } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
 import { isMainModule } from '../skills/baco-sdd/scripts/core/lib/entrypoint.mjs';
@@ -447,7 +449,7 @@ export function conductedDelivery(cwd, session, { includeHandoff = false, anySta
   if (!cwd || !session) return null;
   const root = projectRoot(cwd);
   if (!root) return null;
-  const stateDir = join(root, STATE_DIR);
+  const stateDir = join(mainCheckout(root) ?? root, STATE_DIR);
   if (existsSync(stateDir)) {
     for (const f of readdirSync(stateDir)) {
       const m = /^(ENT-\d{3})\.json$/.exec(f);
@@ -526,7 +528,7 @@ export function handedOverRun(cwd, session) {
   const root = projectRoot(cwd);
   if (!root) return null;
   const id = session.toLowerCase();
-  const stateDir = join(root, STATE_DIR);
+  const stateDir = join(mainCheckout(root) ?? root, STATE_DIR);
   if (existsSync(stateDir)) {
     for (const f of readdirSync(stateDir)) {
       const m = /^(ENT-\d{3})\.json$/.exec(f);
@@ -755,6 +757,29 @@ function mayBlockStop(session, key, now = Date.now()) {
 }
 
 // `hook` is the normalized input of host.mjs. Returns { pre } or { stop } for either host, or null.
+function approvalText(hook) {
+  const raw = hook.raw ?? {};
+  if (hook.event === 'PreToolUse') return JSON.stringify(raw.tool_input ?? raw.toolCall?.args ?? {}).replace(/\\n/g, '\n');
+  if (raw.last_assistant_message || raw.lastAssistantMessage) return raw.last_assistant_message ?? raw.lastAssistantMessage;
+  if (!hook.transcript || !existsSync(hook.transcript)) return '';
+  const fd = openSync(hook.transcript, 'r');
+  try {
+    const size = fstatSync(fd).size, buf = Buffer.alloc(Math.min(size, 128 * 1024));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    for (const line of buf.toString().split('\n').reverse()) {
+      let e;
+      try { e = JSON.parse(line); } catch { continue; }
+      if (e.type === 'USER_INPUT' || e.message?.role === 'user' || e.payload?.role === 'user') break;
+      if (e.type === 'PLANNER_RESPONSE') return e.content ?? e.text ?? '';
+      if (e.type === 'assistant' || e.payload?.role === 'assistant') {
+        const content = e.message?.content ?? e.payload?.content;
+        return Array.isArray(content) ? content.map(c => c.text).join('\n') : content ?? '';
+      }
+    }
+  } finally { closeSync(fd); }
+  return '';
+}
+
 export function decide(hook) {
   if (!(hook.host in ASK_TOOL)) return ALLOW;
   if (hook.host === 'codex' && hook.event === 'PreToolUse' && (hook.tool === 'Bash' || hook.patchPaths) && !hook.subagent()) {
@@ -808,6 +833,14 @@ export function decide(hook) {
   const isStop = hook.event === 'Stop';
   if (!isAsk && !isStop) return ALLOW;
   if (isStop && hook.host === 'antigravity' && hook.terminationReason && hook.terminationReason !== 'NO_TOOL_CALL') return ALLOW;
+  if (!hook.stopHookActive && projectRoot(hook.cwd)) {
+    const text = String(approvalText(hook));
+    if (/\b(plano|ENT-\d+)\b/i.test(text) && /(?:\baprova\b|aprovar|aprovad[oa]["'”’]|aprovação|approve\b)/i.test(text)
+        && !validTables(text)) {
+      const reason = 'Use baco plan-summary ENT-NNN e inclua as duas tabelas com ferramenta, modelo completo e esforço.';
+      return isAsk ? { pre: { deny: true, reason } } : { stop: { block: true, reason } };
+    }
+  }
   const run = conductedRun(hook.cwd, hook.session);
   if (!run) {
     if (!isStop || hook.stopHookActive) return ALLOW;
