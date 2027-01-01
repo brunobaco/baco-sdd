@@ -146,3 +146,11 @@ export function newestPluginVersion(root) {
   }
   return newest;
 }
+
+export function contextLimits(handoff, window, idle = process.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS) {
+  const limits = effectiveLimit(handoff, window);
+  const ceiling = Math.min(positiveInt(Number(idle)) ?? Infinity,
+    positiveInt(window) ? window - AUTO_COMPACT_RESERVE : Infinity);
+  const limit = Math.min(limits.limit, Math.max(1, ceiling - 55000));
+  return { ...limits, limit, hard: Math.min(limit + 30000, Math.max(limit, ceiling - 25000)) };
+}

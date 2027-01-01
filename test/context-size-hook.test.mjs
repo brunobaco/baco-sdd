@@ -62,17 +62,17 @@ test('below the threshold: silent', async () => {
   assert.equal(r.stdout, '');
 });
 
-test('above the default threshold (300000): warns once with the measured size, as PostToolUse context', async () => {
+test('above the default threshold (245000): warns once with the measured size, as PostToolUse context', async () => {
   const repo = await makeRepo({ '.baco/config.yaml': 'language: pt-BR\n' });
   const state = tmp();
-  assert.equal(run(input(repo, transcript(tmp(), [assistant(0, 299000, 0)])), state).stdout, '', 'below the default: silent');
+  assert.equal(run(input(repo, transcript(tmp(), [assistant(0, 244000, 0)])), state).stdout, '', 'below the default: silent');
   const t = transcript(tmp(), [userLine, assistant(1200, 310000, 3000)]);
   const r = run(input(repo, t), state);
   assert.equal(r.status, 0, r.stderr);
   const out = context(r);
   assert.equal(out.hookEventName, 'PostToolUse');
   assert.match(out.additionalContext, /314200/);
-  assert.match(out.additionalContext, /300000/);
+  assert.match(out.additionalContext, /245000/);
   assert.match(out.additionalContext, /baco-sdd/);
   assert.match(out.additionalContext, /Conversation size/);
   assert.match(out.additionalContext, /session sess-1/, 'names this conversation for the new one');
@@ -91,10 +91,10 @@ test('warns again every further 100000 tokens, and again after dropping below an
   const state = tmp();
   const dir = tmp();
   const at = (n) => run(input(repo, transcript(dir, [assistant(0, n, 0)])), state);
-  assert.ok(context(at(310000)), 'first crossing');
-  assert.equal(at(390000).stdout, '', 'still the first step');
+  assert.ok(context(at(280000)), 'first crossing');
+  assert.equal(at(330000).stdout, '', 'still the first step');
   assert.match(context(at(405000)).additionalContext, /405000/, 'second step');
-  assert.equal(at(460000).stdout, '');
+  assert.equal(at(430000).stdout, '');
   assert.equal(at(120000).stdout, '', 'below again (after a compaction): silent, and the count resets');
   assert.ok(context(at(301000)), 'crossing again warns again');
   const other = run(input(repo, transcript(dir, [assistant(0, 301000, 0)]), 'sess-2'), state);
@@ -239,11 +239,11 @@ test('the hook reads modelSettings.<model>.autoCompactWindow from Claude Code se
     type: 'assistant', isSidechain: false,
     message: { role: 'assistant', model, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 10 } },
   });
-  // For claude-sonnet-5-6: 300000 - 33000 = 267000, minus 30000 margin = 237000 -> 240000 warns.
+  // For claude-sonnet-5-6: 300000 - 33000 = 267000, minus 55000 margin = 212000 -> 240000 warns.
   const tSonnet = transcript(tmp(), [assistantWithModel('claude-sonnet-5-6', 240000)]);
   const out = context(run(input(repo, tSonnet), state));
   assert.ok(out, 'warns using modelSettings.<model>.autoCompactWindow');
-  assert.match(out.additionalContext, /237000/);
+  assert.match(out.additionalContext, /212000/);
   assert.match(out.additionalContext, /267000/);
   // For claude-opus-5-6: falls back to top-level 1000000 (config handoff_at 400000 wins) -> 240000 is silent.
   const tOpus = transcript(tmp(), [assistantWithModel('claude-opus-5-6', 240000)]);
@@ -255,11 +255,11 @@ test('the hook warns a safety margin before autoCompactWindow - 33000 (user sett
   const state = tmp();
   mkdirSync(join(state, '.claude'));
   writeFileSync(join(state, '.claude', 'settings.json'), JSON.stringify({ autoCompactWindow: 400000 }));
-  assert.equal(run(input(repo, transcript(tmp(), [assistant(0, 330000, 0)])), state).stdout, '', 'below the margin: silent');
+  assert.equal(run(input(repo, transcript(tmp(), [assistant(0, 310000, 0)])), state).stdout, '', 'below the margin: silent');
   const t = transcript(tmp(), [assistant(0, 340000, 0)]);
   const out = context(run(input(repo, t), state));
   assert.ok(out, 'warns before the auto-compact point, with room for a few steps');
-  assert.match(out.additionalContext, /337000/);
+  assert.match(out.additionalContext, /312000/);
   assert.match(out.additionalContext, /367000/);
   assert.match(out.additionalContext, /autoCompactWindow/);
   assert.ok(!out.additionalContext.includes('80%'), 'the 80% rule is gone');
@@ -412,4 +412,19 @@ test('version notice: silent for an older sibling, inside a subagent, and withou
   const sub = run({ ...input(repo, t, 's2'), agent_id: 'a1' }, tmp(), { CLAUDE_PLUGIN_ROOT: join(base, '1.9.0') });
   assert.equal(sub.stdout, '', 'a subagent never gets it');
   assert.equal(run(input(repo, t, 's3'), tmp()).stdout, '', 'this checkout: no siblings to compare');
+});
+
+test('idle threshold reserves a hard stop but keeps handoff available', async () => {
+  const repo = await makeRepo({ '.baco/config.yaml': 'context:\n  handoff_at: 400000\n' });
+  const state = tmp();
+  const env = { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '300000' };
+  const post = n => context(run(input(repo, transcript(state, [assistant(n, 0, 0)])), state, env));
+  assert.match(post(245000).additionalContext, /245000/);
+  assert.match(post(276000).additionalContext, /STOP/);
+  const before = command => run({ cwd: repo, session_id: 'sess-1', hook_event_name: 'PreToolUse',
+    tool_name: 'Bash', tool_input: { command } }, state, env);
+  assert.equal(context(before('npm test')).permissionDecision, 'deny');
+  assert.equal(before('baco state set ENT-002 --status handoff').stdout, '');
+  post(12000);
+  assert.equal(before('npm test').stdout, '');
 });

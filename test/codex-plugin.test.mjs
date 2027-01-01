@@ -23,6 +23,7 @@ test('Codex marketplace exposes all commands, native roles and host-specific hoo
   assert.match(read(join(dest, 'agents/baco-reviewer.toml')), /roles\/reviewer\.md/);
   assert.match(read(join(dest, 'agents/baco-implementer.toml')), /roles\/implementer\.md/);
   const { hooks } = JSON.parse(read(join(plugin, 'hooks/hooks.json')));
+  assert.ok(Object.values(hooks).flat().every(group => group.hooks.every(h => h.statusMessage?.startsWith('BACO - '))));
   const commands = Object.values(hooks).flat().flatMap(g => g.hooks.map(h => h.command));
   assert.equal(new Set(commands).size, 6);
   assert.ok(commands.every(c => c.includes('--host codex')));
@@ -70,8 +71,8 @@ test('Codex upgrades a local plugin and rediscovers its profiles, skills and hoo
     });
     assert.equal(result.status, 2, result.error?.message ?? result.stderr);
     assert.equal(installed(), version);
-    assert.match(result.stdout, /6 agentes, 8 skills, 8 registros/);
-    assert.match(result.stderr, /\/hooks.*8 registros pendentes/);
+    assert.match(result.stdout, /6 agentes, 8 skills, 9 registros/);
+    assert.match(result.stderr, /\/hooks.*9 registros pendentes/);
   }
 });
 
@@ -137,7 +138,7 @@ test('accounts on another shared configuration file share the install, and every
     const result = run(active);
     assert.equal(result.status, 2, result.stderr);
     assert.doesNotMatch(result.stderr, /outra origem/);
-    assert.match(result.stderr, /\/hooks.*8 registros pendentes/);
+    assert.match(result.stderr, /\/hooks.*9 registros pendentes/);
     assert.ok(result.stderr.includes(`CODEX_HOME=${other}`), result.stderr);
     for (const dir of [shared, business, personal]) {
       assert.equal(readdirSync(join(dir, 'agents')).filter(f => f.startsWith('baco-')).length, 6);

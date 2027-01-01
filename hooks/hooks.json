@@ -40,7 +40,8 @@
             "timeout": 10
           }
         ]
-      }
+      },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context-size.mjs\"", "timeout": 10 }] }
     ],
     "Stop": [
       {

@@ -15,7 +15,7 @@
 // swallows it. Fails open: any error exits 0; it never blocks.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { loadConfig, DEFAULTS, handoffThreshold } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
@@ -24,10 +24,10 @@ import { deliveryDir } from '../skills/baco-sdd/scripts/core/lib/delivery.mjs';
 import { statePath } from '../skills/baco-sdd/scripts/core/lib/state.mjs';
 import { eventLogMtimeMs } from '../skills/baco-sdd/scripts/core/lib/events.mjs';
 import {
-  effectiveLimit, readAutoCompactWindow, retomadaReminderDue, openTaskDeliveries, RETOMADA_STALE_MS,
+  contextLimits, readAutoCompactWindow, retomadaReminderDue, openTaskDeliveries, RETOMADA_STALE_MS,
   hookStateDir, sessionStateFile, readPluginVersion, newestPluginVersion, compareVersions,
 } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
-import { readHookInput, contextAnswer, quietAnswer } from './host.mjs';
+import { readHookInput, contextAnswer, quietAnswer, preToolAnswer } from './host.mjs';
 
 const STEP = 100000;
 const CHUNK = 64 * 1024;
@@ -80,7 +80,9 @@ function contextReading(file, host, handoffAt, root) {
     for (const line of newestLines(file)) {
       const read = readingOf(line);
       if (read !== null) {
-        const limits = effectiveLimit(handoffAt, host === 'claude' ? readAutoCompactWindow(root, homedir(), process.env, read.model) : null);
+        const limits = host === 'claude'
+          ? contextLimits(handoffAt, readAutoCompactWindow(root, homedir(), process.env, read.model), process.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
+          : { limit: handoffAt, hard: handoffAt + 25000 };
         return { ...limits, size: read.size };
       }
     }
@@ -156,11 +158,11 @@ const note = (size, limit, session, transcript, source = 'config', handoffAt = l
       + `about 33000 tokens below the autoCompactWindow setting of Claude Code, where it summarizes the conversation by itself; `
       + `the ${handoffAt} of context.handoff_at in .baco/config.yaml would come too late). Switch soon: each step adds 10000 to 20000 tokens. `
     : `past the size set for continuing in a new conversation (${limit} tokens, context.handoff_at in .baco/config.yaml). `)
-  + 'The same rule holds in any phase: never ask whether to switch. Finish the step in progress (never stop a step halfway), '
+  + 'The same rule holds in any phase: never ask whether to switch. Finish only the immediate action, never the entire stage, '
   + 'save the state where the phase keeps it (`.baco/state/<ENT-NNN>.json` via `baco state set` + `baco state render`, or outside a delivery in `.baco/logs/retomada/`), then follow '
   + 'section "Conversation size" of the baco-sdd SKILL.md and references/ops/ambientes.md: '
-  + 'in the Ratoeira open the next conversation yourself, detach it (soltar) and conclude this one; elsewhere give the request to paste and go on '
-  + 'in this conversation. The new conversation goes on to the end of the phase and must never send a summary or a message '
+  + 'in Base pass the old link to the detached successor. Only the successor closes a silent handoff. Keep important notices and delivery reports visible. Elsewhere provide a resume prompt '
+  + 'and pause. The new conversation goes on to the end of the phase and must never send a summary or a message '
   + 'back to this one, even if the host asks for it. '
   + `This conversation's identifier, for the new conversation's request: session ${session} (transcript ${transcript}).`;
 
@@ -243,27 +245,42 @@ let answer = '';
 try {
   hook = readHookInput(JSON.parse(readFileSync(0, 'utf8')));
   const cwd = hook.cwd ?? process.cwd();
+  if (hook.event === 'PreToolUse') {
+    let deny = false;
+    try {
+      const state = JSON.parse(readFileSync(stateFile(hook.session), 'utf8'));
+      if (state.critical && !hook.subagent() && process.env.BACO_ROLE_CALL !== '1' && bacoRoot(cwd) === state.root) {
+        const resume = p => /^\.baco\/logs\/retomada\/[^/]+\.md$/.test(relative(state.root, resolve(cwd, p)));
+        deny = !(/conversa$|handoff|switch_session/i.test(hook.tool) ||
+          (hook.filePath && resume(hook.filePath)) || (hook.patchPaths?.length && hook.patchPaths.every(resume)) ||
+          (hook.command && !/[;&|<>$\x60\n]/.test(hook.command) && /\bbaco(?:\.mjs)? state (set|show|render)\b/.test(hook.command)));
+      }
+    } catch { /* no critical reading */ }
+    process.stdout.write(preToolAnswer(hook.host, { deny, reason: 'Save resume state and switch conversations now.' }));
+    process.exit(0);
+  }
   const transcript = hook.transcript;
   const session = hook.session ?? 'sem-sessao';
-  if (transcript && existsSync(transcript) && !hook.subagent()) {
+  if (process.env.BACO_ROLE_CALL !== '1' && transcript && existsSync(transcript) && !hook.subagent()) {
     const root = bacoRoot(cwd);
     if (root) {
       const notes = [];
       const saves = [];
       try {
         const handoffAt = threshold(root, hook.host);
-        const { size, limit, source, autoCompactAt } = contextReading(transcript, hook.host, handoffAt, root);
+        const { size, limit, hard = limit + 15000, source, autoCompactAt } = contextReading(transcript, hook.host, handoffAt, root);
         if (size !== null) {
           const file = stateFile(session);
           if (size < limit) {
             if (existsSync(file)) rmSync(file, { force: true });
           } else {
-            const step = Math.floor((size - limit) / STEP);
+            const critical = size >= hard;
+            const step = Math.floor((size - limit) / STEP) + Number(critical);
             if (step > readStep(file)) {
-              notes.push(note(size, limit, session, transcript, source, handoffAt, autoCompactAt));
+              notes.push((critical ? 'STOP. Only save resume state and hand off now. ' : '') + note(size, limit, session, transcript, source, handoffAt, autoCompactAt));
               saves.push(() => {
                 mkdirSync(stateDir(), { recursive: true });
-                writeFileSync(file, JSON.stringify({ step, size, limit }));
+                writeFileSync(file, JSON.stringify({ step, size, limit, critical, root }));
               });
             }
           }

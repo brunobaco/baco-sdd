@@ -127,6 +127,7 @@ export function buildAntigravityPlugin({ root = ROOT, dest }) {
         { matcher: FILE_TOOLS, hooks: [hookCommand('branch-guard.mjs')] },
         { matcher: 'run_command', hooks: [hookCommand('write-guard.mjs'), hookCommand('autonomy-guard.mjs')] },
         { matcher: 'ask_question', hooks: [hookCommand('autonomy-guard.mjs')] },
+        { matcher: '.*', hooks: [hookCommand('context-size.mjs')] },
       ],
       PostToolUse: [
         { matcher: FILE_TOOLS, hooks: [hookCommand('board-sync.mjs')] },

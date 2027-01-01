@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { readHookInput, contextAnswer, quietAnswer } from './host.mjs';
+import { externalHooks } from '../skills/baco-sdd/scripts/core/lib/external-hooks.mjs';
 import { loadConfig } from '../skills/baco-sdd/scripts/core/lib/config.mjs';
 import { harnessFileProblems } from '../skills/baco-sdd/scripts/ops/lib/harnessfiles.mjs';
 import { hookStateDir, sessionStateFile, readPluginVersion } from '../skills/baco-sdd/scripts/ops/lib/hookrules.mjs';
@@ -71,6 +72,7 @@ try {
         text += ` Use codex:${hook.session} as the conductor identifier for this conversation and for cost measurement.`;
       }
       try {
+        if (externalHooks(root)) text += ' An external Claude Code PreToolUse hook may interrupt unattended work. Keep managed policies intact.';
         const problems = harnessFileProblems(root, loadConfig(root));
         if (problems.length) text += harnessNote(problems);
       } catch { /* unreadable config: only the usual note */ }
