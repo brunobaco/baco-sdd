@@ -16,6 +16,8 @@ Accounts are machine-specific and live outside git:
 - `baco account spent <harness> <id> [--until <iso>] [--reason quota|login] [--model <model>]`: records quota or login exhaustion for a specific account/model family so subsequent calls skip it automatically.
 - `baco account check <harness> --model <model> [--force]`: checks login and quota readiness without starting work.
 
+Isolated Antigravity calls and readers get a fresh temporary home with a private copy of `config.json` when present. Resuming a call keeps its home. If preparing a folder fails, check the folder and retry. Never mark an account spent based on a folder error.
+
 ## 3. Rotation Order
 
 1. Prefer the primary harness and its healthy accounts (`baco account pick`).

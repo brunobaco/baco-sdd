@@ -1,6 +1,8 @@
 # Estado do trabalho
 
-Atualizado em 2027-01-01.
+Atualizado em 2027-01-02.
+
+A versão 2.0.6 separa as pastas temporárias das chamadas isoladas e das revisões no Antigravity. A configuração local de uma execução pode mudar sem bloquear a próxima chamada da mesma conta. As retomadas reutilizam a pasta da própria execução.
 
 A versão 2.0.5 inclui o limite compartilhado de revisão, o quadro sincronizado, os avisos de contexto por ferramenta e a limpeza após integração. O planejamento apresenta os papéis com modelos e esforços, e a aprovação visual pode ser exigida por projeto.
 

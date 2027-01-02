@@ -348,6 +348,7 @@ test('harness-run wait in the Ratoeira: after two resumes a third denial fails, 
     assert.equal(f.resumes, 2);
     assert.deepEqual(w.data.conclude, []);
     assert.ok(calls().every(c => c.home.includes('-workers')));
+    assert.equal(new Set(calls().map(c => c.home)).size, 1, 'resumes keep the original worker home');
   } finally {
     process.env.BACO_RATOEIRA = '0';
   }

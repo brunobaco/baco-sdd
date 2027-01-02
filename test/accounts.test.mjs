@@ -315,6 +315,42 @@ test('mirror home with noMcp: mounts empty mcp_config.json while preserving othe
   assert.ok(readFileSync(join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8').includes('defaultSrv'));
 });
 
+for (const noMcp of [false, true]) {
+  test(`Antigravity workers get private config on repeat and parallel calls (noMcp=${noMcp})`, async t => {
+    const realHome = fakeHome(t);
+    const accountFolder = agyDir(realHome, 'aaa');
+    const original = join(accountFolder, 'config', 'config.json');
+    put(original, '{"plugins":{}}');
+    const options = { realHome, accountFolder, harness: 'antigravity', id: 'aaa',
+      tmp: makeTempDirSync('baco-workers-', t), isolate: true, noMcp };
+    const config = home => join(home, '.gemini', 'config', 'config.json');
+    const first = buildMirrorHome(options);
+    // Simulate the client replacing the entry instead of writing through a link.
+    rmSync(config(first));
+    put(config(first), '{"plugins":{"local":true}}');
+    const second = buildMirrorHome(options);
+    const module = new URL('../skills/baco-sdd/scripts/ops/lib/accounts.mjs', import.meta.url);
+    const start = async () => (await promisify(execFile)(process.execPath, ['--input-type=module', '-e',
+      `import {buildMirrorHome} from "${module.href}"; process.stdout.write(buildMirrorHome(${JSON.stringify(options)}));`])).stdout;
+    const homes = [first, second, ...await Promise.all([start(), start()])];
+    assert.equal(new Set(homes).size, 4);
+    for (const home of homes.slice(1)) {
+      const file = lstatSync(config(home));
+      assert.ok(file.isFile());
+      if (process.platform !== 'win32') assert.equal(file.mode & 0o777, 0o600);
+      assert.equal(readFileSync(config(home), 'utf8'), '{"plugins":{}}');
+      put(config(home), '{}');
+      if (noMcp) assert.deepEqual(JSON.parse(readFileSync(join(dirname(config(home)), 'mcp_config.json'))), { mcpServers: {} });
+    }
+    assert.equal(readFileSync(original, 'utf8'), '{"plugins":{}}');
+    assert.equal(readFileSync(config(first), 'utf8'), '{"plugins":{"local":true}}');
+  });
+}
+
+test('a mirror failure does not instruct the operator to mark an account spent', () => {
+  for (const lang of ['pt-BR', 'en']) assert.doesNotMatch(messages[lang]['account.mirror_failed'], /baco account spent/);
+});
+
 test('the spent ledger is refused when .baco/logs/ is not git-ignored', async (t) => {
   const root = await makeRepo({}, t);
   const r = markSpent(root, { harness: 'antigravity', account: 'aaa', until: null, now: NOW });

@@ -6,7 +6,7 @@
 import {
   existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -395,13 +395,7 @@ function resolvedPath(p) {
   return join(realOrNull(cur) ?? cur, ...rest);
 }
 
-// The home an Antigravity call runs with to use another account: `<tmp>/baco-accounts-<uid>/
-// <harness>-<id>/home`, with one link per top-level entry of the real home (dotfiles included)
-// except `.gemini`, and `.gemini` linked to the account folder. Rebuilt on every call; only links
-// are made or removed, nothing is followed or copied, and anything in it that is not a link stops
-// the build. It lives in the system's temporary folder: never inside the project (a link to the
-// whole home there would be walked by file trees, and that is refused) nor under `~/.cache` (the
-// mirror's own `.cache` link would make a loop).
+// Only replace links in a mirror. Never remove a file the client created.
 function syncSymlinks(dir, wanted, keep = new Set()) {
   const present = readdirSync(dir);
   for (const name of present) {
@@ -420,8 +414,11 @@ function syncSymlinks(dir, wanted, keep = new Set()) {
 export function buildMirrorHome({ realHome, accountFolder, harness, id, root = null, tmp = tmpdir(), noMcp = false, isolate = false }) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
   const base = join(tmp, `baco-accounts-${uid}`);
-  const identity = createHash('sha256').update(resolve(accountFolder)).digest('hex').slice(0, 16);
-  const dir = join(base, `${safeName(harness)}-${safeName(id)}${noMcp ? '-nomcp' : ''}${isolate ? '-workers-' + identity : ''}`);
+  // A client can replace config.json during startup. Give each worker a fresh
+  // directory, including concurrent calls. Resumes reuse the HOME saved by launch.
+  const worker = isolate || noMcp;
+  const suffix = worker ? '-workers-' + randomBytes(8).toString('hex') : '';
+  const dir = join(base, `${safeName(harness)}-${safeName(id)}${noMcp ? '-nomcp' : ''}${suffix}`);
   const home = join(dir, 'home');
   if (root) {
     const project = realOrNull(root) ?? resolve(root);
@@ -430,11 +427,12 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
     }
   }
   ownedDir(base);
-  ownedDir(dir);
+  if (worker) mkdirSync(dir, { mode: 0o700 });
+  else ownedDir(dir);
   ownedDir(home);
   return withLock(join(dir, 'mirror.lock'), () => {
     const wantedHome = new Map(readdirSync(realHome).map((name) => [name, join(realHome, name)]));
-    if (!noMcp && !isolate) {
+    if (!worker) {
       wantedHome.set('.gemini', accountFolder);
       syncSymlinks(home, wantedHome);
       return home;
@@ -476,16 +474,15 @@ export function buildMirrorHome({ realHome, accountFolder, harness, id, root = n
         wantedCfg.set(name, join(realCfg, name));
       }
     }
-    if (!noMcp) {
-      syncSymlinks(cfgDir, wantedCfg);
-      return home;
+    const clientConfig = wantedCfg.get('config.json');
+    wantedCfg.delete('config.json');
+    syncSymlinks(cfgDir, wantedCfg);
+    if (clientConfig) {
+      writeFileSync(join(cfgDir, 'config.json'), readFileSync(clientConfig), { flag: 'wx', mode: 0o600 });
     }
+    if (!noMcp) return home;
     const mcpFile = join(cfgDir, 'mcp_config.json');
-    if (existsSync(mcpFile) && lstatSync(mcpFile).isSymbolicLink()) unlinkSync(mcpFile);
-    syncSymlinks(cfgDir, wantedCfg, new Set(['mcp_config.json']));
-    const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
-    writeFileSync(tmpMcp, '{"mcpServers":{}}\n', { mode: 0o600 });
-    renameSync(tmpMcp, mcpFile);
+    writeFileSync(mcpFile, '{"mcpServers":{}}\n', { flag: 'wx', mode: 0o600 });
     return home;
   });
 }

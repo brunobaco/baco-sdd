@@ -1,5 +1,10 @@
 # Histórico de mudanças
 
+## 2.0.6 (2027-01-02)
+
+- O Antigravity pode voltar a usar a mesma conta em tarefas consecutivas ou simultâneas. Cada execução isolada e cada revisão recebe uma pasta própria e uma cópia privada de `config.json` quando o arquivo existe. A retomada de uma tarefa mantém a pasta daquela execução.
+- Se a preparação da pasta falhar, o BACO orienta a verificar a pasta e tentar de novo, preservando o estado de login e cota da conta.
+
 ## 2.0.5 (2027-01-01)
 
 - O plano de aprovação ganha tabelas geradas por `baco plan-summary`. O fluxo de UX pede a tela atual, a ficha vinculada à spec, os links por tela e as prévias de computador e celular. A homologação começa pelas verificações de negócio.
